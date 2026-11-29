@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Identity, passwordRecord } from '../service.mjs';
+import { Identity, passwordRecord, DEFAULT_SESSION_LIFETIME_MS } from '../service.mjs';
 const password = 'fixture-password-long';
 const record = await passwordRecord(password);
 
@@ -100,4 +100,20 @@ test('unchanged credential save and parallel renewal cannot resurrect revoked se
   release(); await change; await renewal;
   assert.equal(identity.authenticate(session.token, context.audience), null);
   assert.equal(new Identity({ ...options, sessions: saved }).authenticate(session.token, context.audience), null);
+});
+
+test('default session survives days of inactivity, expires only after the idle lifetime and is extended by renewal', async () => {
+  const day = 86400000; let now = 1000;
+  const identity = new Identity({ username: 'operator', password: record, now: () => now });
+  const context = { audience: 'https://agent.example', client: '127.0.0.1' };
+  assert.equal(DEFAULT_SESSION_LIFETIME_MS, 30 * day);
+  const session = await identity.login('operator', password, context);
+  assert.equal(session.expiresAt - now, 30 * day);
+  now += 2 * 3600000; assert.ok(identity.authenticate(session.token, context.audience), 'still signed in after a night away');
+  now += 20 * day; assert.ok(identity.authenticate(session.token, context.audience), 'still signed in after 20 days');
+  const renewed = await identity.renew(session.token, context.audience);
+  assert.equal(renewed.expiresAt - now, 30 * day);
+  now += 29 * day; assert.ok(identity.authenticate(session.token, context.audience));
+  now += 2 * day; assert.equal(identity.authenticate(session.token, context.audience), null, 'idle for longer than the lifetime ends the session');
+  assert.throws(() => new Identity({ username: 'operator', password: record, sessionLifetimeMs: 91 * day }), /Invalid identity configuration/);
 });

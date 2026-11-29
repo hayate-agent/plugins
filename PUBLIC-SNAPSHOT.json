@@ -1,6 +1,6 @@
 {
-  "contentDigest": "5a8d5f96fd35d038b31000e4b1b055142c2ee0efe5c2e1d44078865dd427e751",
-  "coreSHA": "9cccefa7d297ce9928e15d6b0caad88a35283f13",
+  "contentDigest": "2a28bd67cdf9f37fddcdd3d069ef4d456ad4348d586101eeb36766a4245de5b1",
+  "coreSHA": "684f55b2c1c4c52fe244b2695ff35702a7bcec24",
   "files": [
     {
       "mode": "100644",
@@ -245,7 +245,7 @@
     {
       "mode": "100644",
       "path": "dashboard-api/test/auth.test.mjs",
-      "sha256": "58578e15537dff2debc93d4a4a8b6f5455652e56fdf212d2f6fc9ebe4796017a"
+      "sha256": "d733b0f7b941cb222eef33cfc68a96589740f8437b9cd94239a4f4c8722b4b0c"
     },
     {
       "mode": "100644",
@@ -370,7 +370,7 @@
     {
       "mode": "100644",
       "path": "docs/authenticated-webui.md",
-      "sha256": "8d6dd70ae2a532ebbeb68a9f2fde321269de3b6db11ccbfe37c98fc123d775ae"
+      "sha256": "01f364374594dec9fef0cc28f038ec7ec79460077e1dad34f3bbac6616c4f300"
     },
     {
       "mode": "100644",
@@ -490,7 +490,7 @@
     {
       "mode": "100644",
       "path": "identity/service.mjs",
-      "sha256": "9541fd82e445266c949a3993d299fa5b82119f719cc3be9de4a2aa4ade91a94c"
+      "sha256": "31451338b04a8ee9cb904f7de1db54a8125b56e56a79091008f2dd2c86313d98"
     },
     {
       "mode": "100644",
@@ -510,7 +510,7 @@
     {
       "mode": "100644",
       "path": "identity/test/identity.test.mjs",
-      "sha256": "0c92e93c72cef60247a9dad12ce662d49750566eb84bc0da419a22e858d6b71d"
+      "sha256": "2e625b1b84276ee5b5807107d56c91ed576aa42d7a1431d58cb8e15d7029e674"
     },
     {
       "mode": "100644",
@@ -1295,5 +1295,5 @@
   ],
   "historyPolicy": "fresh snapshot; no private source ancestry or author metadata",
   "schema": 1,
-  "sourceSHA": "69a860ab414de6112da02647017c60fab57de755"
+  "sourceSHA": "d0f08b77ac05c597cfc361c6eeccb9199e1d5fac"
 }
