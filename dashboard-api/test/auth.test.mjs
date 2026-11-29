@@ -49,6 +49,8 @@ test('expired sessions cannot read or mutate either legacy or workspace state', 
   const login = await f.call('/api/auth/login', { method: 'POST', body: { username: 'admin', password: f.password } });
   const Cookie = login.headers['set-cookie'][0].split(';')[0];
   f.identity.now = () => Date.now() + 3600001;
+  assert.equal((await f.call('/api/state', { headers: { Cookie } })).status, 200, 'one idle hour no longer ends the session');
+  f.identity.now = () => Date.now() + f.identity.lifetime + 1;
   assert.equal((await f.call('/api/state', { headers: { Cookie } })).status, 401);
   assert.equal((await f.call('/api/workspace/state', { headers: { Cookie } })).status, 401);
   assert.equal((await f.call('/api/chats', { method: 'POST', body: {}, headers: { Cookie } })).status, 401);

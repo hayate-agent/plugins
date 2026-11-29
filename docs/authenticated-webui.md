@@ -82,8 +82,8 @@ Do not put a public HTTP-terminating proxy in front of legacy loopback mode.
   Cookies are `__Host-` scoped with `Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/`
   and expiry. They are audience-bound to the canonical HTTPS origin. The browser
   cannot retrieve tokens through JavaScript or a JSON authentication response.
-- Default idle lifetime is one hour; `sessionLifetimeMs` in `identity.json` can be
-  explicitly configured between one second and 24 hours. `POST /api/auth/renew`
+- Default idle lifetime is 30 days; `sessionLifetimeMs` in `identity.json` can be
+  explicitly configured between one second and 90 days. `POST /api/auth/renew`
   extends a valid session and refreshes its secure cookie. The compatible WebUI
   renews on trusted, visible user interaction at most once a minute; polling and
   SSE do not extend idle time. Very short configured lifetimes below that cadence

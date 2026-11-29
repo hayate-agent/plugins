@@ -13,10 +13,14 @@ export async function passwordRecord(password) {
  * Only token hashes are persisted; raw tokens remain in transport credential custody.
  * Principal is intentionally fixed until all
  * legacy transports/data have multiuser ownership contracts. */
+// Idle lifetime, renewed on every real interaction: an operator who leaves the dashboard open and comes back
+// later must not have to sign in again. One hour was far too short for that.
+export const DEFAULT_SESSION_LIFETIME_MS = 30 * 86400000;
+export const MAX_SESSION_LIFETIME_MS = 90 * 86400000;
 export class Identity {
   #sessions = new Map(); #limits = new Map(); #inflight = 0; #closed = false; #changes = Promise.resolve(); #sessionChanges = Promise.resolve(); #persist; #persistSessions;
-  constructor({ username, password, sessionLifetimeMs = 3600000, now = Date.now, persist, sessions = [], persistSessions }) {
-    if (typeof username !== 'string' || !username || username.length > 100 || password?.algorithm !== 'scrypt-v1' || !/^[a-f0-9]{64}$/.test(password.salt) || !/^[a-f0-9]{128}$/.test(password.hash) || !Number.isSafeInteger(sessionLifetimeMs) || sessionLifetimeMs < 1000 || sessionLifetimeMs > 86400000) throw Error('Invalid identity configuration');
+  constructor({ username, password, sessionLifetimeMs = DEFAULT_SESSION_LIFETIME_MS, now = Date.now, persist, sessions = [], persistSessions }) {
+    if (typeof username !== 'string' || !username || username.length > 100 || password?.algorithm !== 'scrypt-v1' || !/^[a-f0-9]{64}$/.test(password.salt) || !/^[a-f0-9]{128}$/.test(password.hash) || !Number.isSafeInteger(sessionLifetimeMs) || sessionLifetimeMs < 1000 || sessionLifetimeMs > MAX_SESSION_LIFETIME_MS) throw Error('Invalid identity configuration');
     this.username = username; this.password = { ...password }; this.lifetime = sessionLifetimeMs; this.now = now; this.#persist = persist; this.#persistSessions = persistSessions;
     if (!Array.isArray(sessions) || sessions.length > 256) throw Error('Invalid persisted sessions');
     const seen = new Set();
