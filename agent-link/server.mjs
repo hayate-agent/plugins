@@ -87,7 +87,7 @@ export class AgentLink {
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); res.end(JSON.stringify(result));
     } finally { if (pairing) this.#pairing--; }
   }
-  #request(owner, capability, input) { return workspaceRequest(this.workspace, this.config, owner, capability, input); }
+  #request(owner, capability, input) { return workspaceRequest(this.workspace, this.config, owner, capability, input, { inbound: true }); }
   stop() { return this.#stopping ??= this.#stop(); }
   async #stop() {
     this.#closing = true;

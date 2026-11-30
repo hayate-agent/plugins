@@ -2,11 +2,11 @@ const deny = () => Object.assign(Error('Peer request refused'), { status: 403 })
 export const CAPABILITIES = ['projects', 'streams', 'messages', 'activity'];
 
 /** Same target-owned authorization for direct HTTPS and outbound WSS. */
-export async function workspaceRequest(workspace, config, owner, capability, input) {
+export async function workspaceRequest(workspace, config, owner, capability, input, { inbound = false } = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw deny();
   const snapshot = workspace.snapshot(owner), allowed = new Set(Object.values(config.projects ?? {}));
   if (config.shareStandalone === true) allowed.add(null);
-  const features = ['read-markers', 'idempotent-stream-create', 'organize-streams', 'rename-streams', 'stream-lifecycle-v1', 'fork-streams', 'fork-from-message-v1', 'pi-live-v1', ...(config.shareStandalone === true ? ['standalone-chats'] : [])];
+  const features = ['read-markers', 'idempotent-stream-create', 'organize-streams', 'rename-streams', 'stream-lifecycle-v1', 'fork-streams', 'fork-from-message-v1', 'timeline-outline-v1', 'pi-live-v1', ...(config.shareStandalone === true ? ['standalone-chats'] : [])];
   const stream = id => { const value = workspace.stream(owner, id); if (!allowed.has(value.projectId)) throw deny(); return value; };
   if (capability === 'projects') {
     if (input.action === 'resolve') {
@@ -52,6 +52,9 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
     stream(input.streamId);
     // Same bounded page as the PI connector (newest first, `before` cursor).
     if (input.action === 'read') return workspace.page ? workspace.page(owner, input.streamId, { before: typeof input.before === 'string' ? input.before : undefined }) : workspace.stream(owner, input.streamId);
+    // The whole chat's sent messages, and a window around one message (for the timeline rail): same owner scope as `read`.
+    if (input.action === 'outline') return workspace.outline ? workspace.outline(owner, input.streamId) : { marks: [], total: 0, truncated: false };
+    if (input.action === 'around') { if (!workspace.around || typeof input.messageId !== 'string') throw deny(); return workspace.around(owner, input.streamId, input.messageId); }
     if (input.action === 'submission-status') {
       if (typeof input.id !== 'string') throw deny();
       const prior = workspace.stream(owner, input.streamId).messages?.find(item => item.id === input.id && item.role === 'user');
@@ -62,6 +65,26 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
     if (input.action === 'changes') return workspace.changes ? workspace.changes(owner, input.streamId, { since: input.since, epoch: typeof input.epoch === 'string' ? input.epoch : undefined }) : { epoch: null, session: input.streamId, seq: 0, reset: true, events: [] };
     if (input.action === 'image-read') return workspace.imageChunk ? workspace.imageChunk(owner, input.streamId, typeof input.messageId === 'string' ? input.messageId : '', input.index, input.offset ?? 0) : (() => { throw deny(); })();
     if (input.action === 'media-chunk') return workspace.uploadMedia(owner, input.streamId, input.chunk);
+    // Generated dashboards (WebUI docs/DASHBOARD-TOOLS.md): the tools of the operator's enabled MCP servers.
+    // `readOnly: true` (sent by the browser for polling reads) is enforced HERE: the agent refuses it for anything
+    // the MCP server did not declare read-only, so a read-path request can never write.
+    // Available on every agent; workspace.json `dashboardTools` ("read" | "off") can only narrow it. Messages access alone grants no more than that.
+    if (input.action === 'dashboard-tools') {
+      // On for the operator's own dashboard (outbound relay). A directly paired peer (`inbound`) never gets write tools from
+      // the default: only if workspace.json says "all" itself. Reading chats gives no authority over this agent's MCP servers.
+      const host = workspace.dashboardTools, configured = workspace.dashboardToolsMode ?? (host ? 'all' : 'off');
+      const mode = inbound && configured === 'all' && workspace.dashboardToolsExplicit !== true ? 'read' : configured;
+      const visible = async () => (await host.list()).slice(0, 64).map(({ name, kind }) => ({ name, kind: kind === 'read' ? 'read' : 'write' })).filter(tool => mode === 'all' || tool.kind === 'read');
+      if (input.op === 'list') return { tools: host && mode !== 'off' ? await visible() : [] };
+      if (input.op === 'call' && typeof input.tool === 'string' && host && mode !== 'off') {
+        const args = input.args ?? {};
+        if (!args || typeof args !== 'object' || Array.isArray(args) || JSON.stringify(args).length > 65536) throw deny();
+        const tool = (await visible()).find(entry => entry.name === input.tool);
+        if (!tool || (input.readOnly === true || mode === 'read') && tool.kind !== 'read') throw deny();
+        return { result: await host.call(input.tool, args, { readOnly: input.readOnly === true || mode === 'read' }) };
+      }
+      throw deny();
+    }
     if (input.action === 'mark-read') { await workspace.update(owner, 'stream', input.streamId, { read: true }); return { read: true }; }
     if (input.action === 'send') return workspace.submit(owner, input.streamId, { id: input.id, text: input.text, ...(input.attachments ? { attachments: input.attachments } : {}) });
   }

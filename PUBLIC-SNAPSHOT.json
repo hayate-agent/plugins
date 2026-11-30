@@ -1,6 +1,6 @@
 {
-  "contentDigest": "2a28bd67cdf9f37fddcdd3d069ef4d456ad4348d586101eeb36766a4245de5b1",
-  "coreSHA": "684f55b2c1c4c52fe244b2695ff35702a7bcec24",
+  "contentDigest": "395209dbace7897248f333ee1ed51aa1168124c126d4f3e20484859a59f1b1a6",
+  "coreSHA": "b653325c95cd759f56825b4197edbd2cea2e5201",
   "files": [
     {
       "mode": "100644",
@@ -120,7 +120,12 @@
     {
       "mode": "100644",
       "path": "agent-link/server.mjs",
-      "sha256": "ca95017ad3266a7e8d028220bf5a61149e23514b3cb985463a2f0c8c52054cb3"
+      "sha256": "4ab0d818d3b005d213d4f8d3bc03bbf943abb5586b93db94fff0948b930dace8"
+    },
+    {
+      "mode": "100644",
+      "path": "agent-link/test/dashboard-tools.test.mjs",
+      "sha256": "0ba551fbbd9dd134e6d7cac3dd568619a2dea8dd81d14b72202052df7085a643"
     },
     {
       "mode": "100644",
@@ -160,7 +165,7 @@
     {
       "mode": "100644",
       "path": "agent-link/workspace-protocol.mjs",
-      "sha256": "b1af151c4640cb631d1f70673dbbec95ccb465a497a2044d972ede21bcc019ba"
+      "sha256": "ebee8cebb391aac543d9b09f72d20a0ea2bad18e9bcfd22e9f0beb9a72ca518d"
     },
     {
       "mode": "100644",
@@ -215,7 +220,7 @@
     {
       "mode": "100644",
       "path": "dashboard-api/index.mjs",
-      "sha256": "2baaebe71f3a14f035a7dc32022ea61ee562566465f9ca5ff89499632e086bb2"
+      "sha256": "92ce69bb51646012cab3e478afc9e8f6f9d9411ba2b753bc3dcc56f38e344967"
     },
     {
       "mode": "100644",
@@ -271,6 +276,11 @@
       "mode": "100644",
       "path": "dashboard-api/test/existing-chats.test.mjs",
       "sha256": "950ccaea790eeb6b941b53fb211c4af95ffae6cce92a5aa80f7a00d795f2fb56"
+    },
+    {
+      "mode": "100644",
+      "path": "dashboard-api/test/files-browse-status.test.mjs",
+      "sha256": "eee1785b629b173aed2b60e0ee7db031154e1dfdc8f839b9f5775aa74fa9960c"
     },
     {
       "mode": "100644",
@@ -334,6 +344,11 @@
     },
     {
       "mode": "100644",
+      "path": "dashboard-api/test/title-surrogate.test.mjs",
+      "sha256": "5c391c631c837870d17bbe445e7e51e9fd8a711196664eed0c43e11266b07c0e"
+    },
+    {
+      "mode": "100644",
       "path": "dashboard-api/test/tls-fixture.mjs",
       "sha256": "67e81583937747e1156ca4e75147fdee91bbef453eb90d21ce79c081d7a501ef"
     },
@@ -350,7 +365,7 @@
     {
       "mode": "100644",
       "path": "dashboard-api/workspace-http.mjs",
-      "sha256": "f032936928d14962f6fbf8cdce54815b55e95b675689273e95dd71ab8229baf8"
+      "sha256": "4d66d279cc82f3d236f9b1cf9e50dc901657a7fb02aa453a3bf5a8e7dbd05fe7"
     },
     {
       "mode": "100644",
@@ -550,7 +565,7 @@
     {
       "mode": "100644",
       "path": "src/completion-prompt.ts",
-      "sha256": "e687f87dc0505ae6cbb43899bad62e587bd696ff0688d56c27e305b4b47af9b1"
+      "sha256": "c1aaab17c37efc24e8139f095fe090c8bb165d15ebfa4608235a56a6beebc0ea"
     },
     {
       "mode": "100644",
@@ -655,7 +670,7 @@
     {
       "mode": "100644",
       "path": "src/matrix-channel.ts",
-      "sha256": "92590412f9ec6ee24d47e8b1d7a543bd954942d4ea99a9d266924d2dc177d7dd"
+      "sha256": "04ad47397bd0d783c0a8ba5cd05ee38d6b8d86684d77fa14eef27a6cc24a3cf1"
     },
     {
       "mode": "100644",
@@ -850,7 +865,7 @@
     {
       "mode": "100644",
       "path": "test/completion-prompt.test.mjs",
-      "sha256": "e2a05902181ad6b864c7e6e80e0add094c72e76ee94a63410a8d20a8df185e87"
+      "sha256": "46a1301a92822f3bfd5056c4a8e19b74bc6cdd5afc4acab1f779a7fc5a41224d"
     },
     {
       "mode": "100644",
@@ -901,6 +916,16 @@
       "mode": "100644",
       "path": "test/fixtures/typesafe-choice.json",
       "sha256": "dadf5633d0c5b67bbad2339e17463ff3b63ed466b5f6c36301bd299ca79178d3"
+    },
+    {
+      "mode": "100644",
+      "path": "test/matrix-batch-delay-env.test.mjs",
+      "sha256": "83a0b03d56160a7a9d9d8125513698b9e5f7ee16fbd52fcf8640984bbc434394"
+    },
+    {
+      "mode": "100644",
+      "path": "test/matrix-sent-at.test.mjs",
+      "sha256": "9cb6adb0c76930b6ad1d6f2e829b3c8c8681c7a5b2ebddfc4f2d18888af3173f"
     },
     {
       "mode": "100644",
@@ -1179,18 +1204,23 @@
     },
     {
       "mode": "100644",
+      "path": "workspace/dashboard-tools-setting.mjs",
+      "sha256": "a2df604f443cf726aa5aa9058b4ad336cd7faf78a73311a254c4438a0184a567"
+    },
+    {
+      "mode": "100644",
       "path": "workspace/event-log.mjs",
       "sha256": "1ced5547676114f063fd09b24f67fd42394126799c3e08257c059b1563b4de31"
     },
     {
       "mode": "100644",
       "path": "workspace/files.mjs",
-      "sha256": "07edb640d79f5328cc84395b303e1e9618ec6134f715a0d88e3f24f801b841ab"
+      "sha256": "af365c458680a3c9abf2ab53df327292b024fc26af53a570d980ba49341bd7be"
     },
     {
       "mode": "100644",
       "path": "workspace/index.mjs",
-      "sha256": "012cb8de828dfe7af67594334f8379423cadc2a0b7666f1cb54da4532edbb428"
+      "sha256": "097bd2829eb998d2a357bd854a443e5386bf84a9311849a6735f920677eb4b74"
     },
     {
       "mode": "100644",
@@ -1220,7 +1250,7 @@
     {
       "mode": "100644",
       "path": "workspace/service.mjs",
-      "sha256": "a54f2186095e2b9afcbcf71a6e25bb617de12b4f1dba43b8ceca9cd9f1ad45b3"
+      "sha256": "9455d27d4811999c6bea972e1a5e4d87eeef4c9569c5ada24d48a17ade9b350e"
     },
     {
       "mode": "100644",
@@ -1269,6 +1299,11 @@
     },
     {
       "mode": "100644",
+      "path": "workspace/test/outline.test.mjs",
+      "sha256": "338826bae70cd929a6a20887d5ed50473aa5f606ce916005e05e08604a63b864"
+    },
+    {
+      "mode": "100644",
       "path": "workspace/test/project-summary.test.mjs",
       "sha256": "013edd1c88c34c7ff56a661489e1ff45f22321f3b5adcbd6e0df33c7b8554e03"
     },
@@ -1284,6 +1319,11 @@
     },
     {
       "mode": "100644",
+      "path": "workspace/test/sent-at.test.mjs",
+      "sha256": "995fd38b3bff7d1f02bfd89d92d18b898a91be994750f5c39ed2daa274c46182"
+    },
+    {
+      "mode": "100644",
       "path": "workspace/test/upload-admission.test.mjs",
       "sha256": "7e9d271dc8779151d6803d8aba5a4ea2f36404268e98bc918bd9777776e80422"
     },
@@ -1295,5 +1335,5 @@
   ],
   "historyPolicy": "fresh snapshot; no private source ancestry or author metadata",
   "schema": 1,
-  "sourceSHA": "d0f08b77ac05c597cfc361c6eeccb9199e1d5fac"
+  "sourceSHA": "569b82731b99dd4f071211a14c169feaa94408e9"
 }
