@@ -3,6 +3,20 @@ import { mkdir, writeFile, open } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { createMediaStore, validatePromptImages, inspectImage, MAX_IMAGE_BYTES } from './media.mjs';
 const IMAGE_CHUNK_BYTES = 60000;
+/** The relay closes a connection on an answer above 250 000 bytes. An outline stays under 150 000: previews get shorter first (every
+ * sent message keeps its circle), only then are the oldest marks dropped. */
+export const OUTLINE_BYTES = 150000;
+export function fitOutline(outline) {
+  let truncated = outline.truncated, marks = outline.marks;
+  const size = list => Buffer.byteLength(JSON.stringify({ ...outline, marks: list, truncated }));
+  for (const length of [120, 60, 30, 0]) {
+    marks = outline.marks.map(mark => ({ ...mark, text: mark.text.slice(0, length) }));
+    if (size(marks) <= OUTLINE_BYTES) return { ...outline, marks, truncated };
+  }
+  truncated = true;
+  while (marks.length > 1 && size(marks) > OUTLINE_BYTES) marks = marks.slice(Math.ceil(marks.length / 10));
+  return { ...outline, marks, truncated };
+}
 const attachmentType = name => ({ png: 'image/png', jpeg: 'image/jpeg', webp: 'image/webp' })[/\.(png|jpeg|webp)$/.exec(name ?? '')?.[1]];
 import { verifyDecodedImage } from './media-decode.mjs';
 import path from 'node:path';
@@ -110,6 +124,40 @@ export class Workspace {
     const more = first > 0;
     if (before !== undefined) return { messages: slice, before: more ? slice[0]?.id ?? null : null, historyTruncated: more, immutable: true };
     return { ...rest, messages: slice, before: more ? slice[0]?.id ?? null : null, historyTruncated: more, busy: !!rest.activity, stream: this.events.head(streamId) };
+  }
+  /** Every message the operator sent in this chat (id, time, short preview, position among all messages): the data of the
+   * timeline rail. Bounded: previews are clipped, at most 3000 marks (the newest). No bodies, no attachments. */
+  outline(principal, streamId) {
+    const { messages = [] } = this.stream(principal, streamId);
+    const marks = [];
+    messages.forEach((message, index) => { if (message?.role === 'user') marks.push({ id: message.id, at: message.at, index, text: String(message.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 120) }); });
+    return fitOutline({ marks: marks.slice(-3000), total: messages.length, truncated: marks.length > 3000 });
+  }
+  /** A bounded window of the chat around one message (older and newer neighbours), for jumping to a message that is not loaded. */
+  around(principal, streamId, messageId, { before = 32, after = 31 } = {}) {
+    const { messages = [] } = this.stream(principal, streamId);
+    const at = messages.findIndex(message => message.id === messageId);
+    if (at < 0) throw Object.assign(Error('Message not found'), { status: 404 });
+    const clip = message => message.attachments?.length ? { ...message, images: message.attachments.map(item => ({ mimeType: attachmentType(item.name), bytes: item.size })) } : message;
+    let from = Math.max(0, at - before), to = Math.min(messages.length, at + after + 1), bytes = 0;
+    const slice = [];
+    // The target is always delivered; neighbours are added outward while the byte budget lasts.
+    const size = message => Buffer.byteLength(JSON.stringify(message));
+    let target = clip(messages[at]);
+    // A target alone above the budget would break the relay answer: its text is cut (the full message stays in the chat).
+    // Measured in serialized bytes (escapes and multibyte text count), halving until it fits.
+    if (size(target) > 100000 && typeof target.text === 'string') {
+      let keep = Math.min(target.text.length, 60000);
+      do { target = { ...target, text: target.text.slice(0, keep) + '\n… (shortened, the full message is in the chat)', shortened: true }; keep = Math.floor(keep / 2); } while (size(target) > 100000 && keep > 0);
+    }
+    bytes += size(target); slice.push(target);
+    let lo = at - 1, hi = at + 1;
+    while ((lo >= from || hi < to)) {
+      if (hi < to) { const m = clip(messages[hi]); if (bytes + size(m) > 150000) to = hi; else { bytes += size(m); slice.push(m); hi++; } }
+      if (lo >= from) { const m = clip(messages[lo]); if (bytes + size(m) > 150000) from = lo + 1; else { bytes += size(m); slice.unshift(m); lo--; } }
+    }
+    const first = lo + 1, last = hi - 1;
+    return { messages: slice, before: first > 0 ? messages[first].id : null, historyTruncated: first > 0, newer: last < messages.length - 1, around: messageId };
   }
   /** Bounded read of one stored image: at most IMAGE_CHUNK_BYTES per call, owner-scoped, signature-checked. */
   async imageChunk(principal, streamId, messageId, index, offset = 0) {
@@ -358,13 +406,15 @@ export class Workspace {
     const input = { session: streamId, target: streamId, sender: principal, id: `${streamId}:${message.id}`, text: message.text.trim(), ...(attachments.length ? { attachments } : {}),
       turn: Object.fromEntries(Object.entries({ model, thinking, instructions }).filter(([, value]) => value !== undefined)) };
     const work = (async () => {
-      let created;
+      let created, sentAt;
       const turn = await this.store.change(next => {
         created = undefined;
         const current = this.#stream(next, principal, streamId);
         const existing = current.messages.find(m => m.id === message.id);
         if (existing && (existing.role !== 'user' || existing.text !== input.text || JSON.stringify(existing.attachments ?? []) !== JSON.stringify(attachments))) throw Error('Message identity conflict');
         if (!existing) { current.updatedAt = Date.now(); created = { id: message.id, role: 'user', text: input.text, at: current.updatedAt }; current.messages.push({ id: message.id, role: 'user', text: input.text, uploadRefs, ...(attachments.length ? { attachments } : {}), turn: input.turn, accepted: false, at: current.updatedAt }); }
+        // Original send time: first durable record of this message id (stable across retries/replays).
+        sentAt = (existing ?? current.messages.find(m => m.id === message.id))?.at;
         return structuredClone(existing?.turn ?? input.turn);
       });
       if (created) this.#emitMessage(streamId, created); // after the durable commit
@@ -375,7 +425,7 @@ export class Workspace {
         const transport = this.#transports.get(stream.legacy.channel);
         if (!transport) throw Error('Original conversation transport is unavailable');
         await transport.submit(stream.legacy.conversationId, { id: message.id, text: input.text }, turn);
-      } else await this.#deliver({ ...input, turn });
+      } else await this.#deliver({ ...input, turn, ...(Number.isSafeInteger(sentAt) && sentAt > 0 ? { sentAt } : {}) });
       await this.store.change(next => { this.#stream(next, principal, streamId).messages.find(m => m.id === message.id).accepted = true; });
       return { accepted: true, id: message.id };
     })();

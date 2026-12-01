@@ -3,6 +3,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 const exec = promisify(execFile);
+const fail = (status, message) => Object.assign(new Error(message), { status });
 const inside = (base, candidate) => { const relative = path.relative(base, candidate); return relative === '' || (!relative.startsWith('..' + path.sep) && relative !== '..' && !path.isAbsolute(relative)); };
 
 /** Server-side picker; roots are operator configuration, not arbitrary HTTP paths. */
@@ -17,10 +18,12 @@ export class Files {
   }
   roots() { return [...this.#roots]; }
   async resolve(value) {
-    if (typeof value !== 'string' || !path.isAbsolute(value)) throw Error('Absolute server directory required');
-    const candidate = await realpath(value);
-    if (!this.#roots.some(root => inside(root, candidate))) throw Error('Directory is outside operator-configured workspace roots');
-    if (!(await stat(candidate)).isDirectory()) throw Error('Directory required');
+    if (typeof value !== 'string' || !path.isAbsolute(value)) throw fail(400, 'Absolute server directory required');
+    let candidate;
+    try { candidate = await realpath(value); }
+    catch (error) { throw error?.code === 'ENOENT' || error?.code === 'ENOTDIR' ? fail(404, 'Directory not found') : error; }
+    if (!this.#roots.some(root => inside(root, candidate))) throw fail(403, 'Directory is outside operator-configured workspace roots');
+    if (!(await stat(candidate)).isDirectory()) throw fail(400, 'Directory required');
     return candidate;
   }
   async browse(value) {

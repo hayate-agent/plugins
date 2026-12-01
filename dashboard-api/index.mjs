@@ -12,6 +12,9 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const MAX_TEXT = 64_000;
 
+/** Truncate to at most `max` UTF-16 units without leaving a lone high surrogate. */
+const clip = (value, max) => { const cut = value.slice(0, max); return /[\ud800-\udbff]$/.test(cut) && value.length > max ? cut.slice(0, -1) : cut; };
+
 /** Native GatewayModule v1. No host imports, SDK subprocess or parallel agent runtime. */
 export default {
   apiVersion: 1,
@@ -408,7 +411,7 @@ export class WebUIChannel {
       if (typeof body.text !== 'string' || !body.text.trim() || body.text.length > MAX_TEXT || !uuid.test(body.id)) throw fail(400, 'Invalid message or ID (maximum 64000 characters)');
       const text = body.text.trim();
       const workspace = this.#services?.get('workspaces');
-      if (workspace?.version === 1 && typeof workspace.implementation.attachConversation === 'function') await workspace.implementation.attachConversation('operator', { conversationId: id, title: this.#chat(id).title === 'New conversation' ? text.slice(0, 72) : this.#chat(id).title });
+      if (workspace?.version === 1 && typeof workspace.implementation.attachConversation === 'function') await workspace.implementation.attachConversation('operator', { conversationId: id, title: this.#chat(id).title === 'New conversation' ? clip(text, 72) : this.#chat(id).title });
       // Persist presentation before host acceptance. Failed/unconfirmed acceptance is safe to retry:
       // the host deduplicates the stable inbound id; no independent execution queue lives here.
       await this.#transaction(data => {
@@ -417,7 +420,7 @@ export class WebUIChannel {
         if (previous && (previous.role !== 'user' || previous.text !== text)) throw fail(409, 'Message ID already used');
         if (!previous) {
           chat.messages.push({ id: body.id, role: 'user', text, at: Date.now(), accepted: false });
-          if (chat.title === 'New conversation') chat.title = text.replace(/\s+/g, ' ').slice(0, 72);
+          if (chat.title === 'New conversation') chat.title = clip(text.replace(/\s+/g, ' '), 72);
           chat.updatedAt = Date.now();
         }
       });

@@ -62,6 +62,8 @@ export function matrixOptionsFromEnv(env: NodeJS.ProcessEnv, home: string): Matr
   if (!env.MATRIX_HOMESERVER || !(env.MATRIX_ACCESS_TOKEN || (env.MATRIX_USER_ID && env.MATRIX_PASSWORD))) return undefined;
   const delay = env.MATRIX_TEXT_BATCH_DELAY_SECONDS ?? env.HERMES_MATRIX_TEXT_BATCH_DELAY_SECONDS;
   const admissionRooms = env.MATRIX_ADMISSION_ROOMS === undefined ? undefined : csv(env.MATRIX_ADMISSION_ROOMS);
+  const delaySeconds = delay ? Number(delay) : undefined;
+  if (delaySeconds !== undefined && !(delaySeconds >= 0 && delaySeconds <= 3600)) throw Error("Invalid MATRIX_TEXT_BATCH_DELAY_SECONDS");
   if (admissionRooms?.some(room => !/^![^\s/:]+:[^\s/]+$/.test(room))) throw Error("Invalid Matrix room admission ID");
   return {
     homeserver: env.MATRIX_HOMESERVER.replace(/\/+$/, ""),
@@ -90,7 +92,7 @@ export function matrixOptionsFromEnv(env: NodeJS.ProcessEnv, home: string): Matr
     processNotices: truthy(env.MATRIX_PROCESS_NOTICES, false),
     approvers: csv(env.MATRIX_APPROVAL_APPROVERS),
     homeRoom: env.MATRIX_HOME_ROOM || env.MATRIX_HOME_CHANNEL || undefined,
-    batchDelayMs: delay ? Math.round(Number(delay) * 1000) : 600,
+    batchDelayMs: delaySeconds === undefined ? 600 : Math.round(delaySeconds * 1000),
     syncStateFile: path.join(home, "matrix-sync.json"),
   };
 }
@@ -694,6 +696,8 @@ export class MatrixChannel implements Channel {
       sender: ev.sender,
       replyTo: { channel: "matrix", target: roomId, thread },
       replyOptional: replyOptional || undefined,
+      // Homeserver send time survives backfill/replay; host receipt time would not.
+      ...(Number.isSafeInteger(ev.origin_server_ts) && ev.origin_server_ts! > 0 ? { sentAt: ev.origin_server_ts } : {}),
     };
     if (media || decrypted || isCommand || this.o.batchDelayMs <= 0) return this.handOff(input);
     // Keyed before auto-threading: rapid top-level messages merge into the first one's thread.

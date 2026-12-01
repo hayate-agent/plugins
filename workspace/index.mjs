@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { dashboardToolsSetting } from './dashboard-tools-setting.mjs';
 import path from 'node:path';
 import { Workspace } from './service.mjs';
 import { loadDecoder } from './media-decode.mjs';
@@ -17,6 +18,10 @@ export default {
     const workspace = new Workspace({ home: api.home, cwd: api.cwd, agent: api.agent, roots: config.roots, executionContexts: api.executionContexts });
     // Uploads need the Core attachment channel and the optional pixel decoder.
     workspace.imageUploads = api.channelAttachments === 1 && Boolean(await loadDecoder());
+    // Tools for generated dashboards (MCP servers of this agent); absent on a Core that does not offer them.
+    // On for every agent by default; workspace.json "dashboardTools": "read" | "off" narrows it (see dashboard-tools-setting.mjs).
+    const dashboard = dashboardToolsSetting(config, api.mcpTools);
+    workspace.dashboardTools = dashboard.host; workspace.dashboardToolsMode = dashboard.mode; workspace.dashboardToolsExplicit = dashboard.explicit;
     await workspace.open();
     api.onStop(() => workspace.stop());
     api.registerService('workspaces', 1, workspace);

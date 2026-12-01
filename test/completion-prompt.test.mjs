@@ -111,3 +111,11 @@ test('scripted checker JSON round-trips through the real core parser', { skip: !
     assert.deepEqual(result, action === null || action === 'invented' ? undefined : verdict);
   }
 });
+
+test('relative operator times resolve only from explicit dates or trusted host time facts', () => {
+  const text = prompt();
+  assert.match(text, /never guess its date or timezone: resolve it only from explicit dates or the trusted HOST TIME FACTS/);
+  assert.match(text, /otherwise return uncertain/);
+  assert.match(text, /A resolved time stays a binding restriction and grants no earlier start/);
+  assert.doesNotMatch(text, /not represented by a numeric grant, return uncertain;/);
+});
