@@ -1,6 +1,6 @@
 {
-  "contentDigest": "5e2615cecea4931996b6a7d510a4c17f890ad07054fe4266a94274a973867b19",
-  "coreSHA": "a91691ff1697d8de0f5087cd467baac4de108ac7",
+  "contentDigest": "461b287cceca997a794ee49eb14ed884ea943ac430d3faf74b1c3a284557493f",
+  "coreSHA": "233b682b1ff5db9f6f1f2f424d33ee7b4cd02119",
   "files": [
     {
       "mode": "100644",
@@ -404,6 +404,11 @@
     },
     {
       "mode": "100644",
+      "path": "dashboard-api/test/work-read.test.mjs",
+      "sha256": "f85fc3c0a097e0eb4d3730a74d0d49a11b43443a7aa81f6a0af3bfc8afe8bcb7"
+    },
+    {
+      "mode": "100644",
       "path": "dashboard-api/test/workspace-http.test.mjs",
       "sha256": "3b774c3facbb7fce47a4a7d283fe7ef6c8a4a1dbd1575379670bf3251d43fa89"
     },
@@ -415,7 +420,7 @@
     {
       "mode": "100644",
       "path": "dashboard-api/workspace-http.mjs",
-      "sha256": "c71bf38f7e4d491edf8df801e1a75dd67395f9ee0c8952467a0260cbf5aee52d"
+      "sha256": "3c7d79ce0370a490ce2b1d5d57732294241cd3e2ac8fd10453a2db9618b49310"
     },
     {
       "mode": "100644",
@@ -1390,5 +1395,5 @@
   ],
   "historyPolicy": "fresh snapshot; no private source ancestry or author metadata",
   "schema": 1,
-  "sourceSHA": "911c5717610042d2617374e006afd183e80e1cf9"
+  "sourceSHA": "86d54f7d5bd8bf7d9ab3aedf5bf2f0ad353afd28"
 }
