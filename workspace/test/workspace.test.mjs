@@ -94,6 +94,7 @@ test('projects and streams work without WebUI and bind their real cwd before ing
   await service.update('operator', 'stream', s.id, { settings: { thinking: 'runtime-value' } });
   await service.submit('operator', s.id, { id: randomUUID(), text: 'inspect' });
   assert.equal(received[0].target, s.id); assert.equal(received[0].turn.model, 'provider/project');
+  assert.equal(received[0].sender, service.channel.operatorSender, 'declared operator sender matches ingress');
   assert.equal(received[0].turn.thinking, 'runtime-value');
   assert.equal(service.stream('operator', s.id).messages[0].accepted, true);
 });

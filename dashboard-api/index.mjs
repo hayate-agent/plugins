@@ -33,6 +33,9 @@ export default {
 
 export class WebUIChannel {
   name = 'webui';
+  // Only loopback or identity-authenticated operator sessions reach #submitChat, which always uses this
+  // sender: the host treats exactly these inputs as the operator (superadmin still needs /sudo).
+  operatorSender = 'webui:local';
   #server;
   #deliver;
   #origin;

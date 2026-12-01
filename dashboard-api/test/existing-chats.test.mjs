@@ -21,6 +21,8 @@ test('existing chats appear in projects and keep original host session key, tran
   const stream = workspace.snapshot('operator').streams[0]; assert.equal(stream.legacy.conversationId, id);
   assert.deepEqual(workspace.stream('operator', stream.id).messages.map(m => m.text), ['Old request', 'Old answer']);
   const project = await workspace.convert('operator', stream.id); assert.equal(project.cwd, home);
+  await assert.rejects(workspace.submit('operator', stream.id, { id: randomUUID(), text: '/orders done x' }, { peer: true }), /Peers cannot send/);
+  assert.equal(received.length, 0, 'peer text never reaches the operator transport');
   const message = { id: randomUUID(), text: 'Continue old work' }; await workspace.submit('operator', stream.id, message);
   assert.equal(received[0].sessionKey, `webui:${id}`); assert.equal(received[0].id, `webui:${id}:${message.id}`);
   assert.equal(bindings.get(`webui:${id}`).cwd, home);
