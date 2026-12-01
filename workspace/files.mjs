@@ -1,4 +1,4 @@
-import { realpath, stat, readdir } from 'node:fs/promises';
+import { realpath, stat, readdir, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -35,6 +35,14 @@ export class Files {
       catch { /* no escape through links, stale or unreadable entries */ }
     }
     return { directory, parent: this.#roots.includes(directory) ? null : path.dirname(directory), entries: entries.sort((a, b) => a.name.localeCompare(b.name)) };
+  }
+  /** A new folder: ONE plain name inside a folder that is inside the roots. Never a path, never a hidden name, never recursive. */
+  async makeDirectory(parentValue, name) {
+    if (typeof name !== 'string' || name !== name.trim() || !name.length || name.length > 128 || /[\\/\u0000-\u001f\u007f]/.test(name) || name.startsWith('.')) throw fail(400, 'invalid-name');
+    const parent = await this.resolve(parentValue);
+    try { await mkdir(path.join(parent, name)); }
+    catch (error) { throw fail(error?.code === 'EEXIST' ? 409 : error?.code === 'EACCES' || error?.code === 'EPERM' ? 403 : 400, error?.code === 'EEXIST' ? 'exists' : error?.code === 'EACCES' || error?.code === 'EPERM' ? 'not-allowed' : 'invalid-name'); }
+    return { directory: await this.resolve(path.join(parent, name)), parent };
   }
   async repository(value) {
     const cwd = await this.resolve(value);

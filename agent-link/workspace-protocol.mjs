@@ -24,7 +24,7 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw deny();
   const snapshot = workspace.snapshot(owner), allowed = new Set(Object.values(config.projects ?? {}));
   if (config.shareStandalone === true) allowed.add(null);
-  const features = ['read-markers', 'idempotent-stream-create', 'organize-streams', 'rename-streams', 'stream-lifecycle-v1', 'fork-streams', 'fork-from-message-v1', 'timeline-outline-v1', 'turn-control-v1', ...(config.shareStandalone === true ? ['standalone-chats', 'working-directory-v1'] : [])];
+  const features = ['read-markers', 'idempotent-stream-create', 'organize-streams', 'rename-streams', 'stream-lifecycle-v1', 'fork-streams', 'fork-from-message-v1', 'timeline-outline-v1', 'turn-control-v1', ...(config.shareStandalone === true ? ['standalone-chats', 'working-directory-v1', 'directory-create-v1'] : [])];
   const stream = id => { const value = workspace.stream(owner, id); if (!allowed.has(value.projectId)) throw deny(); return value; };
   if (capability === 'projects') {
     if (input.action === 'resolve') {
@@ -69,6 +69,12 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
     if (input.action === 'directories' && allowed.has(null)) {
       if (input.path !== undefined && (typeof input.path !== 'string' || input.path.length > 1024)) throw deny();
       return input.path === undefined ? { roots: workspace.files.roots() } : workspace.files.browse(input.path);
+    }
+    // New folder (neutral feature `directory-create-v1`): the same roots as the listing; a refusal is an answer the dialog can show.
+    if (input.action === 'make-directory' && allowed.has(null)) {
+      if (typeof input.path !== 'string' || input.path.length > 1024 || typeof input.name !== 'string' || input.name.length > 128) throw deny();
+      try { return await workspace.files.makeDirectory(input.path, input.name); }
+      catch (error) { if (error?.status === 400 || error?.status === 403 || error?.status === 404 || error?.status === 409) return { error: error.message === 'exists' ? 'exists' : error.message === 'invalid-name' ? 'invalid-name' : 'not-allowed' }; throw error; }
     }
     if (input.action === 'create' && allowed.has(input.projectId)) {
       if (input.cwd !== undefined && (typeof input.cwd !== 'string' || input.cwd.length > 1024 || (input.cwd && input.projectId !== null))) throw deny();

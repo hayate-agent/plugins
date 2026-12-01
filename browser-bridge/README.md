@@ -1,0 +1,65 @@
+# browser-bridge
+
+Native Hayate API-v1 plugin. Lets the agent drive a paired Chromium/Firefox
+browser that may run on another machine. The extension connects **outbound**
+over HTTPS/WSS to the agent's existing dashboard listener; the agent never dials
+the browser. No model loop of its own.
+
+Requires `agent-link` to be built (`npm run build --prefix agent-link`) for the
+vendored `ws` server, and `dashboard-api` with native TLS for the routes below.
+
+## Host APIs used (all present in Core `src/plugins.ts`)
+
+- `api.registerService('browser-bridge', 1, …)` – consumed by `dashboard-api`,
+  same delegation pattern as `agent-link-relay` (no `registerRoute`).
+- `api.registerTool(...)` – tools receive the host `sessionKey`; it is the task
+  binding. Task IDs from model input are never accepted as authority.
+- `api.registerCommand({ name: 'browser', admin: true })` – operator pairing.
+- `api.onStop`, `api.home`.
+
+## Routes (delegated by dashboard-api, HTTPS only)
+
+| Route | Auth | Purpose |
+|---|---|---|
+| `POST /api/browser/v1/pairings/claim` | pairing code | pending device request, no control yet |
+| `POST /api/browser/v1/tickets` | `Bearer <device credential>` | 30 s single-use socket ticket |
+| `GET /api/browser/v1/socket` (WSS) | subprotocols `hayate.browser.v1`, `ticket.<ticket>` | command/result channel |
+
+Only `chrome-extension://` / `moz-extension://` origins (or none) are accepted
+on these routes; the dashboard's same-origin rules for the WebUI are unchanged.
+Operator actions are command-only: `/browser pair | pending | approve <id> |
+reject <id> | revoke <id> | devices`. Credentials and codes are stored as
+SHA-256 hashes in `<home>/browser-bridge/state.json`.
+
+Optional `<home>/browser-bridge.json`: `{ "origin": "https://agent.example:8443",
+"commandTimeoutMs": 30000, "pairingLifetimeMs": 600000 }`.
+
+## Tools
+
+`plugin_browser_devices`, `plugin_browser_open`, `plugin_browser_snapshot`,
+`plugin_browser_act` (click, fill, select, press, scroll, navigate, back,
+forward), `plugin_browser_wait`, `plugin_browser_status`, `plugin_browser_close`,
+`plugin_browser_stop`. Screenshot is not yet exposed as a tool.
+
+## Protocol (v1)
+
+Device → agent: `{type:'hello', v:1, browser, capabilities, receipts?}`; agent
+answers `{type:'welcome', deviceId, connectionEpoch}`.
+Agent → device: `{type:'command', v:1, requestId, connectionEpoch,
+browserSessionId, tabHandle?, operation, args, deadline}`.
+Device → agent: `{type:'accepted', requestId}` then
+`{type:'result', requestId, status:'completed'|'failed', result?, error?}`.
+Results only count on the socket/epoch the command was sent on.
+
+## Receipts and replay
+
+Receipt states: `created → dispatched → accepted → completed | failed | unknown`.
+- Same `requestId` + same content returns the retained receipt (also while in
+  flight); different content is a conflict. Nothing is dispatched twice.
+- Timeout, cancellation, disconnect or agent restart after dispatch → `unknown`.
+  Mutating operations are never retried automatically; the receipt tells the
+  model to snapshot and verify first. Not-yet-dispatched commands fail with
+  "not executed".
+- Mutating commands per tab are serialized; `stop` drops queued commands.
+- On reconnect the device may report its own receipts; only `unknown` agent
+  receipts are reconciled from them. No exactly-once guarantee is claimed.

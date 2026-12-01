@@ -1,0 +1,17 @@
+{
+  "name": "@hayate-agent/browser-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "typecheck": "tsc --noEmit --allowJs --strict false --module nodenext --moduleResolution nodenext --target es2022 --skipLibCheck --types node index.mjs service.mjs http.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  }
+}
