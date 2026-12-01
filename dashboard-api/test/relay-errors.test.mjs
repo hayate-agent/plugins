@@ -25,3 +25,14 @@ test('unknown errors never leak their message; the ledger records the specific r
   const outcome = await ledger.run('operator', `${T0.toString(36)}-op-${'a'.padEnd(20, 'x')}`, {}, async () => { throw Error('Outbound agent disconnected; no work sent'); });
   assert.equal(outcome.ok, false); assert.equal(outcome.status, 503); assert.match(outcome.error, /not connected/);
 });
+
+test('an agent that names its reason is not blamed on an older connector; one without a reason still is', () => {
+  const refused = reason => describeAgentFailure(Object.assign(Error('Target refused the scoped request'), reason ? { reason } : {}));
+  assert.equal(refused('not-found').status, 404); assert.match(refused('not-found').error, /no longer has this item/); assert.doesNotMatch(refused('not-found').error, /older connector/);
+  assert.equal(refused('too-large').status, 413); assert.equal(refused('invalid').status, 400); assert.equal(refused('forbidden').status, 403);
+  assert.equal(refused('conflict').status, 409); assert.equal(refused('timeout').status, 504); assert.equal(refused('unavailable').status, 502);
+  assert.match(refused().error, /older connector/, 'no reason = an old connector');
+  assert.match(refused('something-else').error, /older connector/, 'an unknown reason is not shown');
+  for (const inherited of ['constructor', 'toString', '__proto__']) assert.match(refused(inherited).error, /older connector/, `${inherited} is no reason`);
+  assert.doesNotMatch(describeAgentFailure(Object.assign(Error('Agent disconnected'), { reason: 'not-found' })).error, /no longer has/, 'only a refusal carries a reason');
+});

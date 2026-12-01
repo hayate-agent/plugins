@@ -80,7 +80,7 @@ export class Workspace {
   }
   #stream(data, principal, streamId) {
     actor(principal); const value = data.streams.find(s => s.id === streamId && s.owner === principal);
-    if (!value) throw Error('Stream not found'); return value;
+    if (!value) throw Object.assign(Error('Stream not found'), { status: 404 }); return value;
   }
   registerTransport(name, transport) {
     if (this.#transports.has(name) || typeof transport?.view !== 'function' || typeof transport?.submit !== 'function') throw Error('Invalid or duplicate conversation transport');

@@ -287,3 +287,16 @@ test('loading the outbound plugin registers the connect tool next to the command
   assert.deepEqual(tools, ['plugin_agent_link_connect'], 'the agent has a real tool for it');
   assert.deepEqual(commands, ['agent-link-outbound']);
 });
+
+test('a refusal names its reason end to end (not found is not "older connector"); the reason is one fixed word', async t => {
+  const f = await fixture(t); const { agent } = await register(f);
+  const stream = await f.central.request('operator', agent.id, 'streams', { action: 'create', projectId: f.project.id, title: 'Reasons', idempotencyKey: randomUUID() });
+  const refusal = request => f.central.request('operator', agent.id, 'messages', request).then(() => null, error => error);
+  // A picture that does not exist in a chat that does: the agent says "not found" (it is NOT an old connector).
+  const missing = await refusal({ action: 'image-read', streamId: stream.id, messageId: 'nope', index: 0, offset: 0 });
+  assert.ok(missing, 'refused'); assert.match(missing.message, /Target refused/); assert.equal(missing.reason, 'not-found');
+  // A chat that does not exist (anymore) is "not found" as well.
+  const gone = await refusal({ action: 'read', streamId: 'does-not-exist' });
+  assert.equal(gone.reason, 'not-found');
+  for (const error of [missing, gone]) assert.deepEqual(Object.keys(error).filter(key => !['code'].includes(key)), ['reason'], 'only the fixed word is attached');
+});

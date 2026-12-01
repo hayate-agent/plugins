@@ -244,6 +244,11 @@ export class WebUIChannel {
         } catch { socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); }
         return;
       }
+      if (req.url === '/api/browser/v1/socket') {
+        const browser = this.#services?.get('browser-bridge');
+        if (this.#closing || browser?.version !== 1 || !this.#browserTransportAllowed(req)) { socket.destroy(); return; }
+        browser.implementation.handleUpgrade(req, socket, head); return;
+      }
       const relay = this.#services?.get('agent-link-relay');
       if (this.#closing || relay?.version !== 1 || !req.socket.encrypted || req.url !== '/api/agent-link/v1/connect') { socket.destroy(); return; }
       const task = relay.implementation.handleUpgrade(req, socket, head);
@@ -304,6 +309,12 @@ export class WebUIChannel {
       return value;
     } catch (error) { if (error.status) throw error; throw fail(400, 'Invalid JSON object'); }
   }
+  // Remote browsers require TLS. Plain HTTP is accepted only when the listener itself is
+  // loopback-bound without TLS (local agent/browser on the same machine); no proxy trust.
+  #browserTransportAllowed(req) {
+    if (req.socket.encrypted) return true;
+    return !this.#access.tls && ['127.0.0.1', '::1'].includes(this.#access.host);
+  }
   async #handle(req, res) {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -313,6 +324,12 @@ export class WebUIChannel {
     // Exact authority prevents DNS rebinding. No proxy or forwarded-header trust.
     if (req.headers.host !== new URL(this.#origin).host) throw fail(403, 'Invalid host');
     if (this.#closing) throw fail(503, 'WebUI stopping');
+    // Paired browser extensions: device endpoints own their origin/credential checks.
+    if (req.url.startsWith('/api/browser/v1/')) {
+      const browser = this.#services?.get('browser-bridge');
+      if (!this.#browserTransportAllowed(req) || browser?.version !== 1) throw fail(404, 'Browser bridge not enabled');
+      await browser.implementation.handleRequest(req, res); return;
+    }
     if (req.headers.origin && req.headers.origin !== this.#origin) throw fail(403, 'Invalid origin');
     if (req.headers['sec-fetch-site'] && !['same-origin', 'none'].includes(req.headers['sec-fetch-site'])) throw fail(403, 'Cross-site request refused');
     if (['/api/agent-link/v1/enroll', '/api/agent-link/v1/leave'].includes(req.url)) {

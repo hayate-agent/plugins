@@ -5,6 +5,7 @@ import { Store } from '../shared/store.mjs';
 import { canonicalOrigin } from './transport.mjs';
 import { CAPABILITIES } from './workspace-protocol.mjs';
 import { enrollmentPrompt, INVITATION_LIFETIME_MS } from './enroll-prompt.mjs';
+const REFUSAL_REASONS = new Set(['invalid', 'forbidden', 'not-found', 'conflict', 'too-large', 'timeout', 'unavailable']);
 import { WebSocketServer } from './vendor/websocket.mjs';
 const digest = value => createHash('sha256').update(value).digest('hex');
 const secret = () => randomBytes(32).toString('base64url');
@@ -190,7 +191,8 @@ export class AgentRelay {
             if (frame.type !== 'response' || !UUID.test(frame.id) || typeof frame.ok !== 'boolean') throw refused();
             if (!pending) return; // Late response to a timed-out/cancelled request is never replayed.
             if (pending.session !== session) throw refused();
-            pending.finish(frame.ok ? null : Error('Target refused the scoped request'), frame.result);
+            // The agent says WHY it refused (one fixed word); anything else is dropped, so an old connector (no reason) stays "unknown".
+            pending.finish(frame.ok ? null : Object.assign(Error('Target refused the scoped request'), REFUSAL_REASONS.has(frame.reason) ? { reason: frame.reason } : {}), frame.result);
           } catch { ws.close(1008, 'Invalid protocol'); }
         });
       });
