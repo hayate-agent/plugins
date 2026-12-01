@@ -2,7 +2,7 @@ import { describeAgentFailure } from './relay-errors.mjs';
 /** HTTP projection only. Projects, files, secrets and agent registration belong
  * to independently installed backend plugins, never to the WebUI data store. */
 export function validateAgentRead(capability, input) {
-  const allowed = { projects: ['list', 'resolve'], streams: ['list', 'fork-eligibility'], messages: ['read', 'submission-status', 'changes', 'image-read', 'outline', 'around'], activity: ['list'] };
+  const allowed = { projects: ['list', 'resolve'], streams: ['list', 'fork-eligibility', 'directories'], messages: ['read', 'submission-status', 'changes', 'image-read', 'outline', 'around'], activity: ['list'] };
   if (!input || typeof input !== 'object' || Array.isArray(input) || !allowed[capability]?.includes(input.action)) {
     // Dashboard polling: listing tools, or a call the browser declares read-only (the agent enforces that claim).
     const dashboardRead = capability === 'messages' && input?.action === 'dashboard-tools' && (input.op === 'list' || input.op === 'call' && input.readOnly === true);

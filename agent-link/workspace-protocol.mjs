@@ -6,7 +6,7 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw deny();
   const snapshot = workspace.snapshot(owner), allowed = new Set(Object.values(config.projects ?? {}));
   if (config.shareStandalone === true) allowed.add(null);
-  const features = ['read-markers', 'idempotent-stream-create', 'organize-streams', 'rename-streams', 'stream-lifecycle-v1', 'fork-streams', 'fork-from-message-v1', 'timeline-outline-v1', 'pi-live-v1', ...(config.shareStandalone === true ? ['standalone-chats'] : [])];
+  const features = ['read-markers', 'idempotent-stream-create', 'organize-streams', 'rename-streams', 'stream-lifecycle-v1', 'fork-streams', 'fork-from-message-v1', 'timeline-outline-v1', 'turn-control-v1', ...(config.shareStandalone === true ? ['standalone-chats', 'working-directory-v1'] : [])];
   const stream = id => { const value = workspace.stream(owner, id); if (!allowed.has(value.projectId)) throw deny(); return value; };
   if (capability === 'projects') {
     if (input.action === 'resolve') {
@@ -46,7 +46,16 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
       stream(input.streamId); if (!allowed.has(input.projectId)) throw deny();
       await workspace.update(owner, 'stream', input.streamId, { projectId: input.projectId }); return { moved: true };
     }
-    if (input.action === 'create' && allowed.has(input.projectId)) return workspace.createStream(owner, { projectId: input.projectId, title: input.title, idempotencyKey: input.idempotencyKey });
+    // Folder choice for a new chat (neutral feature `working-directory-v1`): this agent keeps its own working directories and only
+    // lists what the operator configured as roots. Without a choice a new chat uses the agent's own default.
+    if (input.action === 'directories' && allowed.has(null)) {
+      if (input.path !== undefined && (typeof input.path !== 'string' || input.path.length > 1024)) throw deny();
+      return input.path === undefined ? { roots: workspace.files.roots() } : workspace.files.browse(input.path);
+    }
+    if (input.action === 'create' && allowed.has(input.projectId)) {
+      if (input.cwd !== undefined && (typeof input.cwd !== 'string' || input.cwd.length > 1024 || (input.cwd && input.projectId !== null))) throw deny();
+      return workspace.createStream(owner, { projectId: input.projectId, title: input.title, idempotencyKey: input.idempotencyKey, ...(input.cwd ? { cwd: input.cwd } : {}) });
+    }
   }
   if (capability === 'messages') {
     stream(input.streamId);
@@ -86,7 +95,12 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
       throw deny();
     }
     if (input.action === 'mark-read') { await workspace.update(owner, 'stream', input.streamId, { read: true }); return { read: true }; }
-    if (input.action === 'send') return workspace.submit(owner, input.streamId, { id: input.id, text: input.text, ...(input.attachments ? { attachments: input.attachments } : {}) });
+    // Turn control (neutral feature `turn-control-v1`): stop the running turn; the delivery mode of a message is `steer` or `followUp`.
+    if (input.action === 'stop') return workspace.stopTurn(owner, input.streamId);
+    if (input.action === 'send') {
+      if (input.mode !== undefined && !['steer', 'followUp'].includes(input.mode)) throw deny();
+      return workspace.submit(owner, input.streamId, { id: input.id, text: input.text, ...(input.attachments ? { attachments: input.attachments } : {}), ...(input.mode ? { mode: input.mode } : {}) });
+    }
   }
   if (capability === 'activity' && input.action === 'list') return { streams: snapshot.streams.filter(value => allowed.has(value.projectId)).map(({ id, projectId, activity, unread }) => ({ id, projectId, activity, unread })) };
   throw deny();
