@@ -1,7 +1,7 @@
 import test from 'node:test';
 import sharp from 'sharp';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, readFile, writeFile, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, readFile, writeFile, symlink, realpath } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,7 +9,8 @@ import { Workspace } from '../service.mjs';
 import { Store } from '../../shared/store.mjs';
 
 async function setup(t) {
-  const home = await mkdtemp(path.join(os.tmpdir(), 'workspace-'));
+  // macOS: tmpdir() is a symlink (/var -> /private/var); the service reports real paths.
+  const home = await realpath(await mkdtemp(path.join(os.tmpdir(), 'workspace-')));
   const a = path.join(home, 'a'), b = path.join(home, 'b'); await mkdir(a); await mkdir(b);
   const bindings = new Map();
   const service = new Workspace({ home, cwd: home, executionContexts: { async bind(key, value) { bindings.set(key, value); }, get: key => bindings.get(key) } });
@@ -238,5 +239,52 @@ test('the bundled openui guide is intact and carries its checksum', async () => 
   const { OPENUI_GUIDE, OPENUI_GUIDE_SHA256 } = await import('../openui-guide.mjs');
   const { createHash } = await import('node:crypto');
   assert.equal(createHash('sha256').update(OPENUI_GUIDE).digest('hex'), OPENUI_GUIDE_SHA256, 'regenerate with: node scripts/openui-guide.mjs --out <plugins>/workspace/openui-guide.mjs');
-  assert.doesNotMatch(OPENUI_GUIDE, /Button\(|@Run|Btn\(/, 'chat blocks are data-only');
+  // Chat blocks reach the dashboard tools; the agent must be told how and never that they do not exist.
+  assert.doesNotMatch(OPENUI_GUIDE, /cannot fetch data or call tools/);
+  assert.match(OPENUI_GUIDE, /## Query — Live Data Fetching/); assert.match(OPENUI_GUIDE, /## Mutation — Write Operations/); assert.match(OPENUI_GUIDE, /Btn\(label: string, action\?: ActionExpression\)/);
+  assert.match(OPENUI_GUIDE, /never offer to build one/);
+  assert.doesNotMatch(OPENUI_GUIDE.replaceAll('NOT `$metrics = Query(...)`', '').replaceAll('NOT `$result`', ''), /Button\(|TextContent\(|@Reset|@Set\b|@ToAssistant|@OpenUrl|\$\w+ = |, \$\w+[,}\)]/, 'only examples the chat can render');
+});
+
+test('the chat header gets model, reasoning and token figures from the agent\'s usage events', async t => {
+  const { service } = await setup(t);
+  const chat = await service.createStream('operator', { title: 'Usage chat' });
+  assert.equal(service.stream('operator', chat.id).usage, undefined, 'no figures before the first answer');
+  service.channel.turnEvent({ target: chat.id }, { type: 'usage', model: 'anthropic/claude-x', thinking: 'high', input: 1000, output: 200, cacheRead: 5000, cacheWrite: 10, costUsd: 0.05 });
+  service.channel.turnEvent({ target: chat.id }, { type: 'usage', model: 'anthropic/claude-y', input: 100, output: 50, cacheRead: 0, cacheWrite: 0, costUsd: 0.01 });
+  for (let i = 0; i < 100 && service.stream('operator', chat.id).usage?.model !== 'anthropic/claude-y'; i++) await new Promise(resolve => setTimeout(resolve, 50));
+  const usage = service.stream('operator', chat.id).usage;
+  assert.deepEqual(usage.totals, { input: 1100, output: 250, cacheRead: 5000, cacheWrite: 10, cost: 0.06 });
+  assert.equal(usage.model, 'anthropic/claude-y', 'the model of the LAST answer');
+  assert.equal(usage.thinkingLevel, 'high', 'a later answer without a level keeps the last known one');
+  assert.equal(usage.tokens, 150, 'context size is that of the last answer');
+  assert.ok(!('usage' in service.page('operator', chat.id)) || service.page('operator', chat.id).usage.model, 'page carries it');
+  assert.equal(service.page('operator', chat.id).usage.model, 'anthropic/claude-y', 'the first page of the chat carries the figures');
+  const { usage: inSnapshot } = service.snapshot('operator').streams.find(item => item.id === chat.id);
+  assert.equal(inSnapshot, undefined, 'the chat list stays small: no figures there');
+});
+
+test('delivery mode and stop are translated to the agent\'s own commands; the chat keeps the text the operator typed', async t => {
+  const { service } = await setup(t);
+  const received = []; await service.channel.start(async input => { received.push(input); });
+  const chat = await service.createStream('operator', { title: 'Control chat' });
+  const send = (text, mode, extra = {}) => service.submit('operator', chat.id, { id: randomUUID(), text, ...(mode ? { mode } : {}), ...extra });
+  await send('Hallo');                           assert.equal(received.at(-1).text, 'Hallo', 'no mode: unchanged');
+  await send('Bitte auch X', 'steer');           assert.equal(received.at(-1).text, '/steer Bitte auch X');
+  await send('Danach Y', 'followUp');            assert.equal(received.at(-1).text, '/queue Danach Y');
+  await send('/title Neu', 'steer');             assert.equal(received.at(-1).text, '/title Neu', 'a command typed by the operator is never wrapped');
+  await assert.rejects(service.stopTurn('other', chat.id), /not found/, 'another principal cannot stop it');
+  assert.deepEqual(await service.stopTurn('operator', chat.id), { stopped: true });
+  assert.equal(received.at(-1).text, '/stop'); assert.equal(received.at(-1).session, chat.id);
+  const shown = service.stream('operator', chat.id).messages.filter(m => m.role === 'user').map(m => m.text);
+  assert.deepEqual(shown, ['Hallo', 'Bitte auch X', 'Danach Y', '/title Neu'], 'the history shows what was typed, not the command wrapper');
+});
+
+test('a new chat may be started in a chosen folder inside the roots; no choice = the agent\'s own default; outside the roots is refused', async t => {
+  const { service, a, b, home } = await setup(t);
+  const own = await service.createStream('operator', { title: 'Default', cwd: '' });
+  assert.equal(own.cwd, await realpath(home), 'empty choice = default');
+  const chosen = await service.createStream('operator', { title: 'Chosen', cwd: a });
+  assert.equal(chosen.cwd, await realpath(a));
+  await assert.rejects(service.createStream('operator', { title: 'Outside', cwd: os.tmpdir() + '/..' }), /outside|Absolute|not found/i);
 });

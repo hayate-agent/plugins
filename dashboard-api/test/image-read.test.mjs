@@ -7,3 +7,10 @@ test('image-read is a read-only browser operation, uploads and sends are not', (
  for (const action of ['media-chunk', 'send', 'fork']) assert.throws(() => validateAgentRead('messages', { action }), { status: 405 });
  assert.throws(() => validateAgentRead('projects', input), { status: 405 });
 });
+
+test('listing folders is a read-only browser operation; creating or stopping is not', () => {
+ const input = { action: 'directories', path: '/work' };
+ assert.deepEqual(validateAgentRead('streams', input), { capability: 'streams', input });
+ for (const action of ['create', 'fork', 'lifecycle']) assert.throws(() => validateAgentRead('streams', { action }), { status: 405 });
+ assert.throws(() => validateAgentRead('messages', { action: 'stop' }), { status: 405 });
+});

@@ -108,3 +108,33 @@ test('over a REAL direct pairing (inbound server) the default offers a peer read
   f.workspace.dashboardToolsExplicit = true;
   assert.deepEqual((await list()).tools.map(tool => tool.name), ['mcp__ado__list_tickets', 'mcp__ado__close_ticket'], 'the operator wrote "all" himself');
 });
+
+test('a Hayate agent never announces itself as a PI host: it keeps its own working directory and has no PI controls', async () => {
+  for (const capability of ['projects', 'streams']) {
+    const answer = await workspaceRequest(workspace, config, 'operator', capability, { action: capability === 'projects' ? 'resolve' : 'list' });
+    assert.ok(Array.isArray(answer.features), `${capability} announces features`);
+    assert.ok(!answer.features.includes('pi-live-v1') && !answer.features.includes('pi-host-v1'), `${capability}: no PI marker in ${answer.features}`);
+  }
+});
+
+test('neutral protocol: a Hayate agent offers folders and turn control without exposing its harness', async () => {
+  const calls = [];
+  const ws = { ...workspace, files: { roots: () => ['/work'], browse: async path => ({ directory: path, parent: '/work', entries: [] }) },
+    createStream: async (owner, input) => { calls.push(['create', input]); return { id: 'n', ...input }; },
+    stopTurn: async (owner, id) => { calls.push(['stop', id]); return { stopped: true }; },
+    submit: async (owner, id, message) => { calls.push(['submit', message]); return { accepted: true }; } };
+  const features = (await workspaceRequest(ws, config, 'operator', 'streams', { action: 'list' })).features;
+  assert.ok(features.includes('working-directory-v1') && features.includes('turn-control-v1'));
+  assert.ok(!features.some(name => name.startsWith('pi-')), 'no PI marker');
+  assert.deepEqual(await workspaceRequest(ws, config, 'operator', 'streams', { action: 'directories' }), { roots: ['/work'] });
+  assert.equal((await workspaceRequest(ws, config, 'operator', 'streams', { action: 'directories', path: '/work/a' })).directory, '/work/a');
+  await assert.rejects(workspaceRequest(ws, config, 'operator', 'streams', { action: 'directories', path: 5 }), /refused/);
+  await workspaceRequest(ws, config, 'operator', 'streams', { action: 'create', projectId: null, title: 't', idempotencyKey: 'k', cwd: '/work/a' });
+  await workspaceRequest(ws, config, 'operator', 'streams', { action: 'create', projectId: null, title: 't', idempotencyKey: 'k' });
+  assert.equal(calls[0][1].cwd, '/work/a'); assert.ok(!('cwd' in calls[1][1]), 'no choice: no cwd is sent on');
+  await assert.rejects(workspaceRequest(ws, config, 'operator', 'streams', { action: 'create', projectId: null, cwd: {} }), /refused/);
+  assert.deepEqual(await workspaceRequest(ws, config, 'operator', 'messages', { action: 'stop', streamId: 's' }), { stopped: true });
+  await workspaceRequest(ws, config, 'operator', 'messages', { action: 'send', streamId: 's', id: 'i', text: 'x', mode: 'steer' });
+  assert.equal(calls.at(-1)[1].mode, 'steer');
+  await assert.rejects(workspaceRequest(ws, config, 'operator', 'messages', { action: 'send', streamId: 's', id: 'i', text: 'x', mode: 'rm -rf' }), /refused/);
+});

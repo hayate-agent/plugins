@@ -56,6 +56,19 @@ export class Workspace {
     try { this.#deltas.event(streamId, 'entry.appended', { message: entry }); }
     catch { try { this.events.append(streamId, 'history.reset', { reason: 'oversized' }); } catch { /* next page repairs */ } }
   }
+  /** Figures of the chat header (same shape as the PI gateway's `usage`): sums over all answers, the last answer's context size,
+   * the model and reasoning level of the last answer. One `usage` event = one finished assistant message. Display only. */
+  async #recordUsage(streamId, event) {
+    const num = value => Number.isFinite(value) && value > 0 ? value : 0, text = value => typeof value === 'string' && value ? value.slice(0, 120) : undefined;
+    await this.store.change(data => {
+      const stream = data.streams.find(item => item.id === streamId); if (!stream) return;
+      const before = stream.usage?.totals ?? {};
+      const totals = { input: num(before.input) + num(event.input), output: num(before.output) + num(event.output), cacheRead: num(before.cacheRead) + num(event.cacheRead), cacheWrite: num(before.cacheWrite) + num(event.cacheWrite), cost: Math.round((num(before.cost) + num(event.costUsd)) * 1e6) / 1e6 };
+      const tokens = num(event.input) + num(event.cacheRead) + num(event.cacheWrite) + num(event.output);
+      stream.usage = { totals, tokens: tokens || stream.usage?.tokens || null, model: text(event.model) ?? stream.usage?.model, thinkingLevel: text(event.thinking) ?? stream.usage?.thinkingLevel };
+    });
+    this.#activityChanged();
+  }
   #activityChanged() {
     if (this.#stopping || this.#notification) return;
     this.#notification = setTimeout(() => { this.#notification = undefined; this.#publish(); }, 60);
@@ -82,7 +95,7 @@ export class Workspace {
   }
   snapshot(principal) {
     actor(principal); const data = this.store.read();
-    const streams = data.streams.filter(s => s.owner === principal).map(({ messages, receipts, owner, forkContext, forkText, ...stream }) => ({ ...stream,
+    const streams = data.streams.filter(s => s.owner === principal).map(({ messages, receipts, owner, forkContext, forkText, usage, ...stream }) => ({ ...stream,
       features: this.imageUploads && !stream.legacy ? ['image-prompt-v1'] : [],
       updatedAt: stream.legacy ? this.#external(stream).updatedAt ?? stream.updatedAt : stream.updatedAt,
       unread: stream.completed > (stream.read ?? 0), activity: stream.legacy ? this.#external(stream).activity ?? null : this.#live.get(stream.id) ?? null }));
@@ -203,7 +216,7 @@ export class Workspace {
     actor(principal);
     const data = this.store.read(); const project = input.projectId == null ? null : this.#project(data, principal, input.projectId);
     if (input.idempotencyKey !== undefined && !id(input.idempotencyKey)) throw Error('Stream creation key must be a UUID');
-    const creation = { projectId: project?.id ?? null, title: title(input.title ?? 'New chat'), cwd: input.cwd ?? project?.cwd ?? this.cwd };
+    const creation = { projectId: project?.id ?? null, title: title(input.title ?? 'New chat'), cwd: input.cwd || project?.cwd || this.cwd };
     const previous = data.streams.find(stream => stream.owner === principal && input.idempotencyKey && stream.creationKey === input.idempotencyKey);
     if (previous) {
       if (JSON.stringify(previous.creation) !== JSON.stringify(creation)) throw Error('Stream creation identity conflict');
@@ -359,6 +372,21 @@ export class Workspace {
     }
     return result;
   }
+  /** The dashboard's delivery mode, translated for this agent's own harness: `steer` = after the next tool call, `followUp` = after the
+   * current turn. Both are ordinary Core commands; the stored message keeps its original text. Not used for messages with images
+   * (a command cannot carry them) and not for commands the operator typed themself. */
+  #withMode(text, mode, images) {
+    if (images || text.startsWith('/') || (mode !== 'steer' && mode !== 'followUp')) return text;
+    return `${mode === 'steer' ? '/steer' : '/queue'} ${text}`;
+  }
+  /** Stops the running turn of a chat: the same `/stop` every conversation has (turn, queue, continuations, children). */
+  async stopTurn(principal, streamId) {
+    if (this.#stopping || !this.#deliver) throw Error('Workspace ingress is not running');
+    const stream = this.#stream(this.store.read(), principal, streamId);
+    if (stream.legacy) throw Error('Stopping is not available for this conversation');
+    await this.#deliver({ session: streamId, target: streamId, sender: principal, id: `${streamId}:stop:${randomUUID()}`, text: '/stop' });
+    return { stopped: true };
+  }
   async submit(principal, streamId, message) {
     if (this.#stopping || !this.#deliver) throw Error('Workspace ingress is not running');
     if (!id(message.id) || typeof message.text !== 'string' || (!message.text.trim() && !message.attachments?.length)) throw Error('A stable message UUID and text are required');
@@ -425,7 +453,7 @@ export class Workspace {
         const transport = this.#transports.get(stream.legacy.channel);
         if (!transport) throw Error('Original conversation transport is unavailable');
         await transport.submit(stream.legacy.conversationId, { id: message.id, text: input.text }, turn);
-      } else await this.#deliver({ ...input, turn, ...(Number.isSafeInteger(sentAt) && sentAt > 0 ? { sentAt } : {}) });
+      } else await this.#deliver({ ...input, text: this.#withMode(input.text, message.mode, attachments.length), turn, ...(Number.isSafeInteger(sentAt) && sentAt > 0 ? { sentAt } : {}) });
       await this.store.change(next => { this.#stream(next, principal, streamId).messages.find(m => m.id === message.id).accepted = true; });
       return { accepted: true, id: message.id };
     })();
@@ -450,6 +478,7 @@ export class Workspace {
       if (meta.presentation !== 'progress' && !meta.approvalId) { this.#live.delete(to.target); this.#deltas.event(to.target, 'turn.status', { busy: false }); }
     },
     turnEvent: (to, event) => {
+      if (event?.type === 'usage') { this.#recordUsage(to.target, event).catch(() => { /* the figures are display only */ }); return; }
       const activity = this.#live.get(to.target) ?? { text: '', tools: {}, completed: 0, failed: 0, startedAt: Date.now() };
       if (event.type === 'text') { activity.text += event.delta; this.#deltas.text(to.target, event.delta); }
       if (event.type === 'tool') {
