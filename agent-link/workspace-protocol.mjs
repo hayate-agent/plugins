@@ -1,6 +1,24 @@
 const deny = () => Object.assign(Error('Peer request refused'), { status: 403 });
 export const CAPABILITIES = ['projects', 'streams', 'messages', 'activity'];
 
+/** Tools of this agent's MCP servers for generated dashboards. Used by the relay/peer protocol AND by the agent's own dashboard. */
+export async function dashboardToolsRequest(workspace, input, { inbound = false } = {}) {
+  // On for the operator's own dashboard (outbound relay). A directly paired peer (`inbound`) never gets write tools from
+  // the default: only if workspace.json says "all" itself. Reading chats gives no authority over this agent's MCP servers.
+  const host = workspace.dashboardTools, configured = workspace.dashboardToolsMode ?? (host ? 'all' : 'off');
+  const mode = inbound && configured === 'all' && workspace.dashboardToolsExplicit !== true ? 'read' : configured;
+  const visible = async () => (await host.list()).slice(0, 64).map(({ name, kind }) => ({ name, kind: kind === 'read' ? 'read' : 'write' })).filter(tool => mode === 'all' || tool.kind === 'read');
+  if (input.op === 'list') return { tools: host && mode !== 'off' ? await visible() : [] };
+  if (input.op === 'call' && typeof input.tool === 'string' && host && mode !== 'off') {
+    const args = input.args ?? {};
+    if (!args || typeof args !== 'object' || Array.isArray(args) || JSON.stringify(args).length > 65536) throw deny();
+    const tool = (await visible()).find(entry => entry.name === input.tool);
+    if (!tool || (input.readOnly === true || mode === 'read') && tool.kind !== 'read') throw deny();
+    return { result: await host.call(input.tool, args, { readOnly: input.readOnly === true || mode === 'read' }) };
+  }
+  throw deny();
+}
+
 /** Same target-owned authorization for direct HTTPS and outbound WSS. */
 export async function workspaceRequest(workspace, config, owner, capability, input, { inbound = false } = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw deny();
@@ -78,28 +96,15 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
     // `readOnly: true` (sent by the browser for polling reads) is enforced HERE: the agent refuses it for anything
     // the MCP server did not declare read-only, so a read-path request can never write.
     // Available on every agent; workspace.json `dashboardTools` ("read" | "off") can only narrow it. Messages access alone grants no more than that.
-    if (input.action === 'dashboard-tools') {
-      // On for the operator's own dashboard (outbound relay). A directly paired peer (`inbound`) never gets write tools from
-      // the default: only if workspace.json says "all" itself. Reading chats gives no authority over this agent's MCP servers.
-      const host = workspace.dashboardTools, configured = workspace.dashboardToolsMode ?? (host ? 'all' : 'off');
-      const mode = inbound && configured === 'all' && workspace.dashboardToolsExplicit !== true ? 'read' : configured;
-      const visible = async () => (await host.list()).slice(0, 64).map(({ name, kind }) => ({ name, kind: kind === 'read' ? 'read' : 'write' })).filter(tool => mode === 'all' || tool.kind === 'read');
-      if (input.op === 'list') return { tools: host && mode !== 'off' ? await visible() : [] };
-      if (input.op === 'call' && typeof input.tool === 'string' && host && mode !== 'off') {
-        const args = input.args ?? {};
-        if (!args || typeof args !== 'object' || Array.isArray(args) || JSON.stringify(args).length > 65536) throw deny();
-        const tool = (await visible()).find(entry => entry.name === input.tool);
-        if (!tool || (input.readOnly === true || mode === 'read') && tool.kind !== 'read') throw deny();
-        return { result: await host.call(input.tool, args, { readOnly: input.readOnly === true || mode === 'read' }) };
-      }
-      throw deny();
-    }
+    if (input.action === 'dashboard-tools') return dashboardToolsRequest(workspace, input, { inbound });
     if (input.action === 'mark-read') { await workspace.update(owner, 'stream', input.streamId, { read: true }); return { read: true }; }
+    // Directly paired peers (inbound) are not operator input: distinct sender, no operator commands. The outbound
+    // relay serves the operator's own dashboard and stays the operator (as for dashboard tools above).
     // Turn control (neutral feature `turn-control-v1`): stop the running turn; the delivery mode of a message is `steer` or `followUp`.
-    if (input.action === 'stop') return workspace.stopTurn(owner, input.streamId);
+    if (input.action === 'stop') return workspace.stopTurn(owner, input.streamId, { peer: inbound === true });
     if (input.action === 'send') {
       if (input.mode !== undefined && !['steer', 'followUp'].includes(input.mode)) throw deny();
-      return workspace.submit(owner, input.streamId, { id: input.id, text: input.text, ...(input.attachments ? { attachments: input.attachments } : {}), ...(input.mode ? { mode: input.mode } : {}) });
+      return workspace.submit(owner, input.streamId, { id: input.id, text: input.text, ...(input.attachments ? { attachments: input.attachments } : {}), ...(input.mode ? { mode: input.mode } : {}) }, { peer: inbound === true });
     }
   }
   if (capability === 'activity' && input.action === 'list') return { streams: snapshot.streams.filter(value => allowed.has(value.projectId)).map(({ id, projectId, activity, unread }) => ({ id, projectId, activity, unread })) };

@@ -34,6 +34,7 @@ test('native ingress fixes routing and sender, preserves retry identity and Unic
   assert.equal((await post(`/api/chats/${chat.id}/messages`, body)).status, 202);
   assert.equal(received[0].sessionKey, `webui:${chat.id}`);
   assert.equal(received[0].sender, 'webui:local');
+  assert.equal(new WebUIChannel({ home: os.tmpdir(), port: 0 }).operatorSender, received[0].sender, 'declared operator sender matches ingress');
   assert.equal(received[0].id, received[1].id);
   assert.equal(received[0].text, body.text);
   assert.equal((await get(`/api/chats/${chat.id}`)).messages.length, 1);

@@ -27,6 +27,10 @@ test('two headless instances pair over verified TLS, scope projects, exchange wo
   assert.equal(f.bindings.get(`plugin:workspaces:${stream.id}`).cwd, f.targetHome);
   await f.central.request('operator', agent.id, 'messages', { action: 'send', streamId: stream.id, id: randomUUID(), text: 'Do work' });
   assert.equal(f.received.length, 1); assert.equal(f.received[0].turn.model, 'provider/model');
+  assert.equal(f.received[0].sender, 'peer:operator', 'peer text has its own sender');
+  assert.notEqual(f.received[0].sender, f.workspace.channel.operatorSender, 'a scoped peer is never the operator surface');
+  await f.central.request('operator', agent.id, 'messages', { action: 'stop', streamId: stream.id });
+  const stop = f.received.pop(); assert.equal(stop.text, '/stop'); assert.equal(stop.sender, 'peer:operator', 'peer turn control is not operator input');
   const conversation = await f.central.request('operator', agent.id, 'messages', { action: 'read', streamId: stream.id });
   assert.equal(conversation.messages.at(-1).text, 'Remote answer');
   const renamed = await f.central.request('operator', agent.id, 'streams', { action: 'rename', streamId: stream.id, title: 'Renamed remote work' });

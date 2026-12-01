@@ -1,4 +1,5 @@
 import { describeAgentFailure } from './relay-errors.mjs';
+import { dashboardToolsRequest } from '../agent-link/workspace-protocol.mjs';
 /** HTTP projection only. Projects, files, secrets and agent registration belong
  * to independently installed backend plugins, never to the WebUI data store. */
 export function validateAgentRead(capability, input) {
@@ -99,6 +100,24 @@ export class WorkspaceHTTP {
     }
     if (req.method === 'GET' && route === '/state') { json(res, 200, this.service('workspaces').snapshot(principal)); return true; }
     if (!this.localAgent && (route === '/files' || req.method === 'POST' && ['/projects', '/streams'].includes(route))) throw Object.assign(Error('No local execution host; use a registered agent'), { status: 409 });
+    // Tools for generated dashboards on THIS agent's own dashboard (the same rules as for a relayed agent: reads declared by the
+    // MCP server may poll over GET, everything else is a POST; the agent side refuses a read that is not declared read-only).
+    if (route === '/dashboard-tools' && ['GET', 'POST'].includes(req.method)) {
+      if (!this.localAgent) throw Object.assign(Error('No local execution host; use a registered agent'), { status: 409 });
+      let input;
+      if (req.method === 'GET') {
+        const encoded = url.searchParams.get('input') ?? '{}';
+        if (encoded.length > 8192) throw Object.assign(Error('Read query too large'), { status: 413 });
+        try { input = JSON.parse(encoded); } catch { throw Object.assign(Error('Invalid read query'), { status: 400 }); }
+        validateAgentRead('messages', input);
+      } else input = await body(req);
+      if (!input || typeof input !== 'object' || input.action !== 'dashboard-tools' || typeof input.streamId !== 'string') throw Object.assign(Error('Invalid dashboard tool request'), { status: 400 });
+      const service = this.service('workspaces');
+      service.stream(principal, input.streamId);
+      try { json(res, 200, await dashboardToolsRequest(service, input)); }
+      catch (error) { if (error?.status) throw error; const failure = describeAgentFailure(error); json(res, failure.status, { error: failure.error }); }
+      return true;
+    }
     if (req.method === 'GET' && route === '/files') {
       const service = this.service('workspaces');
       const directory = url.searchParams.get('path');
