@@ -108,6 +108,20 @@ test('live projection excludes hidden reasoning, tool arguments and details', as
   await channel.send(to, 'final', { deliveryId: 'final' });
   assert.equal((await get(`/api/chats/${chat.id}`)).live, null);
 });
+test('silent turns leave no live preview and a finished preview never carries into the next turn', async t => {
+  const { channel, chat, get } = await setup(t);
+  const to = { target: chat.id };
+  for (let i = 0; i < 3; i++) { await channel.typing(to, true); channel.turnEvent(to, { type: 'text', delta: 'NO_REPLY' }); await channel.typing(to, false); }
+  assert.equal((await get(`/api/chats/${chat.id}`)).live, null);
+  // One silent turn may stream several NO_REPLY tokens (one per model step): still silent.
+  await channel.typing(to, true);
+  for (const delta of ['NO_REPLY', '\n\nNO_REPLY', 'NO_REPLY', ' NO_REPLY']) channel.turnEvent(to, { type: 'text', delta });
+  await channel.typing(to, false);
+  assert.equal((await get(`/api/chats/${chat.id}`)).live, null);
+  await channel.typing(to, true); channel.turnEvent(to, { type: 'text', delta: 'first' }); await channel.typing(to, false);
+  await channel.typing(to, true); channel.turnEvent(to, { type: 'text', delta: 'second' });
+  assert.equal((await get(`/api/chats/${chat.id}`)).live.text, 'second');
+});
 test('SSE always starts with a full snapshot and shutdown closes connections', async t => {
   const { channel, chat } = await setup(t);
   const response = await fetch(`${channel.url}/api/events?chat=${chat.id}`);

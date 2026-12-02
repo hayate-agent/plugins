@@ -99,6 +99,16 @@ test('an outline and a window always fit the relay answer limit, even for huge o
   const wide2 = await workspace.createStream('operator', { title: 'Wide' }); const wid = randomUUID();
   await workspace.submit('operator', wide2.id, { id: wid, text: '𝒳'.repeat(200000) });
   assert.ok(bytes(workspace.around('operator', wide2.id, wid)) < 250000, 'multibyte target fits');
+  for (const [chat, messageId] of [[giant, gid], [spiky, sid], [wide2, wid]]) {
+    const page = workspace.page('operator', chat.id);
+    assert.ok(bytes(page) < 250000, 'normal newest page fits relay, not only around()');
+    assert.equal(page.messages[0].id, messageId); assert.equal(page.messages[0].shortened, true);
+    assert.equal(workspace.stream('operator', chat.id).messages[0].shortened, undefined, 'stored message stays full');
+    await workspace.channel.send({ target: chat.id }, 'newer');
+    const newer = workspace.page('operator', chat.id, { limit: 1 });
+    const older = workspace.page('operator', chat.id, { before: newer.messages[0].id });
+    assert.ok(bytes(older) < 250000); assert.equal(older.messages[0].id, messageId); assert.equal(older.messages[0].shortened, true);
+  }
   // outline() itself: 700 sent messages with long multibyte text must come back within the relay limit, newest mark included.
   const many = await workspace.createStream('operator', { title: 'Many' }); const last = [];
   for (let i = 0; i < 700; i++) { const id = randomUUID(); last.push(id); await workspace.submit('operator', many.id, { id, text: '日本語のとても長い質問'.repeat(30) + i }); }

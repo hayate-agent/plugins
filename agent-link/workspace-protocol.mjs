@@ -24,7 +24,7 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw deny();
   const snapshot = workspace.snapshot(owner), allowed = new Set(Object.values(config.projects ?? {}));
   if (config.shareStandalone === true) allowed.add(null);
-  const features = ['read-markers', 'idempotent-stream-create', 'organize-streams', 'rename-streams', 'stream-lifecycle-v1', 'fork-streams', 'fork-from-message-v1', 'timeline-outline-v1', 'turn-control-v1', ...(config.shareStandalone === true ? ['standalone-chats', 'working-directory-v1', 'directory-create-v1'] : [])];
+  const features = ['read-markers', 'idempotent-stream-create', 'organize-streams', 'rename-streams', 'stream-lifecycle-v1', 'fork-streams', 'fork-from-message-v1', 'timeline-outline-v1', 'turn-control-v1', 'work-list-v1', 'work-step-v1', 'order-control-v1', 'orders-list-v1', ...(workspace.hostModels ? ['session-model-v1'] : []), ...(config.shareStandalone === true ? ['standalone-chats', 'working-directory-v1', 'directory-create-v1'] : [])];
   const stream = id => { const value = workspace.stream(owner, id); if (!allowed.has(value.projectId)) throw deny(); return value; };
   if (capability === 'projects') {
     if (input.action === 'resolve') {
@@ -41,6 +41,8 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
   }
   if (capability === 'streams') {
     if (input.action === 'list') return { features, streams: snapshot.streams.filter(value => allowed.has(value.projectId) && (input.projectId === undefined || value.projectId === input.projectId)) };
+    // The open orders of all chats (neutral feature `orders-list-v1`), read-only, same owner scope as the stream list.
+    if (input.action === 'orders') { if (!workspace.allOrders) throw deny(); const result = workspace.allOrders(owner); return { orders: result.orders.filter(item => allowed.has(snapshot.streams.find(value => value.id === item.streamId)?.projectId)), total: result.total }; }
     if (input.action === 'fork') {
       stream(input.streamId);
       return workspace.forkStream(owner, input.streamId, { idempotencyKey: input.idempotencyKey, title: input.title, ...(input.entryId !== undefined ? { entryId: input.entryId } : {}) });
@@ -86,6 +88,10 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
     // Same bounded page as the PI connector (newest first, `before` cursor).
     if (input.action === 'read') return workspace.page ? workspace.page(owner, input.streamId, { before: typeof input.before === 'string' ? input.before : undefined }) : workspace.stream(owner, input.streamId);
     // The whole chat's sent messages, and a window around one message (for the timeline rail): same owner scope as `read`.
+    // What this agent is doing in the chat (neutral feature `work-list-v1`): the same record shape as the PI gateway.
+    if (input.action === 'work') return workspace.work ? workspace.work(owner, input.streamId) : { records: [], total: 0 };
+    // What ONE step asked and answered (`work-step-v1`): read-only, same owner scope; a step that is gone is a refusal with a fixed reason.
+    if (input.action === 'work-step') { const step = typeof input.runId === 'string' && input.runId.length <= 60 && typeof input.callId === 'string' && input.callId.length <= 80 && workspace.step ? workspace.step(owner, input.streamId, input.runId, input.callId) : undefined; if (!step) throw deny(); return step; }
     if (input.action === 'outline') return workspace.outline ? workspace.outline(owner, input.streamId) : { marks: [], total: 0, truncated: false };
     if (input.action === 'around') { if (!workspace.around || typeof input.messageId !== 'string') throw deny(); return workspace.around(owner, input.streamId, input.messageId); }
     if (input.action === 'submission-status') {
@@ -108,6 +114,18 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
     // relay serves the operator's own dashboard and stays the operator (as for dashboard tools above).
     // Turn control (neutral feature `turn-control-v1`): stop the running turn; the delivery mode of a message is `steer` or `followUp`.
     if (input.action === 'stop') return workspace.stopTurn(owner, input.streamId, { peer: inbound === true });
+    // Order control (neutral feature `order-control-v1`): start or stop one order of this chat that the work list offers it for.
+    if (input.action === 'order') {
+      if (!workspace.controlOrder || typeof input.orderId !== 'string' || !['start', 'stop', 'done'].includes(input.op)) throw deny();
+      return workspace.controlOrder(owner, input.streamId, input.orderId, input.op, { peer: inbound === true });
+    }
+    // Model and reasoning of this chat (neutral feature `session-model-v1`): `models` lists what the agent offers (read), `model` chooses for this chat.
+    if (input.action === 'models') { if (!workspace.hostModels) throw deny(); return workspace.models(owner, input.streamId); }
+    if (input.action === 'model') {
+      const only = value => value === undefined || typeof value === 'string' && value.length <= 200;
+      if (!workspace.chooseModel || !workspace.hostModels || !only(input.model) || !only(input.thinking) || Object.keys(input).some(key => !['action', 'streamId', 'model', 'thinking'].includes(key))) throw deny();
+      return workspace.chooseModel(owner, input.streamId, { model: input.model, thinking: input.thinking }, { peer: inbound === true });
+    }
     if (input.action === 'send') {
       if (input.mode !== undefined && !['steer', 'followUp'].includes(input.mode)) throw deny();
       return workspace.submit(owner, input.streamId, { id: input.id, text: input.text, ...(input.attachments ? { attachments: input.attachments } : {}), ...(input.mode ? { mode: input.mode } : {}) }, { peer: inbound === true });

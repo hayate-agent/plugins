@@ -267,6 +267,20 @@ test('the invitation comes with a complete prompt, lives one hour, and the agent
   await assert.rejects(tool.execute({ action: 'enroll', endpoint: f.origin, code: invite.code }, {}), /already configured|refused/, 'the code is single use');
 });
 
+test('typed invitations persist type and reject unsupported types without creating invitations', async t => {
+  const f = await fixture(t);
+  for (const agentType of ['pi', 'hermes']) {
+    const invite = await f.relay.invite('operator', { name: 'Typed host', agentType });
+    assert.equal(invite.agentType, agentType); assert.match(invite.prompt, new RegExp(agentType + ':pair'));
+    const state = JSON.parse(await readFile(path.join(f.centralHome, 'agent-link-relay/state.json'), 'utf8'));
+    assert.equal(state.invitations.at(-1).agentType, agentType);
+    assert.ok(!JSON.stringify(state).includes(invite.code));
+  }
+  const before = f.relay.store.read().invitations.length;
+  await assert.rejects(f.relay.invite('operator', { name: 'Bad', agentType: 'openai' }), /Invalid outbound invitation/);
+  assert.equal(f.relay.store.read().invitations.length, before);
+});
+
 test('an invitation expires after its lifetime and the lifetime is bounded', async t => {
   const f = await fixture(t, { invitationLifetimeMs: 1000 });
   const invite = await f.relay.invite('operator', { name: 'Short' });

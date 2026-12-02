@@ -17,14 +17,14 @@ async function start(t, prepare) {
 test('defaults keep the existing look: green theme, system mode, empty titles, nothing hidden', async t => {
   const { channel } = await start(t);
   const response = await fetch(channel.url + '/api/preferences');
-  assert.equal(response.status, 200); assert.deepEqual(await response.json(), defaults);
+  assert.equal(response.status, 200); assert.deepEqual(await response.json(), defaults); assert.deepEqual(defaults.pinned, []);
   assert.equal(defaults.theme, 'green'); assert.deepEqual(THEMES.slice(0, 4), ['green', 'blue', 'gray', 'red']);
 });
 
 test('a change is stored on the server, survives a restart and is the same for every client', async t => {
   const { home, channel } = await start(t);
   const saved = await (await post(channel, { theme: 'blue', mode: 'dark', pageTitle: 'Work', headerTitle: 'karsten', hide: ['akira', 'chat:akira:7'] })).json();
-  assert.deepEqual({ ...saved, revision: undefined }, { theme: 'blue', mode: 'dark', pageTitle: 'Work', headerTitle: 'karsten', hidden: ['akira', 'chat:akira:7'], revision: undefined });
+  assert.deepEqual({ ...saved, revision: undefined }, { theme: 'blue', mode: 'dark', pageTitle: 'Work', headerTitle: 'karsten', hidden: ['akira', 'chat:akira:7'], pinned: [], revision: undefined });
   assert.equal(saved.revision, 1);
   const second = await (await fetch(channel.url + '/api/preferences')).json(); assert.deepEqual(second, saved);
   await channel.stop();
@@ -109,4 +109,45 @@ test('applyPatch never mutates its input and trims titles', () => {
   const current = { ...defaults, hidden: ['chat:a:b'] }; const before = JSON.stringify(current);
   const next = applyPatch(current, { pageTitle: '  Mine  ', hide: ['project:c:d'] });
   assert.equal(JSON.stringify(current), before); assert.equal(next.pageTitle, 'Mine'); assert.deepEqual(next.hidden, ['chat:a:b', 'project:c:d']);
+});
+
+test('pinned chats keep the operator order, change one item at a time and survive a restart', async t => {
+  const { home, channel } = await start(t);
+  const get = async () => (await (await fetch(channel.url + '/api/preferences')).json()).pinned;
+  assert.deepEqual(await get(), [], 'nothing is pinned by default');
+  assert.deepEqual((await (await post(channel, { pin: ['chat:a:1', 'chat:b:2'] })).json()).pinned, ['chat:a:1', 'chat:b:2']);
+  assert.deepEqual((await (await post(channel, { pin: ['chat:a:1', 'chat:c:3'] })).json()).pinned, ['chat:a:1', 'chat:b:2', 'chat:c:3'], 'pinning again keeps the place; new ones go last');
+  assert.deepEqual((await (await post(channel, { move: { key: 'chat:c:3', before: 'chat:a:1' } })).json()).pinned, ['chat:c:3', 'chat:a:1', 'chat:b:2'], 'move in front of another');
+  assert.deepEqual((await (await post(channel, { move: { key: 'chat:c:3', before: null } })).json()).pinned, ['chat:a:1', 'chat:b:2', 'chat:c:3'], 'before null = last');
+  assert.deepEqual((await (await post(channel, { move: { key: 'chat:b:2', before: 'chat:b:2' } })).json()).pinned, ['chat:a:1', 'chat:b:2', 'chat:c:3'], 'in front of itself changes nothing');
+  assert.deepEqual((await (await post(channel, { move: { key: 'chat:a:1', before: 'chat:a:1' } })).json()).pinned, ['chat:a:1', 'chat:b:2', 'chat:c:3'], 'the first one in front of itself stays first');
+  assert.deepEqual((await (await post(channel, { move: { key: 'chat:c:3', before: 'chat:c:3' } })).json()).pinned, ['chat:a:1', 'chat:b:2', 'chat:c:3'], 'the last one in front of itself stays last');
+  assert.deepEqual((await (await post(channel, { unpin: ['chat:a:1'] })).json()).pinned, ['chat:b:2', 'chat:c:3']);
+  assert.deepEqual((await (await post(channel, { unpin: ['chat:zzz:9'] })).json()).pinned, ['chat:b:2', 'chat:c:3'], 'unpinning what is not pinned is fine');
+  // Two browsers pinning at the same moment never lose each other's chat.
+  await Promise.all(Array.from({ length: 12 }, (_, i) => post(channel, { pin: [`chat:p:${i}`] })));
+  assert.equal((await get()).length, 14);
+  await channel.stop();
+  const again = new WebUIChannel({ home, port: 0 }); await again.start(async () => {}); t.after(() => again.stop());
+  assert.deepEqual((await (await fetch(again.url + '/api/preferences')).json()).pinned.slice(0, 2), ['chat:b:2', 'chat:c:3'], 'the order survives a restart');
+});
+
+test('pinned chats are validated: only chats, only pinned ones can be moved, bounded, nothing changes on refusal', async t => {
+  const { channel } = await start(t);
+  await post(channel, { pin: ['chat:a:1', 'chat:a:2'] });
+  const cases = [{ pin: ['project:a:1'] }, { pin: ['agentonly'] }, { pin: 'chat:a:3' }, { pin: ['has space'] }, { pin: ['chat:a:' + 'x'.repeat(201)] }, { unpin: [5] },
+    { move: 'chat:a:1' }, { move: { key: 'chat:a:1' , extra: 1 } }, { move: { key: 'chat:a:9', before: null } }, { move: { key: 'chat:a:1', before: 'chat:a:9' } }, { move: { key: 'chat:a:1', before: 5 } }, { move: [] },
+    { pin: Array.from({ length: 201 }, (_, i) => `chat:q:${i}`) }];
+  for (const body of cases) assert.equal((await post(channel, body)).status, 400, JSON.stringify(body).slice(0, 70));
+  assert.deepEqual((await (await fetch(channel.url + '/api/preferences')).json()).pinned, ['chat:a:1', 'chat:a:2']);
+  assert.equal((await post(channel, { pin: Array.from({ length: 198 }, (_, i) => `chat:q:${i}`) })).status, 200, 'up to 200 are fine');
+  assert.equal((await post(channel, { pin: ['chat:q:last'] })).status, 400, 'the 201st is refused');
+});
+
+test('a stored file keeps only valid pinned chats', async t => {
+  const { channel } = await start(t, async dir => {
+    await mkdir(path.join(dir, 'webui'), { recursive: true });
+    await writeFile(path.join(dir, 'webui', 'preferences.json'), JSON.stringify({ pinned: ['chat:a:1', 'project:a:2', 7, 'chat:b:2'], revision: 2 }));
+  });
+  assert.deepEqual((await (await fetch(channel.url + '/api/preferences')).json()).pinned, ['chat:a:1', 'chat:b:2']);
 });

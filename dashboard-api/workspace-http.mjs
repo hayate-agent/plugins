@@ -1,13 +1,14 @@
 import { describeAgentFailure } from './relay-errors.mjs';
 import { dashboardToolsRequest } from '../agent-link/workspace-protocol.mjs';
+import { AGENT_TYPES } from '../agent-link/enroll-prompt.mjs';
 /** HTTP projection only. Projects, files, secrets and agent registration belong
  * to independently installed backend plugins, never to the WebUI data store. */
 export function validateAgentRead(capability, input) {
-  const allowed = { projects: ['list', 'resolve'], streams: ['list', 'fork-eligibility', 'directories'], messages: ['read', 'submission-status', 'changes', 'image-read', 'outline', 'around', 'work'], activity: ['list'] };
+  const allowed = { projects: ['list', 'resolve'], streams: ['list', 'fork-eligibility', 'directories', 'orders'], messages: ['read', 'submission-status', 'changes', 'image-read', 'outline', 'around', 'work', 'work-step', 'models'], activity: ['list'] };
   if (!input || typeof input !== 'object' || Array.isArray(input) || !allowed[capability]?.includes(input.action)) {
     // Dashboard polling: listing tools, or a call the browser declares read-only (the agent enforces that claim).
     const dashboardRead = capability === 'messages' && input?.action === 'dashboard-tools' && (input.op === 'list' || input.op === 'call' && input.readOnly === true);
-    if (!dashboardRead && !(capability === 'messages' && input?.action === 'pi-chats' && ['list', 'preview'].includes(input.operation))) throw Object.assign(Error('Read-only agent operation required'), { status: 405 });
+    if (!dashboardRead && !(capability === 'messages' && ['pi-chats', 'sessions'].includes(input?.action) && ['list', 'preview'].includes(input.operation))) throw Object.assign(Error('Read-only agent operation required'), { status: 405 });
   }
   return { capability, input };
 }
@@ -59,7 +60,7 @@ export class WorkspaceHTTP {
   }
   capabilities() {
     const live = this.services?.get('agent-link-relay')?.implementation?.subscribe ? 1 : null;
-    return { 'browser-live-v1': live, 'browser-stream-v1': live, 'browser-commands-v1': live && this.services?.get('agent-hub')?.version === 1 ? 1 : null, serverTime: Date.now(), ...Object.fromEntries(['workspaces', 'credentials', 'agent-hub', 'git-catalog', 'agent-link-relay', 'agent-link-outbound'].map(name => [name, this.services?.get(name)?.version ?? null])), 'local-agent': this.localAgent, 'project-creation': this.localAgent };
+    return { 'browser-live-v1': live, 'browser-stream-v1': live, 'browser-commands-v1': live && this.services?.get('agent-hub')?.version === 1 ? 1 : null, serverTime: Date.now(), ...Object.fromEntries(['workspaces', 'credentials', 'agent-hub', 'git-catalog', 'agent-link-relay', 'agent-link-outbound'].map(name => [name, this.services?.get(name)?.version ?? null])), 'local-agent': this.localAgent, 'project-creation': this.localAgent, 'local-work-v1': this.localAgent && typeof this.services?.get('workspaces')?.implementation?.work === 'function' ? 1 : null, 'local-work-step-v1': this.localAgent && typeof this.services?.get('workspaces')?.implementation?.step === 'function' ? 1 : null };
   }
   service(name) {
     const value = this.services?.get(name);
@@ -80,7 +81,7 @@ export class WorkspaceHTTP {
     }
     if (route === '/agent-relay') {
       const relay = this.service('agent-link-relay');
-      if (req.method === 'GET') json(res, 200, { agents: relay.list(principal), transport: 'hayate-wss' });
+      if (req.method === 'GET') json(res, 200, { agents: relay.list(principal), transport: 'hayate-wss', agentTypes: AGENT_TYPES });
       else if (req.method === 'POST') json(res, 201, await relay.invite(principal, await body(req)));
       else return false;
       return true;
@@ -217,6 +218,21 @@ export class WorkspaceHTTP {
       const index = Number(url.searchParams.get('index')), offset = Number(url.searchParams.get('offset') ?? 0), messageId = url.searchParams.get('message') ?? '';
       if (!messageId || messageId.length > 200 || !Number.isInteger(index) || !Number.isInteger(offset)) throw Object.assign(Error('Invalid image request'), { status: 400 });
       json(res, 200, await this.service('workspaces').imageChunk(principal, match[2], messageId, index, offset)); return true;
+    }
+    // This agent's OWN dashboard: what the agent does in a chat (neutral `work-list-v1`) and what one step asked and answered
+    // (`work-step-v1`) - the same records a relayed agent answers over the link. Read-only, same owner scope as the chat.
+    const localWork = /^\/streams\/([^/]+)\/(work|work-step)$/.exec(route);
+    if (req.method === 'GET' && localWork) {
+      if (!this.localAgent) throw Object.assign(Error('No local execution host; use a registered agent'), { status: 409 });
+      const service = this.service('workspaces');
+      if (localWork[2] === 'work') {
+        if (typeof service.work !== 'function') throw Object.assign(Error('Work list not available'), { status: 409 });
+        json(res, 200, service.work(principal, localWork[1])); return true;
+      }
+      const run = url.searchParams.get('run') ?? '', call = url.searchParams.get('call') ?? '';
+      const step = run.length <= 60 && call.length <= 80 && typeof service.step === 'function' ? service.step(principal, localWork[1], run, call) : undefined;
+      if (!step) throw Object.assign(Error('Step not found'), { status: 404 });
+      json(res, 200, step); return true;
     }
     if (req.method === 'GET' && match?.[1] === 'streams' && !match[3]) {
       json(res, 200, this.service('workspaces').stream(principal, match[2])); return true;

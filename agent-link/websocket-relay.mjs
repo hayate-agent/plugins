@@ -4,7 +4,7 @@ import path from 'node:path';
 import { Store } from '../shared/store.mjs';
 import { canonicalOrigin } from './transport.mjs';
 import { CAPABILITIES } from './workspace-protocol.mjs';
-import { enrollmentPrompt, INVITATION_LIFETIME_MS } from './enroll-prompt.mjs';
+import { enrollmentPrompt, INVITATION_LIFETIME_MS, AGENT_TYPES } from './enroll-prompt.mjs';
 const REFUSAL_REASONS = new Set(['invalid', 'forbidden', 'not-found', 'conflict', 'too-large', 'timeout', 'unavailable']);
 import { WebSocketServer } from './vendor/websocket.mjs';
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -36,11 +36,11 @@ export class AgentRelay {
     const task = this.foregroundWork(work); this.#work.add(task);
     void task.then(() => this.#work.delete(task), () => this.#work.delete(task)); return task;
   }
-  invite(owner, { name, capabilities = CAPABILITIES, color } = {}) { return this.#owned(async () => {
-    if (typeof owner !== 'string' || !owner || typeof name !== 'string' || !name.trim() || name.length > 160 || !scope(capabilities) || color !== undefined && !/^#[a-f0-9]{6}$/i.test(color)) throw Error('Invalid outbound invitation');
+  invite(owner, { name, capabilities = CAPABILITIES, color, agentType = 'hayate' } = {}) { return this.#owned(async () => {
+    if (!AGENT_TYPES.includes(agentType) || typeof owner !== 'string' || !owner || typeof name !== 'string' || !name.trim() || name.length > 160 || !scope(capabilities) || color !== undefined && !/^#[a-f0-9]{6}$/i.test(color)) throw Error('Invalid outbound invitation');
     const code = secret(), expiresAt = Date.now() + this.invitationLifetimeMs;
-    await this.store.change(data => { data.invitations = data.invitations.filter(value => value.expiresAt > Date.now()); if (data.invitations.length >= 64) throw Error('Too many pending invitations'); data.invitations.push({ owner, name: name.trim(), color, capabilities: [...new Set(capabilities)], digest: digest(code), expiresAt }); });
-    return { code, expiresAt, endpoint: this.origin, transport: 'hayate-wss', prompt: enrollmentPrompt({ name: name.trim(), endpoint: this.origin, code, expiresAt }) };
+    await this.store.change(data => { data.invitations = data.invitations.filter(value => value.expiresAt > Date.now()); if (data.invitations.length >= 64) throw Error('Too many pending invitations'); data.invitations.push({ owner, name: name.trim(), color, agentType, capabilities: [...new Set(capabilities)], digest: digest(code), expiresAt }); });
+    return { code, expiresAt, endpoint: this.origin, transport: 'hayate-wss', agentType, prompt: enrollmentPrompt({ name: name.trim(), endpoint: this.origin, code, expiresAt, agentType }) };
   }); }
   list(owner) {
     if (typeof owner !== 'string' || !owner) throw refused();
@@ -55,7 +55,7 @@ export class AgentRelay {
       const index = data.invitations.findIndex(invite => invite.digest === digest(code) && invite.expiresAt > Date.now()); if (index < 0) throw refused();
       const [invite] = data.invitations.splice(index, 1);
       if (data.agents.length >= 256) throw Error('Relay registration limit reached');
-      const value = { id, owner: invite.owner, name: invite.name, color: invite.color, remoteAgent: agent.trim(), capabilities: invite.capabilities.filter(value => capabilities.includes(value)), clientDigest: digest(token), createdAt: Date.now(), expiresAt: Date.now() + 30 * 86400000, approved: false, revoked: false };
+      const value = { id, owner: invite.owner, name: invite.name, color: invite.color, agentType: invite.agentType ?? 'hayate', remoteAgent: agent.trim(), capabilities: invite.capabilities.filter(value => capabilities.includes(value)), clientDigest: digest(token), createdAt: Date.now(), expiresAt: Date.now() + 30 * 86400000, approved: false, revoked: false };
       data.agents.push(value); return { id, capabilities: value.capabilities, expiresAt: value.expiresAt };
     });
     return { ...created, protocol: 1, token, endpoint: this.origin };

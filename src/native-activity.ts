@@ -85,10 +85,17 @@ export class NativeActivityDelivery {
     this.chain = this.chain.catch(() => undefined).then(async () => {
       if (!this.loaded) {
         try {
-          const saved = JSON.parse(await readFile(this.file, "utf8"));
-          this.sent = saved.sent ?? saved;
+          // The file is a dedup cache: a torn or foreign file must not disable delivery, so it counts as empty.
+          let saved: { sent?: Record<string, string>; calls?: Record<string, { to: Address; text: string }> } = {};
+          try {
+            const parsed = JSON.parse(await readFile(this.file, "utf8"));
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) saved = parsed;
+          } catch (e) { if ((e as NodeJS.ErrnoException).code) throw e; }
+          const sent = saved.sent && typeof saved.sent === "object" && !Array.isArray(saved.sent) ? saved.sent : "sent" in saved || "calls" in saved ? {} : saved as Record<string, string>;
+          this.sent = sent;
           // In-flight calls from a prior process cannot truthfully remain running.
-          for (const [id, call] of Object.entries(saved.calls ?? {}) as Array<[string, { to: Address; text: string }]>) {
+          for (const [id, call] of Object.entries(saved.calls && typeof saved.calls === "object" ? saved.calls : {}) as Array<[string, { to: Address; text: string }]>) {
+            if (!call || typeof call.text !== "string" || !call.to) continue;
             const text = call.text.replace(/: (started|running)$/gm, ": interrupted (host restart)");
             await this.send(call.to, `native:${id}`, text);
             this.sent[id] = createHash("sha256").update(text).digest("hex");
