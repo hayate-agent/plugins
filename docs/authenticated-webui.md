@@ -115,6 +115,36 @@ private account override intentionally and restart. There is no anonymous recove
 API or password reset through a chat command. Kubernetes init must restore private
 mode on retained `identity/account.json` if fsGroup broadens it at mount time.
 
+## Single sign-on with Keycloak or any OpenID Connect provider
+
+Add an `oidc` block to the private `identity.json`. The password account becomes optional; keep it for local recovery or omit `username`/`password` for SSO only:
+
+```json
+{
+  "oidc": {
+    "issuer": "https://sso.example.org/realms/hayate",
+    "clientId": "hayate-webui",
+    "clientSecret": "only for a confidential client",
+    "operators": { "groups": ["hayate-operators"], "emails": ["karsten@example.org"], "subjects": [] }
+  }
+}
+```
+
+In the provider (Keycloak: realm → Clients → Create), create a client with the
+standard flow (authorization code) and PKCE S256. Set its redirect URI to
+`<WebUI origin>/api/auth/oidc/callback`. For group rules, add a "groups" mapper
+or use realm roles (`realm_access.roles` is read as well).
+
+- SSO only: remove `username`/`password` from `identity.json`. On the next start the account previously stored in `identity/account.json` (including a password changed in the WebUI) is disabled and all its sessions are revoked. Adding a password back to `identity.json` makes that bootstrap account apply again.
+- If the WebUI frontend runs on its own origin in front of the agent API, set `"redirectUri": "https://<WebUI origin>/api/auth/oidc/callback"` and register exactly that URI with the provider.
+- The WebUI shows "Sign in with SSO". `/api/auth` lists the `methods`.
+- Standard discovery only (`/.well-known/openid-configuration`), no provider-specific code. Entra ID, Authentik, Zitadel, Google and others work the same way.
+- The flow uses authorization code + PKCE (S256) with `state` and `nonce`. State is single-use with a 10-minute lifetime and is bound to the starting browser by a short-lived `__Host-hayate_oidc` cookie (`SameSite=Lax`, only for the provider redirect).
+- The ID token's signature (JWKS, RS/PS/ES), `iss`, `aud`, `exp`/`nbf` and `nonce` are verified. On key rotation the key set is refetched, at most once per 30 seconds.
+- Only principals matching `operators` are admitted: a listed subject, a verified e-mail, or a group/realm role. An empty rule admits nobody. A valid login of anyone else ends with `/?login=forbidden`.
+- After sign-in, the same opaque, audience-bound `__Host-hayate_operator` session as with the password applies. Logout, renewal, expiry and revocation are unchanged. Provider tokens are neither stored nor passed on.
+- The issuer must be `https`. Plain `http` is allowed only for a provider on loopback (local development).
+
 ## Verification
 
 ```sh

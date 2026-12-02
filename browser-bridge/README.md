@@ -39,7 +39,27 @@ Optional `<home>/browser-bridge.json`: `{ "origin": "https://agent.example:8443"
 `plugin_browser_devices`, `plugin_browser_open`, `plugin_browser_snapshot`,
 `plugin_browser_act` (click, fill, select, press, scroll, navigate, back,
 forward), `plugin_browser_wait`, `plugin_browser_status`, `plugin_browser_close`,
-`plugin_browser_stop`. Screenshot is not yet exposed as a tool.
+`plugin_browser_stop`, `plugin_browser_screenshot`.
+
+Screenshots require Chromium and an installed extension with the `debugger`
+permission granted. Chromium marks this permission as `kFlagCannotBeOptional`:
+it must be declared as required at installation/update, not requested through
+an optional-permission button. The Chromium extension declares this permission
+as required and displays its status in the options page. Existing installations
+may require browser approval of the permission change when updated. Native PNG
+capture and debugger-session release have been verified with the real extension
+and bridge in a disposable local Brave profile; this is not evidence of remote
+installation or activation. Firefox remains DOM-only. The screenshot tool accepts a task-owned `tabHandle`, optional
+`requestId` and `timeoutMs`; it returns receipt metadata plus a native PNG image,
+not base64 text. It requires the Core plugin result contract supporting
+`{ content: [{ type: 'text', text }, { type: 'image', data, mimeType }] }`;
+older string-only Core versions must be updated before exposing this tool.
+PNG payloads are limited to 3 MiB base64, below the 4 MiB bridge frame limit.
+Invalid payloads produce `INVALID_SCREENSHOT`. Image bytes are not retained in
+agent receipts: repeating a completed request ID does not capture again and may
+return only metadata with `imageAvailable: false`. A new capture needs a new ID.
+The Chromium adapter attaches only for capture and detaches afterwards, including
+on capture errors. Permission denial leaves normal DOM operations available.
 
 ## Protocol (v1)
 

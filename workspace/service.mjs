@@ -664,7 +664,7 @@ export class Workspace {
         const stream = data.streams.find(s => s.id === to.target); if (!stream) throw Error('Workspace stream not found');
         if (meta.deliveryId && stream.receipts.includes(meta.deliveryId)) return;
         if (meta.deliveryId) stream.receipts.push(meta.deliveryId);
-        const entry = { id: randomUUID(), role: 'assistant', text, at: Date.now(), outcome: meta.outcome, progress: meta.presentation === 'progress' };
+        const entry = { id: randomUUID(), role: 'assistant', text, at: Date.now(), outcome: meta.outcome, progress: meta.presentation === 'progress', ...(meta.notice === true ? { notice: true } : {}) };
         stream.messages.push(entry);
         stream.updatedAt = Date.now();
         appended = entry;

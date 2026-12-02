@@ -21,11 +21,22 @@ export default {
         if (!stat.isFile() || stat.uid !== process.getuid?.() || stat.nlink !== 1 || stat.mode & 0o077) throw Error('Account config must be a private operator-owned regular file');
       } finally { await file.close(); }
     } catch (error) { if (error.code !== 'ENOENT') throw error; }
-    const store = new Store(accountFile, { version: 1, account: config }); await store.load();
-    const identity = new Identity({ ...store.read().account, sessions: store.read().sessions ?? [],
-      persist: account => store.change(data => { data.account = account; data.sessions = []; }),
-      persistSessions: (sessions, account) => store.change(data => {
-        if (data.account.username !== account.username || data.account.password.hash !== account.password.hash) throw Error('Account changed; sign in again');
+    // The OpenID Connect provider is operator configuration (identity.json), never account state:
+    // editing identity.json takes effect on restart even after the password account was changed.
+    const { oidc, ...passwordConfig } = config;
+    const store = new Store(accountFile, { version: 1, account: passwordConfig }); await store.load();
+    // SSO only (identity.json has oidc and no password): a password account persisted earlier is disabled and
+    // its sessions revoked. Re-adding a password to identity.json starts from that bootstrap account again.
+    const ssoOnly = !!oidc && passwordConfig.password === undefined;
+    // Only the switch revokes: sessions created by SSO afterwards survive restarts as usual.
+    if (ssoOnly && store.read().account.password !== undefined) await store.change(data => { data.account = {}; data.sessions = []; });
+    // Back from SSO only to a password: the bootstrap account of identity.json becomes the account again.
+    if (!ssoOnly && store.read().account.password === undefined) await store.change(data => { data.account = passwordConfig; data.sessions = []; });
+    const { oidc: _stale, ...account } = ssoOnly ? {} : store.read().account; void _stale;
+    const identity = new Identity({ ...account, oidc, sessions: store.read().sessions ?? [],
+      persist: next => store.change(data => { data.account = next; data.sessions = []; }),
+      persistSessions: (sessions, current) => store.change(data => {
+        if (data.account.username !== current.username || data.account.password?.hash !== current.password?.hash) throw Error('Account changed; sign in again');
         data.sessions = sessions;
       }),
     }); const pending = new Set();
@@ -40,6 +51,9 @@ export default {
       authenticate: (...args) => identity.authenticate(...args),
       renew: (...args) => owned(() => identity.renew(...args)),
       revoke: (...args) => owned(() => identity.revoke(...args)),
+      methods: () => identity.methods(),
+      oidcStart: (...args) => owned(() => identity.oidcStart(...args)),
+      oidcComplete: (...args) => owned(() => identity.oidcComplete(...args)),
     });
     api.onStop(async () => { identity.stop(); await Promise.allSettled([...pending]); await store.stop(); });
     api.registerService('identity', 1, service);

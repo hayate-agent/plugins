@@ -394,3 +394,19 @@ test('two orders with the same text merge into two different runs, never both in
   assert.equal(new Set(withOrder.map(record => record.id)).size, 2, 'on two different cards');
   assert.equal(records.length, 2, 'two tasks, two cards');
 });
+
+test('the answer to an operator command is stored as a notice, and it reaches the reader (page and stream); the agent\'s own answer is not', async t => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'notice-'));
+  const workspace = new Workspace({ home, cwd: home, executionContexts: { async bind() {} } });
+  await workspace.open(); await workspace.channel.start(async () => {});
+  t.after(async () => { await workspace.stop(); await rm(home, { recursive: true, force: true }); });
+  const stream = await workspace.createStream('operator', { title: 'Notice' });
+  await workspace.channel.send({ target: stream.id }, 'Auftrag erledigt · t1', { deliveryId: 'n1', notice: true });
+  await workspace.channel.send({ target: stream.id }, 'A normal answer', { deliveryId: 'n2' });
+  await workspace.channel.send({ target: stream.id }, 'Truthy but not true', { deliveryId: 'n3', notice: 'yes' });
+  for (const messages of [workspace.page('operator', stream.id).messages, workspace.stream('operator', stream.id).messages]) {
+    assert.equal(messages.find(m => m.text.startsWith('Auftrag erledigt')).notice, true);
+    assert.equal('notice' in messages.find(m => m.text === 'A normal answer'), false);
+    assert.equal('notice' in messages.find(m => m.text === 'Truthy but not true'), false);
+  }
+});

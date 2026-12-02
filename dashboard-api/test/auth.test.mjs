@@ -82,3 +82,30 @@ test('explicit renewal refreshes secure cookie and rejects missing session and c
   await f.call('/api/auth/logout', { method: 'POST', headers: { Cookie: cookie }, body: {} });
   assert.equal((await f.call('/api/auth/renew', { method: 'POST', headers: { Cookie: cookie }, body: {} })).status, 401);
 });
+
+test('OpenID Connect sign-in (Keycloak or any provider): provider redirect, browser-bound callback, secure session cookie', async t => {
+  const { fakeProvider } = await import('../../shared/test/oidc-provider.mjs');
+  const idp = await fakeProvider({ claims: { email: 'karsten@example.org', email_verified: true } }); t.after(() => idp.stop());
+  const f = await tlsFixture({ oidc: { issuer: idp.issuer, clientId: 'hayate', operators: { emails: ['karsten@example.org'] } } }); t.after(() => f.stop());
+  assert.deepEqual(JSON.parse((await f.call('/api/auth')).text).methods, ['password', 'oidc']);
+  const start = await f.call('/api/auth/oidc/start');
+  assert.equal(start.status, 302);
+  const binding = start.headers['set-cookie'][0];
+  assert.match(binding, /^__Host-hayate_oidc=/); assert.match(binding, /HttpOnly/); assert.match(binding, /Secure/); assert.match(binding, /SameSite=Lax/); assert.match(binding, /Path=\//);
+  const back = idp.authorize(start.headers.location);
+  assert.equal(back.redirect, f.origin + '/api/auth/oidc/callback');
+  const query = `?state=${encodeURIComponent(back.state)}&code=${encodeURIComponent(back.code)}`;
+  // Without the browser binding (another browser, a CSRF login) the callback fails and consumes the state.
+  const foreign = await f.call('/api/auth/oidc/callback' + query, { headers: { 'Sec-Fetch-Site': 'cross-site' } });
+  assert.equal(foreign.status, 302); assert.equal(foreign.headers.location, '/?login=failed');
+  assert.ok(!foreign.headers['set-cookie'].some(c => c.startsWith('__Host-hayate_operator=')));
+  const again = await f.call('/api/auth/oidc/start'); const ok = idp.authorize(again.headers.location);
+  const done = await f.call(`/api/auth/oidc/callback?state=${encodeURIComponent(ok.state)}&code=${encodeURIComponent(ok.code)}`,
+    { headers: { Cookie: again.headers['set-cookie'][0].split(';')[0], 'Sec-Fetch-Site': 'cross-site' } });
+  assert.equal(done.status, 302); assert.equal(done.headers.location, '/');
+  const session = done.headers['set-cookie'].find(c => c.startsWith('__Host-hayate_operator='));
+  assert.match(session, /HttpOnly/); assert.match(session, /SameSite=Strict/);
+  assert.equal((await f.call('/api/state', { headers: { Cookie: session.split(';')[0] } })).status, 200);
+  // Other cross-site requests stay refused.
+  assert.equal((await f.call('/api/state', { headers: { Cookie: session.split(';')[0], 'Sec-Fetch-Site': 'cross-site' } })).status, 403);
+});

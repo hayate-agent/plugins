@@ -189,3 +189,13 @@ test('corrupt persisted data fails startup rather than silently deleting history
   const channel = new WebUIChannel({ home, port: 0 });
   await assert.rejects(channel.start(async () => {}));
 });
+
+test('the answer to an operator command is stored as a notice, the agent\'s own answer is not', async t => {
+  const { channel, chat, get } = await setup(t);
+  const to = { target: chat.id };
+  await channel.send(to, 'Auftrag erledigt · t1', { deliveryId: 'n1', notice: true });
+  await channel.send(to, 'A normal answer', { deliveryId: 'n2' });
+  await channel.send(to, 'Truthy but not true', { deliveryId: 'n3', notice: 'yes' });
+  const messages = (await get(`/api/chats/${chat.id}`)).messages;
+  assert.equal(messages[0].notice, true); assert.equal('notice' in messages[1], false); assert.equal('notice' in messages[2], false);
+});
