@@ -16,7 +16,28 @@ export function browserTools(bridge, owner = 'operator') {
     catch (error) { if (error instanceof BridgeError) return JSON.stringify({ status: 'failed', error: { code: error.code, message: error.message } }); throw error; }
   };
   const tool = (name, description, properties, required, fn) => ({ name, description, parameters: { type: 'object', additionalProperties: false, properties, required }, execute: run(fn) });
+  const screenshot = tool('plugin_browser_screenshot', 'Capture a task-owned Chromium tab as a native image. Requires an installed Chromium extension with the debugger permission granted. Chromium does not support requesting debugger as an optional permission. Firefox is unsupported. Retried request IDs never capture again; retained receipts do not retain image bytes.',
+    { tabHandle: { type: 'string' }, requestId, timeoutMs: { type: 'integer', minimum: 1000, maximum: 120000 } }, ['tabHandle'], () => {});
+  const screenshotExecute = async (input, { sessionKey, signal }) => {
+    if (signal?.aborted) throw Error('Browser operation cancelled');
+    try {
+      const receipt = await bridge.command(sessionKey, { tabHandle: input.tabHandle, operation: 'screenshot', args: {}, requestId: input.requestId, timeoutMs: input.timeoutMs, signal });
+      if (receipt.status !== 'completed') return JSON.stringify(receipt);
+      const { result, ...metadata } = receipt;
+      if (receipt.duplicate && !result?.base64) return JSON.stringify({ ...metadata, imageAvailable: false, note: 'Image bytes are not retained; no new capture was performed.' });
+      const data = result?.base64;
+      // Below the bridge's 4 MiB WebSocket envelope ceiling and Core image limit.
+      if (result?.mime !== 'image/png' || typeof data !== 'string' || !data.length || data.length > 3 * 1024 * 1024 || data.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data) || !Buffer.from(data, 'base64').subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) {
+        return JSON.stringify({ ...metadata, status: 'failed', error: { code: 'INVALID_SCREENSHOT', message: 'Expected PNG screenshot up to 3 MiB base64; capture was not repeated.' } });
+      }
+      return { content: [{ type: 'text', text: JSON.stringify(metadata) }, { type: 'image', data, mimeType: 'image/png' }] };
+    } catch (error) {
+      if (error instanceof BridgeError) return JSON.stringify({ status: 'failed', error: { code: error.code, message: error.message } });
+      throw error;
+    }
+  };
   return [
+    { ...screenshot, execute: screenshotExecute },
     tool('plugin_browser_devices', 'List paired browsers (name, browser, capabilities, connected).', {}, [], () => ({ devices: bridge.devices(owner) })),
     tool('plugin_browser_open', 'Open a URL in a new task-owned tab on a paired browser. Returns tabHandle, browserSessionId, receipt and the initial snapshot.',
       { url: { type: 'string' }, deviceId: { type: 'string' }, requestId, timeoutMs: { type: 'integer', minimum: 1000, maximum: 120000 } }, ['url'],

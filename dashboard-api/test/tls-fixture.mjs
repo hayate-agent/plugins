@@ -8,7 +8,7 @@ import { request } from 'node:https';
 import { Identity, passwordRecord } from '../../identity/service.mjs';
 import { WebUIChannel } from '../index.mjs';
 import { Workspace } from '../../workspace/service.mjs';
-export async function tlsFixture({ extraServices = {} } = {}) {
+export async function tlsFixture({ extraServices = {}, oidc } = {}) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'webui-tls-'));
   try {
     const keyFile = path.join(home, 'key.pem'), certFile = path.join(home, 'cert.pem');
@@ -17,7 +17,7 @@ export async function tlsFixture({ extraServices = {} } = {}) {
     const reserve = createServer(); await new Promise(resolve => reserve.listen(0, '127.0.0.1', resolve));
     const port = reserve.address().port; await new Promise(resolve => reserve.close(resolve));
     const origin = `https://localhost:${port}`; const password = 'fixture-password-long';
-    const identity = new Identity({ username: 'admin', password: await passwordRecord(password), persist: config => writeFile(path.join(home, 'account-fixture.json'), JSON.stringify(config), { mode: 0o600 }) });
+    const identity = new Identity({ username: 'admin', password: await passwordRecord(password), ...(oidc ? { oidc } : {}), persist: config => writeFile(path.join(home, 'account-fixture.json'), JSON.stringify(config), { mode: 0o600 }) });
     const network = { host: '127.0.0.1', origin, keyFile, certFile };
     const workspace = new Workspace({ home, cwd: home, executionContexts: { async bind() {} } }); await workspace.open();
     const services = { get: name => name === 'identity' ? { version: 1, implementation: identity } : name === 'workspaces' ? { version: 1, implementation: workspace } : extraServices[name] };

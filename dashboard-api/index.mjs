@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { createServer as createSecureServer } from 'node:https';
-import { networkOptions, requireSession, sessionToken, cookie } from './access.mjs';
+import { networkOptions, requireSession, sessionToken, cookie, oidcCookie, oidcBinding } from './access.mjs';
 import { readFile, mkdir, rename, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
@@ -331,7 +331,10 @@ export class WebUIChannel {
       await browser.implementation.handleRequest(req, res); return;
     }
     if (req.headers.origin && req.headers.origin !== this.#origin) throw fail(403, 'Invalid origin');
-    if (req.headers['sec-fetch-site'] && !['same-origin', 'none'].includes(req.headers['sec-fetch-site'])) throw fail(403, 'Cross-site request refused');
+    // The OpenID Connect callback is the provider's cross-site top-level redirect; its state is
+    // single-use and browser-bound, and it only ever sets the session of the browser that started it.
+    const oidcCallback = req.method === 'GET' && req.url.startsWith('/api/auth/oidc/callback?');
+    if (!oidcCallback && req.headers['sec-fetch-site'] && !['same-origin', 'none'].includes(req.headers['sec-fetch-site'])) throw fail(403, 'Cross-site request refused');
     if (['/api/agent-link/v1/enroll', '/api/agent-link/v1/leave'].includes(req.url)) {
       const relay = this.#services?.get('agent-link-relay');
       if (!req.socket.encrypted || relay?.version !== 1) throw fail(404, 'Agent relay not enabled');
@@ -342,7 +345,27 @@ export class WebUIChannel {
     const identity = this.#access.identity;
     if (identity) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
     if (req.method === 'GET' && url.pathname === '/api/auth') {
-      this.#json(res, 200, { required: !!identity, authenticated: !identity || !!identity.authenticate(sessionToken(req), this.#origin) }); return;
+      this.#json(res, 200, { required: !!identity, authenticated: !identity || !!identity.authenticate(sessionToken(req), this.#origin),
+        methods: identity ? (typeof identity.methods === 'function' ? identity.methods() : ['password']) : [] }); return;
+    }
+    // OpenID Connect (Keycloak or any standard provider): top-level browser navigation, so GET.
+    // The state is single-use and bound to this browser by a short-lived __Host- cookie.
+    if (req.method === 'GET' && url.pathname === '/api/auth/oidc/start' && typeof identity?.oidcStart === 'function') {
+      const { url: target, binding } = await identity.oidcStart({ audience: this.#origin, redirectUri: this.#origin + '/api/auth/oidc/callback' });
+      res.setHeader('Set-Cookie', oidcCookie(binding, 600000));
+      res.writeHead(302, { Location: target }); res.end(); return;
+    }
+    if (req.method === 'GET' && url.pathname === '/api/auth/oidc/callback' && typeof identity?.oidcComplete === 'function') {
+      try {
+        const session = await identity.oidcComplete({ audience: this.#origin, redirectUri: this.#origin + '/api/auth/oidc/callback',
+          state: url.searchParams.get('state'), code: url.searchParams.get('code'), binding: oidcBinding(req), client: req.socket.remoteAddress });
+        res.setHeader('Set-Cookie', [oidcCookie('', 0), cookie(session.token, session.expiresAt - Date.now())]);
+        res.writeHead(302, { Location: '/' }); res.end();
+      } catch (error) {
+        res.setHeader('Set-Cookie', oidcCookie('', 0));
+        res.writeHead(302, { Location: '/?login=' + (error.status === 403 ? 'forbidden' : 'failed') }); res.end();
+      }
+      return;
     }
     if (req.method === 'POST' && url.pathname === '/api/auth/login' && identity) {
       const input = await this.#body(req);
@@ -463,7 +486,7 @@ export class WebUIChannel {
       if (meta.deliveryId) chat.deliveries.push(meta.deliveryId);
       const message = { id: randomUUID(), role: 'assistant', text, at: Date.now(),
         deliveryId: meta.deliveryId, outcome: meta.outcome, progressId: meta.progressId,
-        progress: meta.presentation === 'progress' };
+        progress: meta.presentation === 'progress', ...(meta.notice === true ? { notice: true } : {}) };
       const previous = meta.progressId ? chat.messages.findIndex(m => m.role === 'assistant' && m.progressId === meta.progressId) : -1;
       if (previous >= 0) chat.messages[previous] = message;
       else chat.messages.push(message);

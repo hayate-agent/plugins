@@ -64,8 +64,9 @@ adapter and the compatible AgentLink relay, not that Hayate-only HTTPS adapter.
   conversations and backend services. Contains no browser assets or frontend build.
   The [WebUI](https://github.com/hayate-agent/webui) is a separate project.
 - **Review and improvement:** review commands and experiment evaluation adapters.
-- **Tools and memory:** memory commands, reloadable tools, optional Wasm tools
-  and a separately configured [Fritz Brain tool](fritz-brain/README.md).
+- **Tools and memory:** memory commands, reloadable tools and optional Wasm tools.
+  The separately configured Fritz Brain integration is not included in public
+  plugin exports.
 - **Backend services:** headless workspace, identity, encrypted credentials vault,
   Git inventory, AgentHub/AgentLink and browser-bridge, installed separately from
   Core's bundled adapters.

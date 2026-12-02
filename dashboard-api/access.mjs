@@ -28,6 +28,15 @@ export function sessionToken(req) {
 export function cookie(token, lifetime) {
   return `${cookieName}=${token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${Math.max(0, Math.floor(lifetime / 1000))}`;
 }
+const oidcCookieName = '__Host-hayate_oidc';
+/** Browser binding of one pending OpenID Connect login. Lax: the provider redirect is a cross-site top-level GET. */
+export function oidcCookie(value, lifetime) {
+  return `${oidcCookieName}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${Math.max(0, Math.floor(lifetime / 1000))}`;
+}
+export function oidcBinding(req) {
+  const values = (req.headers.cookie ?? '').split(';').map(v => v.trim()).filter(v => v.startsWith(oidcCookieName + '='));
+  return values.length === 1 ? values[0].slice(oidcCookieName.length + 1) : undefined;
+}
 export function requireSession(identity, req, origin) {
   const session = identity.authenticate(sessionToken(req), origin);
   if (!session || session.principal !== 'operator') throw forbidden('Authentication required');
