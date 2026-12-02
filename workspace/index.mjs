@@ -21,6 +21,10 @@ export default {
     // Tools for generated dashboards (MCP servers of this agent); absent on a Core that does not offer them.
     // On for every agent by default; workspace.json "dashboardTools": "read" | "off" narrows it (see dashboard-tools-setting.mjs).
     const dashboard = dashboardToolsSetting(config, api.mcpTools);
+    // The operator's orders of a chat (todos), read-only; absent on a Core that does not offer them.
+    workspace.orders = api.orders;
+    // The usable models with their reasoning levels, read-only (model picker); absent on a Core that does not offer them.
+    workspace.hostModels = api.models;
     workspace.dashboardTools = dashboard.host; workspace.dashboardToolsMode = dashboard.mode; workspace.dashboardToolsExplicit = dashboard.explicit;
     await workspace.open();
     api.onStop(() => workspace.stop());

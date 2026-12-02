@@ -1,6 +1,8 @@
 // @ts-check
 import { randomBytes, randomUUID, createHash, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
+import { mkdir, readFile, open, lstat } from 'node:fs/promises';
+import { readFileSync, lstatSync } from 'node:fs';
 import { Store } from '../shared/store.mjs';
 
 export const PROTOCOL_VERSION = 1;
@@ -17,6 +19,12 @@ const sameHash = (a, b) => typeof a === 'string' && typeof b === 'string' && a.l
 const short = (value, max = 200) => typeof value === 'string' ? value.slice(0, max) : undefined;
 const id = prefix => `${prefix}_${randomUUID()}`;
 const stable = value => JSON.stringify(value, (key, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a < b ? -1 : 1)) : v);
+
+function publicHttpsOrigin(value) {
+  const url = new URL(value);
+  if (url.protocol !== 'https:' || url.username || url.password || url.pathname !== '/' || url.search || url.hash) throw Error('publicOrigin must be a plain https origin');
+  return url.origin;
+}
 
 export class BridgeError extends Error {
   constructor(code, message, status = 400) { super(message); this.code = code; this.status = status; }
@@ -35,17 +43,23 @@ export class BrowserBridge {
   #tabs = new Map(); // tabHandle -> { owner, deviceId, browserSessionId, closed }
   #sessions = new Map(); // browserSessionId -> { owner, deviceId, stopped }
   #rates = new Map(); #timer; #closing = false;
-  /** @param {{ home: string, origin?: string, pairingLifetimeMs?: number, ticketLifetimeMs?: number, commandTimeoutMs?: number, heartbeatMs?: number, WebSocketServer?: any, now?: () => number }} options */
-  constructor({ home, origin, pairingLifetimeMs = 600_000, ticketLifetimeMs = 30_000, commandTimeoutMs = 30_000, heartbeatMs = 20_000, WebSocketServer, now = () => Date.now() }) {
+  /** @param {{ home: string, origin?: string, publicOrigin?: string, pairingLifetimeMs?: number, ticketLifetimeMs?: number, commandTimeoutMs?: number, heartbeatMs?: number, WebSocketServer?: any, now?: () => number }} options */
+  constructor({ home, origin, publicOrigin, pairingLifetimeMs = 600_000, ticketLifetimeMs = 30_000, commandTimeoutMs = 30_000, heartbeatMs = 20_000, WebSocketServer, now = () => Date.now() }) {
     this.origin = origin ? new URL(origin).origin : undefined;
+    // Display-only address for operators (e.g. the proxied WebUI origin without port). Never used for Host/Origin checks.
+    this.publicOrigin = publicOrigin ? publicHttpsOrigin(publicOrigin) : undefined;
     this.pairingLifetimeMs = pairingLifetimeMs; this.ticketLifetimeMs = ticketLifetimeMs;
     this.commandTimeoutMs = commandTimeoutMs; this.heartbeatMs = heartbeatMs; this.now = now;
+    this.receiptArchive = path.join(home, 'browser-bridge/receipts');
     this.store = new Store(path.join(home, 'browser-bridge/state.json'), { version: 1, pairings: [], devices: [], receipts: [] });
     this.wss = WebSocketServer ? new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 * 1024, handleProtocols: protocols => protocols.has(SUBPROTOCOL) ? SUBPROTOCOL : false }) : undefined;
   }
 
   async start() {
     await this.store.load();
+    await mkdir(this.receiptArchive, { recursive: true, mode: 0o700 });
+    const archive = await lstat(this.receiptArchive);
+    if (!archive.isDirectory() || archive.isSymbolicLink() || archive.uid !== process.getuid?.() || archive.mode & 0o077) throw Error('Receipt archive must be private and user-owned');
     // After an agent restart nothing in flight is trusted: dispatched work is
     // unknown, undispatched work was never sent. No command is resumed.
     await this.store.change(data => {
@@ -287,8 +301,41 @@ export class BrowserBridge {
     return this.#run(sessionKey, { deviceId: session.deviceId, browserSessionId, operation: 'stop', args: {}, signal, force: true, requestId: undefined, tabHandle: undefined });
   }
 
+  async archivedReceipt(requestId) {
+    try {
+      const file = path.join(this.receiptArchive, digest(requestId) + '.json');
+      const info = await lstat(file);
+      if (!info.isFile() || info.isSymbolicLink() || info.uid !== process.getuid?.() || info.mode & 0o077) throw Error('Unsafe receipt archive');
+      const receipt = JSON.parse(await readFile(file, 'utf8'));
+      if (receipt.requestId !== requestId || !TERMINAL.has(receipt.status)) throw Error('Invalid receipt archive');
+      return receipt;
+    } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  }
+
+  async archiveReceipt(receipt) {
+    const file = path.join(this.receiptArchive, digest(receipt.requestId) + '.json');
+    let handle;
+    try {
+      handle = await open(file, 'wx', 0o600); await handle.writeFile(JSON.stringify(receipt)); await handle.sync();
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      const prior = await this.archivedReceipt(receipt.requestId);
+      if (prior?.fingerprint !== receipt.fingerprint || prior?.binding !== receipt.binding || prior?.status !== receipt.status) throw Error('Receipt archive conflict');
+    } finally { await handle?.close(); }
+    const directory = await open(this.receiptArchive, 'r'); try { await directory.sync(); } finally { await directory.close(); }
+  }
+
   status(sessionKey, requestId) {
-    const r = this.store.read().receipts.find(x => x.requestId === requestId && x.binding === sessionKey);
+    let r = this.store.read().receipts.find(x => x.requestId === requestId && x.binding === sessionKey);
+    if (!r && typeof requestId === 'string') {
+      try {
+        const file = path.join(this.receiptArchive, digest(requestId) + '.json');
+        const info = lstatSync(file);
+        if (!info.isFile() || info.isSymbolicLink() || info.uid !== process.getuid?.() || info.mode & 0o077) throw Error('Unsafe receipt archive');
+        const archived = JSON.parse(readFileSync(file, 'utf8'));
+        if (archived.requestId === requestId && archived.binding === sessionKey) r = archived;
+      } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    }
     if (!r) throw new BridgeError('NOT_FOUND', 'Unknown request for this task', 404);
     return this.#publicReceipt(r);
   }
@@ -303,8 +350,9 @@ export class BrowserBridge {
     const fingerprint = digest(stable({ deviceId, tabHandle: tabHandle ?? null, operation, args }));
     if (requestId !== undefined) {
       if (typeof requestId !== 'string' || !/^[A-Za-z0-9_.:-]{1,100}$/.test(requestId)) throw new BridgeError('INVALID', 'Invalid requestId');
+      const archived = await this.archivedReceipt(requestId);
       const inflight = this.#inflight.get(requestId);
-      const existing = inflight ?? this.store.read().receipts.find(r => r.requestId === requestId);
+      const existing = inflight ?? this.store.read().receipts.find(r => r.requestId === requestId) ?? archived;
       if (existing) {
         if (existing.binding !== sessionKey || existing.fingerprint !== fingerprint) throw new BridgeError('CONFLICT', 'requestId already used with different content', 409);
         // Same request again: join or return the retained receipt, never dispatch twice.
@@ -328,6 +376,11 @@ export class BrowserBridge {
       const deadline = new Date(this.now() + timeoutMs).toISOString();
       const envelope = { type: 'command', v: PROTOCOL_VERSION, requestId, connectionEpoch: connection.epoch, browserSessionId, ...(tabHandle ? { tabHandle } : {}), operation, args, deadline };
       await update({ status: 'dispatched', connectionEpoch: connection.epoch, dispatchedAt: new Date(this.now()).toISOString(), deadline });
+      // Persistence yields: stop/cancel/disconnect may have happened meanwhile.
+      // Recheck immediately before the synchronous pending-registration/send path.
+      if (!force && session?.stopped) return notSent('STOPPED', 'Browser session stopped before send');
+      if (signal?.aborted) return notSent('CANCELLED', 'Cancelled before send');
+      if (this.#devices.get(deviceId) !== connection || !connection.ready || !this.#activeDevice(deviceId)) return notSent('DEVICE_OFFLINE', 'Browser disconnected before send');
       const outcome = await new Promise(resolve => {
         let done = false;
         const finish = (status, frame = {}) => {
@@ -350,7 +403,20 @@ export class BrowserBridge {
     const task = prior.then(work, work);
     this.#inflight.set(requestId, { task, binding: sessionKey, fingerprint });
     if (key) { const tail = task.catch(() => {}); this.#queues.set(key, tail); void tail.then(() => { if (this.#queues.get(key) === tail) this.#queues.delete(key); }); }
-    try { await this.store.change(data => { data.receipts.push(receipt); if (data.receipts.length > RECEIPT_LIMIT) data.receipts.splice(0, data.receipts.length - RECEIPT_LIMIT); }); }
+    try { await this.store.change(async data => {
+      // Recheck the archive inside serialized admission: another admission may
+      // have retired this ID while our initial lookup was awaiting filesystem IO.
+      if (await this.archivedReceipt(requestId)) throw new BridgeError('CONFLICT', 'Receipt archived during admission; inspect retained status, not executed', 409);
+      // Persist terminal fences before removing them from the hot state. Store
+      // serializes admission; crashes leave a fence in the archive, state or both.
+      while (data.receipts.length >= RECEIPT_LIMIT) {
+        const index = data.receipts.findIndex(r => TERMINAL.has(r.status) && !this.#inflight.has(r.requestId));
+        if (index < 0) throw new BridgeError('RECEIPT_CAPACITY', 'All receipt slots are active; not executed. Wait for in-flight work to settle', 409);
+        await this.archiveReceipt(data.receipts[index]);
+        data.receipts.splice(index, 1);
+      }
+      data.receipts.push(receipt);
+    }); }
     catch (error) { release(false); this.#inflight.delete(requestId); task.catch(() => {}); throw error; }
     release(true);
     try { return await task; } finally { this.#inflight.delete(requestId); }

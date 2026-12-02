@@ -4,13 +4,32 @@ Plugin adapters for [Hayate Agent](https://github.com/hayate-agent/core): comman
 channels, task delegation, context management and integrations for a persistent
 AI assistant.
 
-Optional standalone gateway: [Slack Socket Mode installation](docs/slack-gateway.md)
-([app manifest](examples/slack-app-manifest.json)). This local ESM module is
-installed explicitly, not fetched or enabled automatically by Core.
-
 **To use Hayate, start with [Core's installation guide](https://github.com/hayate-agent/core#readme).**
 Core includes a tested set of plugins. You do not need to install this repository
 separately for a normal installation.
+
+## Messaging, connected agents and browser automation
+
+| Integration | What it provides | Setup |
+| --- | --- | --- |
+| Matrix | DMs/rooms, encrypted conversations, routing and native activity | Included in Core's pinned plugin catalog; configure credentials and access policy in the [Core gateway guide](https://github.com/hayate-agent/core/blob/main/docs/gateways.md) |
+| Slack | Socket Mode DMs, mention-engaged channel threads, inbound files/images and outbound messages/files | Optional trusted local ESM gateway; follow [Slack installation](docs/slack-gateway.md) and its [app manifest](examples/slack-app-manifest.json) |
+| Hayate-to-Hayate | Authenticated requests and shared-project access through explicitly paired agents | Separately install [AgentLink and AgentHub](docs/agent-link.md); [outbound WebSocket relay](docs/agent-link-websocket.md) is also available |
+| PI hosts | PI-native sessions exposed through a local adapter or paired outbound relay, retaining PI runtime/history | Install the adapter from the separate [WebUI project](https://github.com/hayate-agent/webui/blob/main/docs/CENTRAL-PI.md), not a bundled Core gateway |
+| Browser automation | Open, inspect and interact with task-owned browser tabs, including on another machine | Install [browser-bridge](browser-bridge/README.md), its HTTPS/WSS dashboard backend and the separate [Browser Extension](https://github.com/hayate-agent/browser-extension) |
+| Browser dashboard | Projects, conversations, connected-agent access and authenticated backend APIs | Install the [headless workspace overlay](docs/workspace-architecture.md), [authenticated API](docs/authenticated-webui.md) and separate [WebUI frontend](https://github.com/hayate-agent/webui) |
+
+Slack is implemented but not fetched or enabled automatically by Core. It needs a
+compatible host, explicit module selection and app/bot tokens supplied through the
+process environment or secret manager. Socket Mode needs no public webhook URL;
+channel restrictions are optional additional boundaries, not required connection
+settings. The gateway does not import history or implement group-DM handling,
+reactions or interactive approvals. Slack administrator status grants no Hayate
+operator rights. See the setup guide for conversation policy and verification.
+
+The extension has manual-install Chromium/Firefox prerelease ZIPs, not signed
+browser-store releases. Backend/adapter availability does not mean these services
+are activated in a given installation; enable and verify each explicitly.
 
 ## Matrix activity output
 
@@ -24,27 +43,35 @@ This switch is independent of the legacy `MATRIX_PROGRESS` setting.
 [Workspace architecture and setup](docs/workspace-architecture.md) describes the
 independent `workspace/`, `credentials/`, `git-catalog/`, `identity/` and `agent-hub/` packages.
 They own backend state and integrations; the optional WebUI consumes their services.
-External agent runtimes are future adapters, not dependencies of the frontend.
+The WebUI project supplies a separate PI adapter; PI's runtime and history remain
+on its owning host. This overlay does not embed external agent runtimes.
 This overlay is installed and updated separately from Core. It checks required
 host capabilities and service versions; Core need not pin its exact revision or
 bundle it.
 [Explicit authenticated HTTPS](docs/authenticated-webui.md) protects the API;
 [Hayate-to-Hayate HTTPS connectivity](docs/agent-link.md) is implemented as an
-optional headless adapter/endpoint; external runtimes remain future adapters.
+optional headless adapter/endpoint. The WebUI's PI integration uses its own
+adapter and the compatible AgentLink relay, not that Hayate-only HTTPS adapter.
 
 ## Included adapters
 
 - **Task delegation:** dispatcher commands and managed subagents.
 - **Context and sessions:** compaction, handover, continuation and session observation.
 - **Ongoing work:** loops, cron reports and nightly task strategies.
-- **Gateways:** channel registration, routing and activity reporting.
+- **Gateways:** Matrix integration, optional Slack Socket Mode, channel
+  registration, routing and activity reporting.
 - **[Dashboard API](dashboard-api/README.md):** authenticated HTTP/SSE access to
   conversations and backend services. Contains no browser assets or frontend build.
   The [WebUI](https://github.com/hayate-agent/webui) is a separate project.
 - **Review and improvement:** review commands and experiment evaluation adapters.
-- **Tools and memory:** memory commands, reloadable tools and optional Wasm tools.
+- **Tools and memory:** memory commands, reloadable tools, optional Wasm tools
+  and a separately configured [Fritz Brain tool](fritz-brain/README.md).
+- **Backend services:** headless workspace, identity, encrypted credentials vault,
+  Git inventory, AgentHub/AgentLink and browser-bridge, installed separately from
+  Core's bundled adapters.
 
-The [manifest](manifest.json) lists the plugin entry points. Core provides the
+The [manifest](manifest.json) lists the bundled TypeScript adapter entry points,
+not every optional ESM gateway or backend package. Core provides the
 underlying runtime, persistence, scheduling and policy enforcement.
 
 ## How plugins are used
@@ -84,13 +111,16 @@ provider credentials, agent identities or deployment-specific configuration.
 | --- | --- |
 | Run the agent or use its terminal interface | [Core](https://github.com/hayate-agent/core) |
 | Add integrations or backend services | This repository |
-| Use the browser dashboard | [WebUI](https://github.com/hayate-agent/webui) |
+| Use Slack | [Socket Mode setup](docs/slack-gateway.md) in this repository |
+| Use the browser dashboard or connect a PI host | [WebUI](https://github.com/hayate-agent/webui) |
+| Automate a browser | [browser-bridge](browser-bridge/README.md) plus [Browser Extension](https://github.com/hayate-agent/browser-extension) |
 | Start from deployment examples | [Deployments](https://github.com/hayate-agent/deployments) |
 
 ## Related projects
 
 - [Core](https://github.com/hayate-agent/core) — runtime, terminal interface and documentation
 - [WebUI](https://github.com/hayate-agent/webui) — independent browser dashboard; consumes the backend API
+- [Browser Extension](https://github.com/hayate-agent/browser-extension) — paired browser automation; separate manual-install prereleases
 - [Deployments](https://github.com/hayate-agent/deployments) — deployment examples
 
 ## Nightly delivery

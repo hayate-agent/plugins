@@ -475,6 +475,7 @@ export class WebUIChannel {
   turnEvent(to, event) {
     if (this.#closing) return;
     if (!this.#data.chats.some(c => c.id === to.target)) return;
+    if (this.#live.get(to.target)?.awaitingDelivery) this.#live.delete(to.target); // a new turn never extends a finished one
     const live = this.#live.get(to.target) ?? { text: '', tools: Object.create(null), completed: 0, failed: 0, startedAt: Date.now() };
     if (event.type === 'text') live.text += event.delta;
     if (event.type === 'tool') {
@@ -489,10 +490,12 @@ export class WebUIChannel {
   }
   async typing(to, on) {
     if (this.#closing) return;
+    if (on && this.#live.get(to.target)?.awaitingDelivery) this.#live.delete(to.target);
     if (on && !this.#live.has(to.target)) this.#live.set(to.target, { text: '', tools: Object.create(null), completed: 0, failed: 0, startedAt: Date.now() });
     if (!on) {
       const live = this.#live.get(to.target);
-      if (live?.text) live.awaitingDelivery = true;
+      // A preview made only of silent-turn tokens (one or several NO_REPLY) is no pending answer.
+      if (live?.text && live.text.replace(/NO_REPLY/g, '').trim()) live.awaitingDelivery = true;
       else this.#live.delete(to.target);
     }
     this.#broadcast();

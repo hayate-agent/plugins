@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { WebSocket, WebSocketServer } from '../../agent-link/vendor/websocket.mjs';
@@ -154,14 +154,70 @@ test('unconfirmed mutating command becomes unknown and is never executed again',
   assert.equal(offline.status, 'failed'); assert.equal(offline.error.code, 'DEVICE_OFFLINE');
 });
 
+test('receipt capacity preserves completed, unknown and in-flight replay fences across restart', async t => {
+  const { bridge, base, home } = await setup(t, { commandTimeoutMs: 300 });
+  const { credential, pairingId } = await pair(bridge, base); await bridge.approve('operator', pairingId);
+  let hold, entered;
+  const dispatched = new Promise(resolve => { entered = resolve; });
+  const { seen } = await connect(base, credential, (frame, ws) => {
+    if (frame.requestId === 'unknown-fence') return;
+    if (frame.requestId === 'pending-fence') { hold = () => reply(ws, frame); entered(); return; }
+    reply(ws, frame);
+  });
+  const { tabHandle } = await bridge.open('s', 'operator', { url: 'https://example.org/' });
+  const args = { elementRef: 'e1', snapshotId: 's1' };
+  const completed = await bridge.command('s', { tabHandle, operation: 'click', args, requestId: 'completed-fence' });
+  const unknown = await bridge.command('s', { tabHandle, operation: 'click', args, requestId: 'unknown-fence' });
+  assert.equal(unknown.status, 'unknown');
+  const pending = bridge.command('s', { tabHandle, operation: 'click', args, requestId: 'pending-fence' });
+  await dispatched;
+  await bridge.store.change(data => {
+    while (data.receipts.length < 500) data.receipts.push({ ...data.receipts[0], requestId: `filler-${data.receipts.length}` });
+  });
+  const before = seen.length;
+  const extra = await bridge.command('s', { tabHandle, operation: 'snapshot', args, requestId: 'overflow-snapshot' });
+  assert.equal(extra.status, 'completed');
+  assert.equal(seen.length, before + 1, 'terminal receipts retire durably so new work remains available');
+  assert.equal((await bridge.command('s', { tabHandle, operation: 'click', args, requestId: completed.requestId })).duplicate, true);
+  assert.equal((await bridge.command('s', { tabHandle, operation: 'click', args, requestId: unknown.requestId })).status, 'unknown');
+  const duplicate = bridge.command('s', { tabHandle, operation: 'click', args, requestId: 'pending-fence' });
+  hold(); assert.equal((await pending).status, 'completed'); assert.equal((await duplicate).duplicate, true);
+  assert.equal(seen.length, before + 1, 'all same-ID attempts remain undispatched at capacity');
+  const restarted = new BrowserBridge({ home, WebSocketServer, heartbeatMs: 60_000 }); await restarted.start();
+  try {
+    assert.equal(restarted.store.read().receipts.length, 500);
+    assert.equal(restarted.status('s', 'completed-fence').status, 'completed');
+    assert.equal(restarted.status('s', 'unknown-fence').status, 'unknown');
+    assert.equal(restarted.status('s', 'pending-fence').status, 'completed');
+    const old = await restarted.archivedReceipt(seen[0].requestId);
+    assert.equal(old.status, 'completed');
+    await assert.rejects(restarted.open('s', 'operator', { deviceId: old.deviceId, url: 'https://example.org/', requestId: old.requestId }), /different content/);
+    assert.equal(seen.length, before + 1);
+  } finally { await restarted.stop(); }
+});
+
+test('concurrent admissions archive terminal fences without exceeding hot receipt capacity', async t => {
+  const { bridge, base } = await setup(t);
+  const { credential, pairingId } = await pair(bridge, base); await bridge.approve('operator', pairingId);
+  const { seen } = await connect(base, credential, (frame, ws) => reply(ws, frame));
+  const { tabHandle } = await bridge.open('s', 'operator', { url: 'https://example.org/' });
+  await bridge.store.change(data => { while (data.receipts.length < 499) data.receipts.push({ ...data.receipts[0], requestId: `seed-${data.receipts.length}` }); });
+  const results = await Promise.allSettled(['last-a', 'last-b'].map(requestId => bridge.command('s', { tabHandle, operation: 'snapshot', requestId })));
+  assert.equal(results.filter(result => result.status === 'fulfilled').length, 2);
+  assert.equal(bridge.store.read().receipts.length, 500); assert.equal(seen.length, 3);
+  assert.equal(bridge.status('s', seen[0].requestId).status, 'completed');
+});
+
 test('agent restart: dispatched receipts become unknown, nothing resumes; device evidence can reconcile', async t => {
   const { bridge, base, home } = await setup(t, { commandTimeoutMs: 5000 });
   const { credential, pairingId } = await pair(bridge, base); await bridge.approve('operator', pairingId);
-  await connect(base, credential, () => {}); // never answers
+  let dispatched;
+  const received = new Promise(resolve => { dispatched = resolve; });
+  await connect(base, credential, frame => dispatched(frame)); // never answers
   const ac = new AbortController();
   const work = bridge.open('s', 'operator', { url: 'https://example.org/', requestId: 'open-1', signal: ac.signal });
-  await new Promise(r => setTimeout(r, 100));
-  // Simulate a crash: the receipt on disk still says dispatched.
+  assert.equal((await received).requestId, 'open-1');
+  // Simulate a crash only AFTER the durable dispatched receipt reached the device.
   const restarted = new BrowserBridge({ home, WebSocketServer, heartbeatMs: 60_000 });
   await restarted.start();
   assert.equal(restarted.status('s', 'open-1').status, 'unknown');
@@ -173,16 +229,17 @@ test('agent restart: dispatched receipts become unknown, nothing resumes; device
 test('mutating commands on one tab are serialized; stop drops queued work', async t => {
   const { bridge, base } = await setup(t);
   const { credential, pairingId } = await pair(bridge, base); await bridge.approve('operator', pairingId);
-  const order = []; let hold;
+  const order = []; let hold, clicked;
+  const receivedClick = new Promise(resolve => { clicked = resolve; });
   await connect(base, credential, (frame, ws) => {
     order.push(frame.operation);
-    if (frame.operation === 'click' && !hold) { hold = () => reply(ws, frame); return; }
+    if (frame.operation === 'click' && !hold) { hold = () => reply(ws, frame); clicked(); return; }
     reply(ws, frame);
   });
   const { tabHandle, browserSessionId } = await bridge.open('s', 'operator', { url: 'https://example.org/' });
   const click = bridge.command('s', { tabHandle, operation: 'click', args: { elementRef: 'e1' } });
   const fill = bridge.command('s', { tabHandle, operation: 'fill', args: { elementRef: 'e2', value: 'v' } });
-  await new Promise(r => setTimeout(r, 100));
+  await receivedClick;
   assert.deepEqual(order, ['open', 'click']); // fill waits for click
   const stopped = await bridge.stopSession('s', browserSessionId);
   assert.equal(stopped.status, 'completed');
@@ -191,6 +248,27 @@ test('mutating commands on one tab are serialized; stop drops queued work', asyn
   const dropped = await fill;
   assert.equal(dropped.status, 'failed'); assert.equal(dropped.error.code, 'STOPPED');
   assert.ok(!order.includes('fill'));
+});
+
+test('stop during durable dispatch never sends the earlier command after stop', async t => {
+  const { bridge, base } = await setup(t);
+  const { credential, pairingId } = await pair(bridge, base); await bridge.approve('operator', pairingId);
+  const { seen } = await connect(base, credential, (frame, ws) => reply(ws, frame));
+  const opened = await bridge.open('s', 'operator', { url: 'https://example.org/' });
+  const change = bridge.store.change.bind(bridge.store);
+  let entered, release;
+  const blocked = new Promise(resolve => { entered = resolve; }); const gate = new Promise(resolve => { release = resolve; });
+  bridge.store.change = async mutate => {
+    const result = await change(mutate);
+    if (result?.requestId === 'late-click' && result.status === 'dispatched') { entered(); await gate; }
+    return result;
+  };
+  const click = bridge.command('s', { tabHandle: opened.tabHandle, operation: 'click', requestId: 'late-click' });
+  await blocked;
+  assert.equal((await bridge.stopSession('s', opened.browserSessionId)).status, 'completed');
+  release(); const cancelled = await click;
+  assert.equal(cancelled.status, 'failed'); assert.equal(cancelled.error.code, 'STOPPED');
+  assert.deepEqual(seen.map(frame => frame.operation), ['open', 'stop']);
 });
 
 test('tools bind to the host session key, not model input', async t => {
@@ -209,6 +287,7 @@ test('tools bind to the host session key, not model input', async t => {
 
 test('activate registers service, tools and operator command via host plugin API only', async t => {
   const home = await mkdtemp(path.join(tmpdir(), 'bb-act-'));
+  await writeFile(path.join(home, 'browser-bridge.json'), JSON.stringify({ origin: 'https://agent.example:3211', publicOrigin: 'https://agent.example' }));
   const services = new Map(), tools = [], commands = [], stops = [];
   const plugin = (await import('../index.mjs')).default;
   await plugin.activate({ version: 1, home, cwd: home, agent: 'test', services: { get: name => services.get(name) },
@@ -221,7 +300,44 @@ test('activate registers service, tools and operator command via host plugin API
   assert.equal(typeof service.implementation.handleUpgrade, 'function');
   assert.ok(tools.length >= 8 && tools.every(tool => tool.name.startsWith('plugin_')));
   const browser = commands.find(c => c.name === 'browser'); assert.equal(browser.admin, true);
-  const issued = JSON.parse(await browser.run('pair'));
-  assert.match(issued.code, /^[0-9A-F]{5}-[0-9A-F]{5}$/);
+  // Capture every log channel across the whole `/browser pair` path (issuePairing + formatting).
+  const logged = [], restore = [];
+  for (const name of ['log', 'info', 'warn', 'error', 'debug']) {
+    const original = console[name]; console[name] = (...args) => logged.push(args.map(String).join(' ')); restore.push(() => { console[name] = original; });
+  }
+  for (const stream of [process.stdout, process.stderr]) {
+    const original = stream.write; stream.write = function (chunk, ...rest) { logged.push(String(chunk)); return original.call(this, chunk, ...rest); }; restore.push(() => { stream.write = original; });
+  }
+  let text;
+  try { text = await browser.run('pair'); } finally { for (const fn of restore) fn(); }
+  const pairingCode = text.match(/Kopplungscode: ([0-9A-F]{5}-[0-9A-F]{5}) /)?.[1];
+  assert.ok(pairingCode);
+  assert.ok(!logged.some(line => line.includes(pairingCode) || line.includes(pairingCode.replace('-', ''))), 'pairing code must not appear in any captured log');
+  assert.throws(() => JSON.parse(text));
+  assert.doesNotMatch(text, /^\s*[{\[]/);
+  assert.match(text, /Kopplungscode: [0-9A-F]{5}-[0-9A-F]{5} /);
+  assert.match(text, /Adresse: https:\/\/agent\.example(\r?\n)/);
+  assert.doesNotMatch(text, /:3211/);
+  assert.match(text, /\/browser approve p[\w-]+/);
+  assert.match(text, /^2\. .*Adresse.*Code einfügen/m, 'step 2 must tell the operator to enter address and paste the code');
+  assert.match(text, /^1\. .*Erweiterung öffnen/m);
+  assert.match(text, /^3\. .*Pair/m);
+  assert.match(text, /^4\. .*\/browser approve/m);
+  assert.match(text, /1\..*\n2\..*\n3\..*\n4\./s);
   assert.deepEqual(JSON.parse(await browser.run('devices')), []);
+});
+
+test('publicOrigin is display-only: validated, and Host check keeps using origin', async () => {
+  const { formatPairing } = await import('../index.mjs');
+  const pairing = { pairingId: 'p_x', code: 'AAAAA-BBBBB', expiresAt: '2030-01-01T00:00:00.000Z' };
+  const logged = []; const orig = console.log; console.log = (...a) => logged.push(a);
+  try { formatPairing(pairing, 'https://agent.example'); } finally { console.log = orig; }
+  assert.deepEqual(logged, []);
+  assert.match(formatPairing(pairing, undefined), /nicht konfiguriert/);
+  const base = { home: '/tmp/unused', WebSocketServer };
+  assert.throws(() => new BrowserBridge({ ...base, origin: 'https://a.example:3211', publicOrigin: 'http://a.example' }));
+  assert.throws(() => new BrowserBridge({ ...base, origin: 'https://a.example:3211', publicOrigin: 'https://u:p@a.example' }));
+  const bridge = new BrowserBridge({ ...base, origin: 'https://a.example:3211', publicOrigin: 'https://a.example/' });
+  assert.equal(bridge.publicOrigin, 'https://a.example');
+  assert.equal(bridge.origin, 'https://a.example:3211');
 });

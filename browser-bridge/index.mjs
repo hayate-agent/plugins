@@ -42,6 +42,24 @@ export function browserTools(bridge, owner = 'operator') {
   ];
 }
 
+/** Human-readable pairing instructions. The single-use code is shown to the operator only, never logged. */
+export function formatPairing({ pairingId, code, expiresAt }, address) {
+  return [
+    'Browser-Erweiterung koppeln',
+    '',
+    `Adresse: ${address ?? '(nicht konfiguriert – bitte die WebUI-Adresse verwenden)'}`,
+    `Kopplungscode: ${code} (einmalig, gültig bis ${expiresAt})`,
+    '',
+    '1. Hayate-Erweiterung öffnen: Optionen/Einstellungen der Erweiterung.',
+    '2. Adresse oben eintragen (ohne Port, ohne Pfad), Code einfügen und einen Gerätenamen vergeben.',
+    '3. „Pair“ klicken. Die Erweiterung zeigt danach den Freigabebefehl mit der Kopplungs-ID.',
+    '4. Diesen Befehl hier ausführen, um die Kopplung freizugeben: /browser approve <ID>',
+    `   (für diese Kopplung: /browser approve ${pairingId})`,
+    '',
+    'Den Code nur in der Erweiterung eingeben und nicht weitergeben.',
+  ].join('\n');
+}
+
 export default {
   apiVersion: 1,
   async activate(api) {
@@ -50,7 +68,7 @@ export default {
     try { config = JSON.parse(await readFile(path.join(api.home, 'browser-bridge.json'), 'utf8')); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
     const { WebSocketServer } = await import('../agent-link/vendor/websocket.mjs');
-    const bridge = new BrowserBridge({ home: api.home, origin: config.origin, WebSocketServer, commandTimeoutMs: config.commandTimeoutMs, pairingLifetimeMs: config.pairingLifetimeMs });
+    const bridge = new BrowserBridge({ home: api.home, origin: config.origin, publicOrigin: config.publicOrigin, WebSocketServer, commandTimeoutMs: config.commandTimeoutMs, pairingLifetimeMs: config.pairingLifetimeMs });
     await bridge.start(); api.onStop(() => bridge.stop());
     // Gateway contract consumed by dashboard-api (same pattern as agent-link-relay).
     api.registerService('browser-bridge', 1, {
@@ -64,7 +82,7 @@ export default {
       async run(args) {
         const [action = 'devices', target] = args.trim().split(/\s+/);
         if (action === 'devices') return JSON.stringify(bridge.devices('operator'));
-        if (action === 'pair') return JSON.stringify({ ...(await bridge.issuePairing('operator')), endpoint: bridge.origin ?? null });
+        if (action === 'pair') return formatPairing(await bridge.issuePairing('operator'), bridge.publicOrigin ?? bridge.origin);
         if (action === 'pending') return JSON.stringify(bridge.pairings('operator'));
         if (action === 'approve') return JSON.stringify(await bridge.approve('operator', target));
         if (action === 'reject') return JSON.stringify(await bridge.reject('operator', target));

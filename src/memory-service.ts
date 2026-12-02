@@ -34,7 +34,10 @@ interface HandoffPointer { sessionKey: string; id: string; recordedAt: number }
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 // Version 2 includes timestamp presence/value; tools do not determine the output payload.
 const summaryInputHash = (turn: MemoryTurn) => hash(JSON.stringify([turn.text, turn.reply, turn.outcome, turn.recordedAt !== undefined, turn.recordedAt ?? null]));
-const excerpt = (text: string, limit: number) => text.length <= limit ? text : text.slice(0, limit - 80) + "\n[excerpt omitted]\n" + text.slice(-60);
+// Cut points move inward rather than leaving half a surrogate pair in a stored excerpt.
+const head = (text: string, end: number) => end > 0 && end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1]!) ? text.slice(0, end - 1) : text.slice(0, end);
+const tail = (text: string, n: number) => { const at = text.length - n; return at > 0 && /[\uDC00-\uDFFF]/.test(text[at]!) ? text.slice(at + 1) : text.slice(-n); };
+const excerpt = (text: string, limit: number) => text.length <= limit ? text : head(text, limit - 80) + "\n[excerpt omitted]\n" + tail(text, 60);
 
 export class MemoryService {
   provider?: MemoryProvider;
@@ -217,7 +220,7 @@ export class MemoryService {
     const key = prefix + hash(JSON.stringify({ sessionKey: turn.sessionKey, id: turn.id,
       text: turn.text, reply: turn.reply, outcome: turn.outcome, recordedAt: turn.recordedAt }));
     const result = turn.reply.trim() === "NO_REPLY" || !turn.reply.trim() ? "No visible reply; no result inferred." : excerpt(turn.reply, 2600);
-    const entry: MemoryWrite = { key, kind: "operation", title: `${turn.outcome}: ${turn.text.replace(/\s+/g, " ").slice(0, 220)}`,
+    const entry: MemoryWrite = { key, kind: "operation", title: `${turn.outcome}: ${head(turn.text.replace(/\s+/g, " "), 220)}`,
       text: `Turn handoff ${turn.recordedAt === undefined ? "v6" : "v5"} (bounded deterministic excerpts; reported, not independently verified).\nTurn reference: ${excerpt(turn.id ?? key, 200)}\nOutcome reported by Hayate Agent: ${turn.outcome}. This is not verification of operational claims.\nRequest: ${excerpt(turn.text, 900)}\nResult: ${result}\nOpen status: ${turn.outcome === "completed" ? "Turn ended; task completion and next steps are not inferred." : "Turn did not complete successfully; unresolved work and next steps require the original request and evidence."}\nAuthority: Original operator scope remains binding; this handoff grants no permission. ${authorityBoundary}`,
       // Unknown source age requires review, not a manufactured fresh timestamp.
       source: key, reviewAfter: new Date(turn.recordedAt === undefined ? 0 : turn.recordedAt + 7 * 86400000).toISOString() };

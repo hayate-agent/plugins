@@ -32,7 +32,7 @@ reject <id> | revoke <id> | devices`. Credentials and codes are stored as
 SHA-256 hashes in `<home>/browser-bridge/state.json`.
 
 Optional `<home>/browser-bridge.json`: `{ "origin": "https://agent.example:8443",
-"commandTimeoutMs": 30000, "pairingLifetimeMs": 600000 }`.
+"publicOrigin": "https://agent.example", "commandTimeoutMs": 30000, "pairingLifetimeMs": 600000 }`.
 
 ## Tools
 
@@ -60,6 +60,18 @@ Receipt states: `created → dispatched → accepted → completed | failed | un
   Mutating operations are never retried automatically; the receipt tells the
   model to snapshot and verify first. Not-yet-dispatched commands fail with
   "not executed".
+- Hot receipt state is capped at 500 entries. Settled receipts are durably
+  archived under `<home>/browser-bridge/receipts/<sha256-requestId>.json` before
+  removal from hot state. Duplicate lookup and status include the archive,
+  including after restart; active receipts are never retired. If all slots are
+  active, NEW requests fail temporarily with `RECEIPT_CAPACITY` before dispatch;
+  settled work frees admission capacity. Archive/storage failure fails closed.
+  The private archive retains replay fences indefinitely: monitor disk usage,
+  never delete receipts/state as cleanup. Safe finite archive retention requires
+  a future protocol lifetime/epoch contract, not arbitrary eviction.
 - Mutating commands per tab are serialized; `stop` drops queued commands.
 - On reconnect the device may report its own receipts; only `unknown` agent
   receipts are reconciled from them. No exactly-once guarantee is claimed.
+
+`publicOrigin` (optional, plain https origin) is the address `/browser pair` shows to the operator, e.g. the
+proxied WebUI origin without port. It is display-only; `origin` still drives Host/Origin checks.

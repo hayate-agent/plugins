@@ -37,9 +37,20 @@ const settings = value => {
   return structuredClone(value);
 };
 
+const MAX_RUNS = 8, MAX_RUN_CALLS = 30, MAX_STEP_TEXT = 1800, KEEP_STEP_TEXT_RUNS = 3;
+// Model choice: a `provider/model` ref as the Core lists it, the reasoning levels of the Core's runtime, at most this many models.
+const MODEL_REF = /^[A-Za-z0-9][A-Za-z0-9._:@+-]{0,80}\/[A-Za-z0-9][A-Za-z0-9._:@+\/-]{0,160}$/, LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'], MAX_MODELS = 400, MAX_ALL_ORDERS = 60;
+/** The readable text of a tool's answer: the text blocks of a `{content:[{type:'text',text}]}` result, else the JSON as it is. Display only. */
+const answerText = detail => {
+  const raw = String(detail ?? '');
+  try { const value = JSON.parse(raw); const blocks = Array.isArray(value?.content) ? value.content.filter(block => block?.type === 'text' && typeof block.text === 'string') : []; if (blocks.length) return blocks.map(block => block.text).join('\n'); } catch { /* not JSON: shown as is */ }
+  return raw;
+};
+const askedText = detail => { const raw = String(detail ?? ''); try { const value = JSON.parse(raw); const first = value && typeof value === 'object' ? Object.values(value).find(item => typeof item === 'string' && item.trim()) : undefined; if (typeof first === 'string' && Object.keys(value).length === 1) return first; } catch { /* as is */ } return raw; };
+const stepText = text => String(text ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').slice(0, MAX_STEP_TEXT);   // finished runs kept per chat, and their steps (the store holds them for the Agents panel)
 /** Transport-independent project domain. Owns no browser, HTTP listener or second agent runtime. */
 export class Workspace {
-  #deliver; #live = new Map(); #pending = new Set(); #stopping = false; #listeners = new Set(); #notification; #transports = new Map(); #deltas;
+  #calls = new Map(); #stopped = new Set(); #begun = new Map(); orders; #deliver; #live = new Map(); #pending = new Set(); #stopping = false; #listeners = new Set(); #notification; #transports = new Map(); #deltas;
   constructor({ home, cwd, roots = [cwd], executionContexts, agent = 'Hayate' }) {
     this.events = createEventLog(); this.#deltas = createTextCoalescer(this.events);
     this.media = createMediaStore(); this.attachmentRoot = path.join(home, 'attachments');
@@ -69,6 +80,176 @@ export class Workspace {
     });
     this.#activityChanged();
   }
+  /** The tool calls of the CURRENT (or last) turn of a chat, for the Agents panel: name, a short hint, state. Display only, bounded. */
+  #noteCall(streamId, event) {
+    const key = String(event.name ?? '');
+    if (!key || ['__proto__', 'constructor', 'prototype'].includes(key)) return;
+    if (!this.#calls.has(streamId) && this.#calls.size >= 64) this.#calls.delete(this.#calls.keys().next().value);
+    const list = this.#calls.get(streamId) ?? []; this.#calls.set(streamId, list);
+    const id = typeof event.callId === 'string' ? event.callId.slice(0, 80) : undefined;
+    if (event.phase === 'start') {
+      let hint = '';
+      try { const value = JSON.parse(String(event.detail ?? '')); const first = Object.values(value ?? {}).find(item => typeof item === 'string' && item.trim()); hint = first ? first.replace(/\s+/g, ' ').trim().slice(0, 80) : ''; } catch { /* no hint */ }
+      list.push({ id: id ?? `c${list.length}-${key}`.slice(0, 80), name: key.slice(0, 80), hint, state: 'running', ...(event.detail ? { input: stepText(askedText(event.detail)) } : {}) });
+      if (list.length > 60) list.splice(0, list.length - 60);
+    } else {
+      const call = list.findLast(item => item.state === 'running' && (id ? item.id === id : item.name === key));
+      // `evidence` (a non-enumerable getter of Core's event) is the plain answer text up to 4 000 characters; `detail` is a JSON summary cut at 600 per string.
+      if (call) { call.state = event.error ? 'failed' : 'completed'; const answer = typeof event.evidence === 'string' && event.evidence ? event.evidence : event.detail; if (answer) { const text = typeof event.evidence === 'string' && event.evidence ? event.evidence : answerText(event.detail); call.output = stepText(text); if (text.length > MAX_STEP_TEXT) call.cut = true; } }
+    }
+  }
+  /** Neutral `work-step-v1`: what ONE step of a run was asked and what it answered (the Agents panel detail). `runId` is the id of the work record
+   * (`turn` = the running turn, `run-<id>` = a finished run). Same owner scope as the list; text only, bounded; undefined when it is gone. */
+  step(principal, streamId, runId, callId) {
+    if (typeof runId !== 'string' || typeof callId !== 'string' || !callId || callId.length > 80) return undefined;
+    const { runs = [] } = this.#stream(this.store.read(), principal, streamId);
+    const calls = runId === 'turn' ? (this.#live.has(streamId) ? this.#calls.get(streamId) : undefined)
+      : runId.startsWith('run-') ? (Array.isArray(runs) ? runs.find(run => run && `run-${String(run.id).slice(0, 40)}` === runId)?.calls : undefined) : undefined;
+    const call = Array.isArray(calls) ? calls.find(item => item && String(item.id).slice(0, 80) === callId) : undefined;
+    if (!call) return undefined;
+    const clip = text => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
+    return { id: callId, label: clip(call.hint ? `${call.name}: ${call.hint}` : call.name), state: call.state, input: typeof call.input === 'string' ? call.input : '', output: typeof call.output === 'string' ? call.output : '', truncated: call.cut === true };
+  }
+  /** Neutral `work-list-v1`: what this agent is doing in the chat. The running turn is one `active` record; the last MAX_RUNS finished turns
+   * of the chat (kept in the store, so they survive a restart and an idle chat still shows them) follow, newest first, each with ITS task,
+   * model and reasoning and its tool calls as steps. `interrupted` = the operator stopped that run. Then the operator's orders with their todos. */
+  work(principal, streamId) {
+    const { messages = [], usage, runs = [] } = this.#stream(this.store.read(), principal, streamId);
+    const live = this.#live.has(streamId), clip = (text, n) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
+    const record = (id, state, goal, at, calls, run) => {
+      const shown = calls.slice(-30);
+      return { id, source: 'turn', state, goal: clip(goal, 300) || undefined, updatedAt: at, hiddenTasks: calls.length - shown.length,
+        ...(typeof run.model === 'string' && run.model ? { model: run.model.slice(0, 80) } : {}), ...(typeof run.thinking === 'string' && run.thinking ? { reasoning: run.thinking.slice(0, 16) } : {}),
+        tasks: shown.map(call => ({ id: String(call.id).slice(0, 80), label: clip(call.hint ? `${call.name}: ${call.hint}` : call.name, 300), state: call.state })) };
+    };
+    const records = [];
+    if (live) { const begun = this.#begun.get(streamId); records.push(record('turn', 'active', begun?.goal, Date.now(), this.#calls.get(streamId) ?? [], { model: usage?.model, thinking: usage?.thinkingLevel })); }
+    for (const run of Array.isArray(runs) ? runs.filter(item => item && typeof item === 'object' && Array.isArray(item.calls)) : []) {
+      records.push(record(`run-${String(run.id).slice(0, 40)}`, run.stopped === true ? 'interrupted' : 'returned', run.goal, Number.isFinite(run.at) ? run.at : 0, run.calls, run));
+    }
+    // A chat whose turns predate the kept runs still shows its last request (no steps known).
+    if (!records.length) { const last = messages.findLast(message => message?.role === 'user'); if (last) records.push(record('turn', 'returned', last.text, last.at ?? 0, [], { model: usage?.model, thinking: usage?.thinkingLevel })); }
+    // The operator's orders of this chat with their planned steps (todos), next to the turn's own tool calls.
+    // Every operator message is BOTH a run and an order: one task must be ONE card. An order whose request equals the goal of a run
+    // (same text) is merged into that run: its planned steps come first, and the card carries the order's runtime/actions.
+    const key = value => String(value ?? '').replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 120);
+    const taken = new Set(), orders = [];
+    for (const order of this.#orderRecords(streamId)) {
+      const run = order.goal ? records.find(item => !taken.has(item) && item.goal && key(item.goal) === key(order.goal)) : undefined;
+      if (!run) { orders.push(order); continue; }
+      taken.add(run);
+      const planned = order.tasks.filter(step => !run.tasks.some(call => call.id === step.id));
+      run.tasks = [...planned, ...run.tasks].slice(0, 30); run.hiddenTasks = Math.max(run.hiddenTasks, order.hiddenTasks);
+      if (order.runtime) run.runtime = order.runtime;
+      if (order.orderId) { run.orderId = order.orderId; run.actions = order.actions; }
+      run.updatedAt = Math.max(run.updatedAt, order.updatedAt);
+    }
+    return { records: [...records, ...orders], total: records.length + orders.length };
+  }
+  /** `orders` is the Core's read-only view (api.orders). One record per order that has planned steps, and per OPEN order the Core reports a
+   * runtime state for (a held order often has no plan yet; it must still be visible and startable). `runtime`/`actions` = what the agent does
+   * with it now and which operator command applies (`order-control-v1`). */
+  #orderRecords(streamId) {
+    let views; try { views = this.orders?.list(`plugin:workspaces:${streamId}`) ?? []; } catch { return []; }
+    if (!Array.isArray(views)) return [];
+    const state = { open: 'open', running: 'running', waiting: 'pending', done: 'completed', omitted: 'completed' };
+    const text = (value, n) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
+    // Malformed entries (not an object, no steps, a non-object step) are skipped, never thrown on: the list is display only.
+    return views.filter(order => order && typeof order === 'object' && Array.isArray(order.steps)).map(order => ({ ...order, steps: order.steps.filter(step => step && typeof step === 'object') }))
+      .filter(order => order.steps.length || order.status === 'open' && typeof order.runtime === 'string' && order.runtime).slice(-6).map(order => {
+        // Start/stop only as far as the Core offers them now; finishing (`/orders done`) applies to every open order.
+        const actions = order.status === 'open' && /^[A-Za-z0-9-]{1,70}$/.test(String(order.id)) ? [...(Array.isArray(order.actions) ? ['start', 'stop'].filter(action => order.actions.includes(action)) : []), 'done'] : [];
+        return {
+          id: `order-${String(order.id).slice(0, 70)}`, source: 'main', state: order.status === 'open' ? 'open' : 'returned', goal: text(order.original, 300) || undefined,
+          updatedAt: Number.isFinite(order.at) ? order.at : 0, hiddenTasks: Math.max(0, order.steps.length - 30),
+          ...(order.status === 'open' && typeof order.runtime === 'string' && order.runtime ? { runtime: text(order.runtime, 80) } : {}),
+          ...(actions.length ? { orderId: String(order.id), actions } : {}),
+          tasks: order.steps.slice(0, 30).map(step => ({ id: String(step.id).slice(0, 80), label: text(step.title, 300), state: state[step.status] ?? 'pending' })) };
+      });
+  }
+  /** The OPEN orders of all chats of this operator (`orders-list-v1`), newest first, bounded: for a view that is not tied to one chat.
+   * Same record fields as the work list (`orderId`, `actions`, `runtime`), plus the chat they belong to. */
+  allOrders(principal) {
+    actor(principal);
+    const found = [];
+    for (const stream of this.store.read().streams) {
+      if (stream.owner !== principal || stream.legacy || stream.deleted || stream.archived) continue;
+      for (const record of this.#orderRecords(stream.id)) if (record.state === 'open' && record.orderId) found.push({ streamId: stream.id, streamTitle: String(stream.title ?? '').slice(0, 120), orderId: record.orderId, goal: record.goal, runtime: record.runtime, actions: record.actions, updatedAt: record.updatedAt });
+    }
+    found.sort((a, b) => b.updatedAt - a.updatedAt);
+    return { orders: found.slice(0, MAX_ALL_ORDERS), total: found.length };
+  }
+  /** Start, stop or finish ONE order of this chat (`order-control-v1`): the same operator command the chat offers (`/orders start|stop <id>`),
+   * delivered under the operator sender like /stop. Only an order the Core lists for THIS chat with that action applies; a peer never. */
+  async controlOrder(principal, streamId, orderId, action, { peer = false } = {}) {
+    if (this.#stopping || !this.#deliver) throw Error('Workspace ingress is not running');
+    if (peer) throw Error('Order control is operator-only');
+    if (!['start', 'stop', 'done'].includes(action)) throw Error('Unknown order action');
+    const stream = this.#stream(this.store.read(), principal, streamId);
+    if (stream.legacy || stream.deleted || stream.archived) throw Error('Order control is not available for this conversation');
+    const record = this.#orderRecords(streamId).find(item => item.orderId === orderId);
+    if (typeof orderId !== 'string' || !/^[A-Za-z0-9-]{1,70}$/.test(orderId) || !record) return { refused: 'unknown-order' };
+    if (!record.actions.includes(action)) return { refused: 'not-applicable' };
+    await this.#deliver({ session: streamId, target: streamId, sender: principal, id: `${streamId}:order:${randomUUID()}`, text: `/orders ${action} ${orderId}` });
+    return { accepted: true };
+  }
+  /** The models this agent can use with the reasoning levels of each, and what this chat uses now (`session-model-v1`). Read-only; bounded.
+   * `current` = the operator's last choice in this chat, else what the last answer reported. */
+  async models(principal, streamId) {
+    const stream = this.#stream(this.store.read(), principal, streamId);
+    if (stream.legacy) throw Error('Model choice is not available for this conversation');
+    const list = await this.#modelList();
+    const usage = stream.usage ?? {}, choice = stream.choice ?? {};
+    return { models: list, current: { model: choice.model ?? usage.model ?? null, thinking: choice.thinking ?? usage.thinkingLevel ?? null } };
+  }
+  async #modelList() {
+    let list; try { list = await this.hostModels?.list() ?? []; } catch { list = []; }
+    return list.filter(item => typeof item?.ref === 'string' && MODEL_REF.test(item.ref)).slice(0, MAX_MODELS)
+      .map(item => ({ ref: item.ref, reasoning: (Array.isArray(item.reasoning) ? item.reasoning : []).filter(level => LEVELS.includes(level)) }));
+  }
+  /** Choose the model and/or reasoning of ONE chat until changed: the same operator commands the chat offers (`/model`, `/reasoning`),
+   * delivered under the operator sender like /stop. Only a model the Core lists, and a level that model supports; a peer never. */
+  async chooseModel(principal, streamId, { model, thinking } = {}, { peer = false } = {}) {
+    if (this.#stopping || !this.#deliver) throw Error('Workspace ingress is not running');
+    if (peer) throw Error('Model choice is operator-only');
+    const stream = this.#stream(this.store.read(), principal, streamId);
+    if (stream.legacy || stream.deleted || stream.archived) throw Error('Model choice is not available for this conversation');
+    if (model === undefined && thinking === undefined) return { refused: 'nothing-chosen' };
+    const list = await this.#modelList();
+    const ref = model ?? stream.choice?.model ?? stream.usage?.model;
+    const entry = typeof ref === 'string' ? list.find(item => item.ref === ref) : undefined;
+    if (model !== undefined && !entry) return { refused: 'unknown-model' };
+    if (thinking !== undefined && (!LEVELS.includes(thinking) || entry && !entry.reasoning.includes(thinking))) return { refused: 'unsupported-reasoning' };
+    const send = text => this.#deliver({ session: streamId, target: streamId, sender: principal, id: `${streamId}:model:${randomUUID()}`, text });
+    if (model !== undefined) await send(`/model ${model}`);
+    if (thinking !== undefined) await send(`/reasoning ${thinking}`);
+    await this.store.change(data => { const item = data.streams.find(value => value.id === streamId); if (item) item.choice = { ...item.choice, ...(model !== undefined ? { model } : {}), ...(thinking !== undefined ? { thinking } : {}) }; });
+    this.#activityChanged();
+    return { accepted: true };
+  }
+  /** A turn starts: remember what it was asked (the newest request of the chat) and when. */
+  #beginRun(streamId) {
+    if (this.#begun.has(streamId)) return;
+    const stream = this.store.read().streams.find(item => item.id === streamId), last = stream?.messages?.findLast(message => message?.role === 'user');
+    if (this.#begun.size >= 64) this.#begun.delete(this.#begun.keys().next().value);
+    this.#begun.set(streamId, { at: Date.now(), goal: String(last?.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 300) });
+  }
+  /** A turn ended: nothing stays running, and the run joins the chat's finished runs in the store (the newest MAX_RUNS, display only, bounded).
+   * Called once per turn (the answer and "typing off" both end it); a second call finds no begun run and does nothing. */
+  #settleCalls(streamId) {
+    const calls = this.#calls.get(streamId) ?? [];
+    for (const call of calls) if (call.state === 'running') call.state = 'completed';
+    const begun = this.#begun.get(streamId); if (!begun) return;
+    this.#begun.delete(streamId);
+    const stopped = this.#stopped.delete(streamId), kept = calls.slice(-MAX_RUN_CALLS).map(({ id, name, hint, state, input, output, cut }) => ({ id, name, hint, state, ...(input ? { input } : {}), ...(output ? { output } : {}), ...(cut ? { cut } : {}) }));
+    this.store.change(data => {
+      const stream = data.streams.find(item => item.id === streamId); if (!stream) return;
+      const usage = stream.usage ?? {};
+      stream.runs = [{ id: String(begun.at), at: Date.now(), goal: begun.goal, stopped, calls: kept, ...(usage.model ? { model: usage.model } : {}), ...(usage.thinkingLevel ? { thinking: usage.thinkingLevel } : {}) }, ...(Array.isArray(stream.runs) ? stream.runs : [])].slice(0, MAX_RUNS)
+        // Only the newest runs keep what each step was asked and answered (the store stays small); older ones keep the list of steps.
+        .map((run, index) => index < KEEP_STEP_TEXT_RUNS ? run : { ...run, calls: Array.isArray(run.calls) ? run.calls.map(({ id, name, hint, state }) => ({ id, name, hint, state })) : [] });
+    }).catch(() => { /* display only */ });
+  }
   #activityChanged() {
     if (this.#stopping || this.#notification) return;
     this.#notification = setTimeout(() => { this.#notification = undefined; this.#publish(); }, 60);
@@ -95,7 +276,7 @@ export class Workspace {
   }
   snapshot(principal) {
     actor(principal); const data = this.store.read();
-    const streams = data.streams.filter(s => s.owner === principal).map(({ messages, receipts, owner, forkContext, forkText, usage, ...stream }) => ({ ...stream,
+    const streams = data.streams.filter(s => s.owner === principal).map(({ messages, receipts, owner, forkContext, forkText, usage, runs, ...stream }) => ({ ...stream,
       features: this.imageUploads && !stream.legacy ? ['image-prompt-v1'] : [],
       updatedAt: stream.legacy ? this.#external(stream).updatedAt ?? stream.updatedAt : stream.updatedAt,
       unread: stream.completed > (stream.read ?? 0), activity: stream.legacy ? this.#external(stream).activity ?? null : this.#live.get(stream.id) ?? null }));
@@ -112,7 +293,7 @@ export class Workspace {
     return { agent: this.agent, projects, streams, settings: Object.hasOwn(data.settings, principal) ? data.settings[principal] : {}, roots: this.files.roots() };
   }
   stream(principal, streamId) {
-    const { owner, receipts, forkText, ...stream } = this.#stream(this.store.read(), principal, streamId);
+    const { owner, receipts, forkText, runs, ...stream } = this.#stream(this.store.read(), principal, streamId);
     // Image bytes never travel in a conversation: the browser sees what exists and fetches one block on demand.
     if (Array.isArray(stream.messages)) stream.messages = stream.messages.map(message => message?.attachments?.length ? { ...message, images: message.attachments.map(item => ({ mimeType: attachmentType(item.name), bytes: item.size })) } : message);
     return { ...stream, ...this.#external(stream), unread: stream.completed > (stream.read ?? 0), activity: stream.legacy ? this.#external(stream).activity ?? null : this.#live.get(streamId) ?? null };
@@ -129,8 +310,14 @@ export class Workspace {
     const slice = [];
     let bytes = 0;
     for (let i = end - 1; i >= 0 && slice.length < limit; i--) {
-      const message = clip(messages[i]), size = Buffer.byteLength(JSON.stringify(message));
-      if (slice.length && bytes + size > 180000) break; // the first (newest) message is always delivered complete
+      let message = clip(messages[i]), size = Buffer.byteLength(JSON.stringify(message));
+      // A single oversized message must not disconnect the entire remote chat.
+      // Keep native storage intact, label the bounded preview and preserve IDs.
+      if (!slice.length && size > 180000 && typeof message.text === 'string') {
+        let keep = Math.min(message.text.length, 60000);
+        do { message = { ...message, text: message.text.slice(0, keep) + '\n… (shortened, the full message is in the chat)', shortened: true }; keep = Math.floor(keep / 2); size = Buffer.byteLength(JSON.stringify(message)); } while (size > 180000 && keep > 0);
+      }
+      if (slice.length && bytes + size > 180000) break;
       bytes += size; slice.unshift(message);
     }
     const first = slice.length ? messages.findIndex(message => message.id === slice[0].id) : end;
@@ -384,6 +571,7 @@ export class Workspace {
     if (this.#stopping || !this.#deliver) throw Error('Workspace ingress is not running');
     const stream = this.#stream(this.store.read(), principal, streamId);
     if (stream.legacy) throw Error('Stopping is not available for this conversation');
+    if (this.#live.has(streamId)) this.#stopped.add(streamId);
     await this.#deliver({ session: streamId, target: streamId, sender: peer ? `peer:${principal}` : principal, id: `${streamId}:stop:${randomUUID()}`, text: '/stop' });
     return { stopped: true };
   }
@@ -482,11 +670,14 @@ export class Workspace {
         appended = entry;
       });
       if (appended) this.#emitMessage(to.target, appended);
-      if (meta.presentation !== 'progress' && !meta.approvalId) { this.#live.delete(to.target); this.#deltas.event(to.target, 'turn.status', { busy: false }); }
+      if (meta.presentation !== 'progress' && !meta.approvalId) { this.#live.delete(to.target); this.#settleCalls(to.target); this.#deltas.event(to.target, 'turn.status', { busy: false }); }
     },
     turnEvent: (to, event) => {
       if (event?.type === 'usage') { this.#recordUsage(to.target, event).catch(() => { /* the figures are display only */ }); return; }
+      if (this.#live.get(to.target)?.ended) { this.#live.delete(to.target); this.#settleCalls(to.target); }
+      if (!this.#live.has(to.target)) { this.#calls.delete(to.target); this.#stopped.delete(to.target); this.#beginRun(to.target); }   // a new turn starts a new list
       const activity = this.#live.get(to.target) ?? { text: '', tools: {}, completed: 0, failed: 0, startedAt: Date.now() };
+      if (event.type === 'tool') this.#noteCall(to.target, event);
       if (event.type === 'text') { activity.text += event.delta; this.#deltas.text(to.target, event.delta); }
       if (event.type === 'tool') {
         const key = String(event.name); if (['__proto__', 'constructor', 'prototype'].includes(key)) return;
@@ -498,8 +689,15 @@ export class Workspace {
       this.#activityChanged();
     },
     typing: async (to, on) => {
-      if (on && !this.#live.has(to.target)) { this.#live.set(to.target, { text: '', tools: {}, completed: 0, failed: 0, startedAt: Date.now() }); this.#deltas.event(to.target, 'turn.status', { busy: true }); }
-      if (!on && !this.#live.get(to.target)?.text) this.#live.delete(to.target);
+      // A finished turn's preview (kept only until its answer arrives) never carries into the next turn.
+      if (on && this.#live.get(to.target)?.ended) { this.#live.delete(to.target); this.#settleCalls(to.target); this.#deltas.event(to.target, 'turn.status', { busy: false }); }
+      if (on && !this.#live.has(to.target)) { this.#calls.delete(to.target); this.#stopped.delete(to.target); this.#beginRun(to.target); this.#live.set(to.target, { text: '', tools: {}, completed: 0, failed: 0, startedAt: Date.now() }); this.#deltas.event(to.target, 'turn.status', { busy: true }); }
+      if (!on) {
+        const live = this.#live.get(to.target);
+        // A silent turn (only NO_REPLY tokens, possibly several) has nothing to show; otherwise the preview waits for its answer, marked finished.
+        if (!live?.text || !live.text.replace(/NO_REPLY/g, '').trim()) { this.#live.delete(to.target); this.#settleCalls(to.target); this.#deltas.event(to.target, 'turn.status', { busy: false }); }
+        else live.ended = true;
+      }
       this.#activityChanged();
     },
     turnStatus: async (to, input, phase) => {

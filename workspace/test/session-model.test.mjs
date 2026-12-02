@@ -1,0 +1,78 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { Workspace } from '../service.mjs';
+import { workspaceRequest } from '../../agent-link/workspace-protocol.mjs';
+import { validateAgentRead } from '../../dashboard-api/workspace-http.mjs';
+
+// The chat header of the WebUI picks model and reasoning for ONE chat (neutral feature `session-model-v1`), for Hayate agents like for PI hosts.
+const MODELS = [{ ref: 'anthropic/claude-sonnet', reasoning: ['off', 'low', 'high'] }, { ref: 'openai/gpt-x', reasoning: ['off'] }, { ref: 'local/qwen', reasoning: ['off', 'medium', 'xhigh', 'max'] }];
+async function chat(t, hostModels = { list: async () => MODELS }) {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'session-model-'));
+  const workspace = new Workspace({ home, cwd: home, executionContexts: { async bind() {} } });
+  const delivered = [];
+  await workspace.open(); await workspace.channel.start(async input => { delivered.push(input); });
+  if (hostModels) workspace.hostModels = hostModels;
+  t.after(async () => { await workspace.stop(); await rm(home, { recursive: true, force: true }); });
+  const stream = await workspace.createStream('operator', { title: 'Models' });
+  return { workspace, stream, delivered };
+}
+const ask = (workspace, streamId, input) => workspaceRequest(workspace, { shareStandalone: true }, 'operator', 'messages', { streamId, ...input });
+
+test('the agent lists its models with the reasoning levels of each, and what the chat uses now', async t => {
+  const { workspace, stream } = await chat(t);
+  assert.deepEqual(await ask(workspace, stream.id, { action: 'models' }), { models: MODELS, current: { model: null, thinking: null } });
+  workspace.channel.turnEvent({ target: stream.id }, { type: 'usage', model: 'openai/gpt-x', thinking: 'off', input: 1, output: 1 });
+  await workspace.store.change(() => {});
+  assert.deepEqual((await ask(workspace, stream.id, { action: 'models' })).current, { model: 'openai/gpt-x', thinking: 'off' }, 'else the last answer says');
+});
+
+test('choosing sends the same operator commands as the chat, validates against the list, and is remembered per chat', async t => {
+  const { workspace, stream, delivered } = await chat(t);
+  assert.deepEqual(await ask(workspace, stream.id, { action: 'model', model: 'anthropic/claude-sonnet', thinking: 'high' }), { accepted: true });
+  assert.deepEqual(delivered.map(item => [item.text, item.sender, item.target]), [['/model anthropic/claude-sonnet', 'operator', stream.id], ['/reasoning high', 'operator', stream.id]]);
+  assert.deepEqual((await ask(workspace, stream.id, { action: 'models' })).current, { model: 'anthropic/claude-sonnet', thinking: 'high' });
+  delivered.length = 0;
+  assert.deepEqual(await ask(workspace, stream.id, { action: 'model', thinking: 'low' }), { accepted: true }, 'reasoning alone is checked against the chosen model');
+  assert.deepEqual(delivered.map(item => item.text), ['/reasoning low']);
+  const other = await workspace.createStream('operator', { title: 'Other' });
+  assert.deepEqual((await ask(workspace, other.id, { action: 'models' })).current, { model: null, thinking: null }, 'another chat keeps its own');
+});
+
+test('refusals deliver nothing: unknown model, level the model lacks, level that does not exist, nothing chosen, peers, odd fields', async t => {
+  const { workspace, stream, delivered } = await chat(t);
+  await ask(workspace, stream.id, { action: 'model', model: 'openai/gpt-x' }); delivered.length = 0;
+  assert.deepEqual(await ask(workspace, stream.id, { action: 'model', model: 'nobody/none' }), { refused: 'unknown-model' });
+  assert.deepEqual(await ask(workspace, stream.id, { action: 'model', thinking: 'high' }), { refused: 'unsupported-reasoning' }, 'gpt-x only has off');
+  assert.deepEqual(await ask(workspace, stream.id, { action: 'model', model: 'anthropic/claude-sonnet', thinking: 'max' }), { refused: 'unsupported-reasoning' });
+  assert.deepEqual(await ask(workspace, stream.id, { action: 'model', thinking: 'turbo' }), { refused: 'unsupported-reasoning' });
+  assert.deepEqual(await ask(workspace, stream.id, { action: 'model' }), { refused: 'nothing-chosen' });
+  for (const bad of [{ model: 5 }, { thinking: ['high'] }, { model: 'x'.repeat(201) }, { model: 'openai/gpt-x', extra: 1 }]) await assert.rejects(ask(workspace, stream.id, { action: 'model', ...bad }), /refused/i, JSON.stringify(bad));
+  await assert.rejects(workspaceRequest(workspace, { shareStandalone: true }, 'operator', 'messages', { action: 'model', streamId: stream.id, model: 'openai/gpt-x' }, { inbound: true }), /operator-only/);
+  assert.equal(delivered.length, 0, 'nothing was delivered');
+  assert.deepEqual((await ask(workspace, stream.id, { action: 'models' })).current.model, 'openai/gpt-x', 'a refusal changes nothing');
+});
+
+test('the model list is bounded and cleaned; a failing or missing Core view means no picker', async t => {
+  const dirty = [{ ref: 'a/ok', reasoning: ['off', 'bogus', 'low', 5] }, { ref: 'has space/x' }, { ref: 5 }, null, { ref: 'noslash' }, ...Array.from({ length: 450 }, (_, i) => ({ ref: `p/m${i}`, reasoning: ['off'] }))];
+  const { workspace, stream } = await chat(t, { list: async () => dirty });
+  const { models } = await ask(workspace, stream.id, { action: 'models' });
+  assert.equal(models.length, 400); assert.deepEqual(models[0], { ref: 'a/ok', reasoning: ['off', 'low'] }); assert.equal(models.some(item => /\s/.test(item.ref)), false);
+  const broken = await chat(t, { list: async () => { throw Error('no catalogue'); } });
+  assert.deepEqual((await ask(broken.workspace, broken.stream.id, { action: 'models' })).models, []);
+  const none = await chat(t, null);
+  await assert.rejects(ask(none.workspace, none.stream.id, { action: 'models' }), /refused/i, 'without a Core view the list is refused');
+  await assert.rejects(ask(none.workspace, none.stream.id, { action: 'model', model: 'a/b' }), /refused/i, 'and nothing can be chosen');
+  assert.equal(none.delivered.length, 0);
+});
+
+test('the feature is announced only with a Core view, models is a read and model is a command', async t => {
+  const { workspace, stream } = await chat(t);
+  const features = async w => (await workspaceRequest(w, { shareStandalone: true }, 'operator', 'streams', { action: 'list' })).features ?? [];
+  assert.ok((await features(workspace)).includes('session-model-v1'));
+  const none = await chat(t, null); assert.equal((await features(none.workspace)).includes('session-model-v1'), false);
+  assert.doesNotThrow(() => validateAgentRead('messages', { action: 'models', streamId: stream.id }));
+  assert.throws(() => validateAgentRead('messages', { action: 'model', streamId: stream.id, model: 'a/b' }), /Read-only/);
+});
