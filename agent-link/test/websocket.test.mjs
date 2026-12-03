@@ -302,6 +302,41 @@ test('loading the outbound plugin registers the connect tool next to the command
   assert.deepEqual(commands, ['agent-link-outbound']);
 });
 
+test('an operator-released configuration overlay (Core api.config) changes the relay allowlist live, no restart', async t => {
+  const f = await fixture(t);
+  const base = { relays: [{ origin: 'https://other.example' }], capabilities: CAPABILITIES, projects: {}, shareStandalone: true };
+  let effective = base; const listeners = [];
+  const config = { read: async file => { assert.equal(file, 'agent-link-outbound.json'); return structuredClone(effective); }, onChange: (file, fn) => { listeners.push(fn); return () => listeners.splice(listeners.indexOf(fn), 1); } };
+  const stops = []; let client;
+  const services = new Map([['workspaces', { version: 1, implementation: f.workspace }], ['credentials', { version: 1, implementation: f.targetVault }]]);
+  await outboundPlugin.activate({ config, foregroundWork: work => work(), services: { get: name => services.get(name) }, home: f.targetHome, agent: 'Minerva', onStop: fn => stops.push(fn), registerService: (name, version, impl) => { client = impl; }, registerChannel() {}, registerCommand() {}, registerTool() {} });
+  t.after(async () => { for (const stop of stops.reverse()) await stop(); });
+  const invite = await f.relay.invite('operator', { name: 'Overlay' });
+  await assert.rejects(client.enroll(f.origin, invite.code), /not in the operator allowlist/, 'installation allowlist applies first');
+  // The agent sets the released key; Core reports the change.
+  effective = { ...base, relays: [...base.relays, { origin: f.origin, caFile: f.config.certFile }] };
+  for (const fn of listeners) fn(); await new Promise(resolve => setTimeout(resolve, 20));
+  const connection = await client.enroll(f.origin, invite.code);
+  assert.equal(connection.endpoint, f.origin);
+  // An invalid overlay value is refused; the previous policy stays.
+  effective = { ...base, relays: 'not-a-list' };
+  for (const fn of listeners) fn(); await new Promise(resolve => setTimeout(resolve, 20));
+  assert.ok(client.policy.has(f.origin), 'invalid change rejected, previous policy kept');
+  // Connected and approved: the relay reads data through the link.
+  for (let i = 0; i < 100 && !f.relay.list('operator')[0]?.connected; i++) await new Promise(resolve => setTimeout(resolve, 10));
+  const agent = await f.relay.accept('operator', connection.id, f.central);
+  await f.central.request('operator', agent.id, 'streams', { action: 'list', projectId: f.project.id });
+  // Removing the relay from the allowlist cuts the live connection: no further requests, no reconnect.
+  effective = base;
+  for (const fn of listeners) fn(); await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(client.status().connected, false);
+  await assert.rejects(f.central.request('operator', agent.id, 'streams', { action: 'list', projectId: f.project.id }));
+  await new Promise(resolve => setTimeout(resolve, 600));
+  assert.equal(client.status().connected, false, 'no reconnect to a relay that is no longer allowed');
+  assert.equal(listeners.length, 1); for (const stop of stops.reverse()) await stop(); stops.length = 0;
+  assert.equal(listeners.length, 0, 'unsubscribed on stop');
+});
+
 test('a refusal names its reason end to end (not found is not "older connector"); the reason is one fixed word', async t => {
   const f = await fixture(t); const { agent } = await register(f);
   const stream = await f.central.request('operator', agent.id, 'streams', { action: 'create', projectId: f.project.id, title: 'Reasons', idempotencyKey: randomUUID() });

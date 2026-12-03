@@ -30,9 +30,17 @@ export default {
     if (!api.foregroundWork) throw Error('Outbound AgentLink requires host foreground-work admission');
     const workspace = api.services.get('workspaces'), credentials = api.services.get('credentials');
     if (workspace?.version !== 1 || credentials?.version !== 1) throw Error('Install workspace and credentials before outbound AgentLink');
-    const config = JSON.parse(await readFile(path.join(api.home, 'agent-link-outbound.json'), 'utf8'));
+    // Effective configuration: the installation file plus operator-released agent overlay keys (Core `api.config`).
+    const FILE = 'agent-link-outbound.json';
+    const readConfig = async () => api.config ? await api.config.read(FILE) : JSON.parse(await readFile(path.join(api.home, FILE), 'utf8'));
+    const config = await readConfig();
     const client = new OutboundAgentLink({ home: api.home, agent: api.agent, workspace: workspace.implementation, credentials: credentials.implementation, config, foregroundWork: api.foregroundWork });
     api.onStop(() => client.stop());
+    if (api.config) {
+      let applying = Promise.resolve();
+      const unsubscribe = api.config.onChange(FILE, () => { applying = applying.then(async () => client.reconfigure(await readConfig())).catch(error => console.error(`[agent-link-outbound] configuration change rejected: ${error.message}`)); });
+      api.onStop(() => unsubscribe());
+    }
     api.registerService('agent-link-outbound', 1, client);
     api.registerChannel({ name: 'agent-link-outbound', async start() { await client.open(); }, async stop() { await client.stop(); }, async send() { throw Error('Remote output belongs to its original workspace channel'); } });
     api.registerTool(connectTool(client));

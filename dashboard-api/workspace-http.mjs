@@ -60,7 +60,13 @@ export class WorkspaceHTTP {
   }
   capabilities() {
     const live = this.services?.get('agent-link-relay')?.implementation?.subscribe ? 1 : null;
-    return { 'browser-live-v1': live, 'browser-stream-v1': live, 'browser-commands-v1': live && this.services?.get('agent-hub')?.version === 1 ? 1 : null, serverTime: Date.now(), ...Object.fromEntries(['workspaces', 'credentials', 'agent-hub', 'git-catalog', 'agent-link-relay', 'agent-link-outbound'].map(name => [name, this.services?.get(name)?.version ?? null])), 'local-agent': this.localAgent, 'project-creation': this.localAgent, 'local-work-v1': this.localAgent && typeof this.services?.get('workspaces')?.implementation?.work === 'function' ? 1 : null, 'local-work-step-v1': this.localAgent && typeof this.services?.get('workspaces')?.implementation?.step === 'function' ? 1 : null };
+    return { 'browser-live-v1': live, 'browser-stream-v1': live, 'browser-commands-v1': live && this.services?.get('agent-hub')?.version === 1 ? 1 : null, serverTime: Date.now(), ...Object.fromEntries(['workspaces', 'credentials', 'agent-hub', 'git-catalog', 'agent-link-relay', 'agent-link-outbound'].map(name => [name, this.services?.get(name)?.version ?? null])), 'local-agent': this.localAgent, 'project-creation': this.localAgent, 'local-work-v1': this.localAgent && typeof this.services?.get('workspaces')?.implementation?.work === 'function' ? 1 : null, 'local-work-step-v1': this.localAgent && typeof this.services?.get('workspaces')?.implementation?.step === 'function' ? 1 : null, ...this.#localControls() };
+  }
+  /** What this agent's OWN dashboard can control, announced like the neutral features a relayed agent announces: the client decides only by these. */
+  #localControls() {
+    const impl = this.localAgent ? this.services?.get('workspaces')?.implementation : undefined;
+    const has = (...names) => impl && names.every(name => typeof impl[name] === 'function') ? 1 : null;
+    return { 'local-orders-v1': has('allOrders'), 'local-order-control-v1': has('controlOrder'), 'local-turn-control-v1': has('stopTurn'), 'local-model-v1': has('models', 'chooseModel') && impl.hostModels ? 1 : null, 'local-message-actions-v1': has('rewindStream'), 'local-reactions-v1': has('reactToMessage') };
   }
   service(name) {
     const value = this.services?.get(name);
@@ -213,7 +219,7 @@ export class WorkspaceHTTP {
       if (!project) throw Object.assign(Error('Project not found'), { status: 404 });
       json(res, 200, { results: await this.service('agent-hub').syncProject(principal, { id: project.id, title: project.title, settings: project.settings }) }); return true;
     }
-    const match = /^\/(projects|streams)\/([^/]+)(?:\/(messages|convert|fork|media|image))?$/.exec(route);
+    const match = /^\/(projects|streams)\/([^/]+)(?:\/(messages|convert|fork|rewind|react|media|image))?$/.exec(route);
     if (req.method === 'GET' && match?.[1] === 'streams' && match[3] === 'image') {
       const index = Number(url.searchParams.get('index')), offset = Number(url.searchParams.get('offset') ?? 0), messageId = url.searchParams.get('message') ?? '';
       if (!messageId || messageId.length > 200 || !Number.isInteger(index) || !Number.isInteger(offset)) throw Object.assign(Error('Invalid image request'), { status: 400 });
@@ -234,6 +240,32 @@ export class WorkspaceHTTP {
       if (!step) throw Object.assign(Error('Step not found'), { status: 404 });
       json(res, 200, step); return true;
     }
+    // This agent's OWN dashboard: the same controls as a relayed agent (`order-control-v1`, `orders-list-v1`, `turn-control-v1`, `session-model-v1`).
+    // They act as the operator (like the chat's own /stop, /orders, /model) and refuse what the service refuses.
+    if (route === '/orders' && req.method === 'GET') {
+      if (!this.localAgent) throw Object.assign(Error('No local execution host; use a registered agent'), { status: 409 });
+      const service = this.service('workspaces'); if (typeof service.allOrders !== 'function') throw Object.assign(Error('Orders not available'), { status: 409 });
+      json(res, 200, service.allOrders(principal)); return true;
+    }
+    const control = /^\/streams\/([^/]+)\/(stop|orders\/[^/]+|models|model)$/.exec(route);
+    if (control && ['GET', 'POST'].includes(req.method)) {
+      const [, streamId, what] = control, readOnly = what === 'models';
+      if (readOnly !== (req.method === 'GET')) throw Object.assign(Error('Method not allowed'), { status: 405 });
+      if (!this.localAgent) throw Object.assign(Error('No local execution host; use a registered agent'), { status: 409 });
+      const service = this.service('workspaces'); const need = { stop: 'stopTurn', models: 'models', model: 'chooseModel' }[what] ?? 'controlOrder';
+      if (typeof service[need] !== 'function' || (['models', 'model'].includes(what) && !service.hostModels)) throw Object.assign(Error('Not available on this agent'), { status: 409 });
+      if (what === 'stop') { json(res, 200, await service.stopTurn(principal, streamId)); return true; }
+      if (what === 'models') { json(res, 200, await service.models(principal, streamId)); return true; }
+      const value = await body(req);
+      if (what === 'model') {
+        const text = item => item === undefined || typeof item === 'string' && item.length <= 200;
+        if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !['model', 'thinking'].includes(key)) || !text(value.model) || !text(value.thinking)) throw Object.assign(Error('Invalid model choice'), { status: 400 });
+        json(res, 200, await service.chooseModel(principal, streamId, { model: value.model, thinking: value.thinking })); return true;
+      }
+      const orderId = decodeURIComponent(what.slice('orders/'.length));
+      if (!value || typeof value.op !== 'string' || !['start', 'stop', 'done'].includes(value.op)) throw Object.assign(Error('Invalid order action'), { status: 400 });
+      json(res, 200, await service.controlOrder(principal, streamId, orderId, value.op)); return true;
+    }
     if (req.method === 'GET' && match?.[1] === 'streams' && !match[3]) {
       json(res, 200, this.service('workspaces').stream(principal, match[2])); return true;
     }
@@ -244,6 +276,8 @@ export class WorkspaceHTTP {
       if (match[1] === 'streams' && match[3] === 'media') json(res, 200, await service.uploadMedia(principal, match[2], value));
       else if (match[1] === 'streams' && match[3] === 'messages') json(res, 202, await service.submit(principal, match[2], value));
       else if (match[1] === 'streams' && match[3] === 'fork') json(res, 201, await service.forkStream(principal, match[2], value));
+      else if (match[1] === 'streams' && match[3] === 'rewind') json(res, 200, await service.rewindStream(principal, match[2], value));
+      else if (match[1] === 'streams' && match[3] === 'react') json(res, 200, await service.reactToMessage(principal, match[2], value));
       else if (match[1] === 'streams' && match[3] === 'convert') json(res, 201, await service.convert(principal, match[2]));
       else if (!match[3]) { await service.update(principal, match[1] === 'projects' ? 'project' : 'stream', match[2], value); json(res, 200, { ok: true }); }
       else throw Object.assign(Error('Not found'), { status: 404 });

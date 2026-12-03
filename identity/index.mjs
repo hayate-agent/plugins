@@ -33,7 +33,9 @@ export default {
     // Back from SSO only to a password: the bootstrap account of identity.json becomes the account again.
     if (!ssoOnly && store.read().account.password === undefined) await store.change(data => { data.account = passwordConfig; data.sessions = []; });
     const { oidc: _stale, ...account } = ssoOnly ? {} : store.read().account; void _stale;
-    const identity = new Identity({ ...account, oidc, sessions: store.read().sessions ?? [],
+    // `openbao:` client secrets resolve through the openbao plugin's renewing session, looked up per use.
+    const secrets = { secret: ref => { const entry = api.services?.get('openbao'); if (entry?.version !== 1) throw Error('openbao plugin required for openbao: secrets'); return entry.implementation.secret(ref); } };
+    const identity = new Identity({ ...account, oidc, secrets, sessions: store.read().sessions ?? [],
       persist: next => store.change(data => { data.account = next; data.sessions = []; }),
       persistSessions: (sessions, current) => store.change(data => {
         if (data.account.username !== current.username || data.account.password?.hash !== current.password?.hash) throw Error('Account changed; sign in again');

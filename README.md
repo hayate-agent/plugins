@@ -65,6 +65,7 @@ adapter and the compatible AgentLink relay, not that Hayate-only HTTPS adapter.
   The [WebUI](https://github.com/hayate-agent/webui) is a separate project.
 - **Review and improvement:** review commands and experiment evaluation adapters.
 - **Tools and memory:** memory commands, reloadable tools and optional Wasm tools.
+- **[Git workflows](git-workflows/README.md):** optional worktree and publication guidance plugin and skills.
   The separately configured Fritz Brain integration is not included in public
   plugin exports.
 - **Backend services:** headless workspace, identity, encrypted credentials vault,

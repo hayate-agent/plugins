@@ -19,14 +19,14 @@ export async function passwordRecord(password) {
 export const DEFAULT_SESSION_LIFETIME_MS = 30 * 86400000;
 export const MAX_SESSION_LIFETIME_MS = 90 * 86400000;
 export class Identity {
-  #oidc; #provider; #pending = new Map(); #fetch;
+  #oidc; #provider; #pending = new Map(); #fetch; #secrets;
   #sessions = new Map(); #limits = new Map(); #inflight = 0; #closed = false; #changes = Promise.resolve(); #sessionChanges = Promise.resolve(); #persist; #persistSessions;
-  constructor({ username, password, sessionLifetimeMs = DEFAULT_SESSION_LIFETIME_MS, now = Date.now, persist, sessions = [], persistSessions, oidc, fetch: fetcher = globalThis.fetch }) {
+  constructor({ username, password, sessionLifetimeMs = DEFAULT_SESSION_LIFETIME_MS, now = Date.now, persist, sessions = [], persistSessions, oidc, fetch: fetcher = globalThis.fetch, secrets }) {
     // A password account is optional once an OpenID Connect provider is configured.
     const passwordAccount = password !== undefined || !oidc;
     if (passwordAccount && (typeof username !== 'string' || !username || username.length > 100 || password?.algorithm !== 'scrypt-v1' || !/^[a-f0-9]{64}$/.test(password.salt) || !/^[a-f0-9]{128}$/.test(password.hash)) || !Number.isSafeInteger(sessionLifetimeMs) || sessionLifetimeMs < 1000 || sessionLifetimeMs > MAX_SESSION_LIFETIME_MS) throw Error('Invalid identity configuration');
     if (oidc !== undefined) {
-      if (!oidc || typeof oidc !== 'object' || !validIssuer(oidc.issuer) || typeof oidc.clientId !== 'string' || !oidc.clientId || (oidc.clientSecret !== undefined && typeof oidc.clientSecret !== 'string') ||
+      if (!oidc || typeof oidc !== 'object' || !validIssuer(oidc.issuer) || typeof oidc.clientId !== 'string' || !oidc.clientId || (oidc.clientSecret !== undefined && (typeof oidc.clientSecret !== 'string' || oidc.clientSecret.startsWith('openbao:') && typeof secrets?.secret !== 'function')) ||
           !oidc.operators || typeof oidc.operators !== 'object' || Array.isArray(oidc.operators) ||
           Object.entries(oidc.operators).some(([key, value]) => !['subjects', 'emails', 'groups'].includes(key) || !Array.isArray(value) || value.some(item => typeof item !== 'string' || !item)) ||
           (oidc.scopes !== undefined && (!Array.isArray(oidc.scopes) || oidc.scopes.some(v => typeof v !== 'string' || !/^[\x21\x23-\x5b\x5d-\x7e]{1,100}$/.test(v)))))
@@ -40,6 +40,8 @@ export class Identity {
         scopes: oidc.scopes ? [...new Set(['openid', ...oidc.scopes])].slice(0, 20) : ['openid', 'email', 'profile'] };
       this.#provider = new OidcProvider({ issuer: oidc.issuer, fetch: fetcher, now });
       this.#fetch = fetcher;
+      // An `openbao:` reference is resolved at every token exchange: a rotated secret applies without a restart.
+      this.#secrets = oidc.clientSecret?.startsWith('openbao:') ? secrets : undefined;
     }
     this.username = passwordAccount ? username : undefined; this.password = passwordAccount ? { ...password } : undefined; this.lifetime = sessionLifetimeMs; this.now = now; this.#persist = persist; this.#persistSessions = persistSessions;
     if (!Array.isArray(sessions) || sessions.length > 256) throw Error('Invalid persisted sessions');
@@ -168,7 +170,9 @@ export class Identity {
     const { token_endpoint: endpoint } = await this.#provider.discovery();
     const form = new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: redirectUri, client_id: this.#oidc.clientId, code_verifier: pending.verifier });
     const headers = { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' };
-    if (this.#oidc.clientSecret) headers.authorization = 'Basic ' + Buffer.from(encodeURIComponent(this.#oidc.clientId) + ':' + encodeURIComponent(this.#oidc.clientSecret)).toString('base64');
+    let clientSecret = this.#oidc.clientSecret;
+    if (this.#secrets) { try { clientSecret = await this.#secrets.secret(clientSecret); } catch { throw deny(503); } }
+    if (clientSecret) headers.authorization = 'Basic ' + Buffer.from(encodeURIComponent(this.#oidc.clientId) + ':' + encodeURIComponent(clientSecret)).toString('base64');
     const response = await this.#fetch(endpoint, { method: 'POST', headers, body: form, redirect: 'error', signal: AbortSignal.timeout(10000) });
     if (!response.ok) throw deny();
     let tokens; try { tokens = JSON.parse(await response.text()); } catch { throw deny(); }

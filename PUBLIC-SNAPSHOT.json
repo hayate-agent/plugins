@@ -1,6 +1,6 @@
 {
-  "contentDigest": "4ef3dca2f3b143ccc826bd104ebc92196615354326147366c07fdeb0ed2167ac",
-  "coreSHA": "c66af64c26d0a97035f9dafc3da6a09d66cd9617",
+  "contentDigest": "32ffab7f0dd8c892b896571207f583498b80bb199f9f3c0d19e8234e3ec52f00",
+  "coreSHA": "08cc70463ee4f977dad80e8cfedf69779ef0fc89",
   "files": [
     {
       "mode": "100644",
@@ -20,7 +20,7 @@
     {
       "mode": "100644",
       "path": "README.md",
-      "sha256": "6cf1062503f486fff068bd6c138cca581c076d08ed4826eff6ed3513d21851d1"
+      "sha256": "ec1319f02c72b008c09c61fe821c9af545332adbf8ba40c683842e9a7a5c19cd"
     },
     {
       "mode": "100644",
@@ -95,7 +95,7 @@
     {
       "mode": "100644",
       "path": "agent-link/outbound.mjs",
-      "sha256": "a0cb57a8822acefa0b05193e78b098f9382f4bcb0382469afbc64fc70d8dad9a"
+      "sha256": "3409911221f2630fcf3e2d73833e183ef364dd86aca5bbea28275630763ca3f5"
     },
     {
       "mode": "100644",
@@ -150,7 +150,7 @@
     {
       "mode": "100644",
       "path": "agent-link/test/websocket.test.mjs",
-      "sha256": "5a1ae2ecd82fdcfeeed5aec5f29aee849f847b1dc1ad9783d29a6f2917a5bf4b"
+      "sha256": "7957771e6ff18135fc2ab34a96cb6ea23969f00f73e752dc63ae24eb46eae840"
     },
     {
       "mode": "100644",
@@ -160,7 +160,7 @@
     {
       "mode": "100644",
       "path": "agent-link/websocket-client.mjs",
-      "sha256": "bd2a56492706fb84181bcec0ac4975c70935031fd5c712261c6a1b3ac8a826a6"
+      "sha256": "2041d81942d4a362841b34db6aef0f53f9ff492c55e5dbb26826b0a1c5dd8850"
     },
     {
       "mode": "100644",
@@ -170,7 +170,7 @@
     {
       "mode": "100644",
       "path": "agent-link/workspace-protocol.mjs",
-      "sha256": "fcfaa4e2ed1313b578129b825bd6f1244197f0fa7c591927d92be7676d0f9a27"
+      "sha256": "3ac1c80bd10875b5a7da20150b7c2da518064631ddce5c78b5bd131db88b0f3d"
     },
     {
       "mode": "100644",
@@ -285,7 +285,7 @@
     {
       "mode": "100644",
       "path": "dashboard-api/standalone.mjs",
-      "sha256": "a748da4762e1b294b62d97cd819722a991f23f988702cbaf96f9c835690a2a95"
+      "sha256": "6d5e89e90b3d8cc41491f37d6c9b85703aa298bb6b2f6e85b09e1469abacf0bf"
     },
     {
       "mode": "100644",
@@ -296,6 +296,11 @@
       "mode": "100644",
       "path": "dashboard-api/test/auth.test.mjs",
       "sha256": "8eaafb0b73354a4baa385c11ccf875ee3080748b98988cdd92034c8e516bd4a2"
+    },
+    {
+      "mode": "100644",
+      "path": "dashboard-api/test/bootstrap-identity.test.mjs",
+      "sha256": "166981b7b089d8392dd7bd22530707a676b5e0e03d05e733962e5674de9cf695"
     },
     {
       "mode": "100644",
@@ -356,6 +361,11 @@
       "mode": "100644",
       "path": "dashboard-api/test/lifecycle.test.mjs",
       "sha256": "21b3f84a25bae88ec0300b2e1d6b19ec42e883f1ad1df2437d20cf3d89824a9f"
+    },
+    {
+      "mode": "100644",
+      "path": "dashboard-api/test/local-controls.test.mjs",
+      "sha256": "f885394d937638c86e6dcc94dbe310613163de4ae6ec7a3260de47c7d920de24"
     },
     {
       "mode": "100644",
@@ -445,7 +455,7 @@
     {
       "mode": "100644",
       "path": "dashboard-api/workspace-http.mjs",
-      "sha256": "93a2dc0eeb6d27d0641ee3ccefad71218f79becfc5a68ea66ca839d25e2e878f"
+      "sha256": "02b4cd20c1d4ef3fc46958e95034ca1141f3237c0c69d57f4480782f792fb32e"
     },
     {
       "mode": "100644",
@@ -574,8 +584,38 @@
     },
     {
       "mode": "100644",
+      "path": "git-workflows/README.md",
+      "sha256": "683074fa6f6a823b9c6ddfd372002cfdad678a01df9d89c27251700c8fb08270"
+    },
+    {
+      "mode": "100644",
+      "path": "git-workflows/index.mjs",
+      "sha256": "290758689140dce9ebcd0095caf8bb70efcaa8e85e8f4014191cb34c90a0d1c8"
+    },
+    {
+      "mode": "100644",
+      "path": "git-workflows/skills/hayate-commit-and-push/SKILL.md",
+      "sha256": "f3fa205de83271b42dec093c34255867ee30f392a9529eaee7c348657b4c5031"
+    },
+    {
+      "mode": "100644",
+      "path": "git-workflows/skills/hayate-pr-and-merge/SKILL.md",
+      "sha256": "5c4e4e55ad2739db9f17d8ab53b4aeaa2da575f9c3f464702f7cbd1ba0c81108"
+    },
+    {
+      "mode": "100644",
+      "path": "git-workflows/skills/hayate-worktrees/SKILL.md",
+      "sha256": "f2cc953c1d85751af0d89a13a2246cbee12a2e490c28811b362c4f9ea6b76973"
+    },
+    {
+      "mode": "100644",
+      "path": "git-workflows/test.mjs",
+      "sha256": "86d6d678946d451d57dad6465c3af78bb205e00d2a2f0e022651b0d44b24a393"
+    },
+    {
+      "mode": "100644",
       "path": "identity/index.mjs",
-      "sha256": "bcf035eec8abe24e1860d94b2e20739e0ea3681f33dabbd94a3dc3524bebc863"
+      "sha256": "19e5ec1f207c8fd8ec7a927b3c65654cc59321a53d25992adf2c20995663d480"
     },
     {
       "mode": "100644",
@@ -585,7 +625,7 @@
     {
       "mode": "100644",
       "path": "identity/service.mjs",
-      "sha256": "250bcfc4243f45d3659a2ba3e879a76ff5e77b23505a573e09ab024ce95b7eb9"
+      "sha256": "7f7cad6499929ce21cd58a6aa541cfe9b5778855db3f10a7756ae8e4b94be074"
     },
     {
       "mode": "100644",
@@ -635,7 +675,12 @@
     {
       "mode": "100644",
       "path": "mcp-gateway/README.md",
-      "sha256": "b332b0755b640a2ba8e1c8bdc52865337424276f6b74fc50b3cfe23ad3fc8469"
+      "sha256": "bd4d6fb6b73766d67313fd7b498bb55307def83f1ed9e4222cbae0cb8969c8e0"
+    },
+    {
+      "mode": "100644",
+      "path": "mcp-gateway/client.mjs",
+      "sha256": "463ef2d257db7eb8bf0b18b56dfa507999b778c965ef533e18253fad60cb68ae"
     },
     {
       "mode": "100644",
@@ -650,12 +695,17 @@
     {
       "mode": "100644",
       "path": "mcp-gateway/service.mjs",
-      "sha256": "0bf355cb3138c1ea5f9d8814fce681d64502f13452f4eec0dcbc8652714b6b64"
+      "sha256": "574fbdee60e1c197c406bb85f30889e34f719eaca56569a3b80e57338c9e75bf"
+    },
+    {
+      "mode": "100644",
+      "path": "mcp-gateway/test/client.test.mjs",
+      "sha256": "64e3c30436ea5d428438b3a8d790aab2852422f2a1de7813552118f3c1015a27"
     },
     {
       "mode": "100644",
       "path": "mcp-gateway/test/gateway.test.mjs",
-      "sha256": "e866e9865f10647e766c4056e083793e12e2f7f882e11e6b11842e642b5c57b8"
+      "sha256": "2e2bdd5031c71a87503c9b13931f30870ea0062ddf1a70f425f445cf3c487609"
     },
     {
       "mode": "100644",
@@ -664,8 +714,38 @@
     },
     {
       "mode": "100644",
+      "path": "openbao/README.md",
+      "sha256": "295933ab2029faf748d54c16f3dbb68ba3df288367190a2a504aeb44094946e8"
+    },
+    {
+      "mode": "100644",
+      "path": "openbao/index.mjs",
+      "sha256": "07c8710f57b07c7672ce3c6eae091782286c535ef9c9adf0d45adb199d28cea8"
+    },
+    {
+      "mode": "100644",
+      "path": "openbao/package.json",
+      "sha256": "9f9700e25d58c1224e6df7ac2ec989e1325125c00d0d173a6ab775e4a8de204a"
+    },
+    {
+      "mode": "100644",
+      "path": "openbao/test/host.mjs",
+      "sha256": "7c66a7bbfdb53b86986921899308a0dacb9f7ee2432af39b791aad0ac2da9968"
+    },
+    {
+      "mode": "100644",
+      "path": "openbao/test/session.test.mjs",
+      "sha256": "88c070450f2f4da5a384a350866152b96a483473d34e421a914a578f09fcadb3"
+    },
+    {
+      "mode": "100644",
       "path": "shared/oidc.mjs",
       "sha256": "b6fbb2c953337cdff3a0ac2464ff6f257b3cb592988be4b8db050627c21989f8"
+    },
+    {
+      "mode": "100644",
+      "path": "shared/openbao.mjs",
+      "sha256": "757eb8a44e0c965312c262825a871c30f75a4094bf871f095014e2cd764bf03a"
     },
     {
       "mode": "100644",
@@ -1054,6 +1134,11 @@
     },
     {
       "mode": "100644",
+      "path": "test/git-workflows-native.test.mjs",
+      "sha256": "2b9fbdaefb2c714586efa12c440aa0762df2ac129b21eff6b0999a0937b0e1e3"
+    },
+    {
+      "mode": "100644",
       "path": "test/matrix-batch-delay-env.test.mjs",
       "sha256": "83a0b03d56160a7a9d9d8125513698b9e5f7ee16fbd52fcf8640984bbc434394"
     },
@@ -1395,7 +1480,7 @@
     {
       "mode": "100644",
       "path": "workspace/service.mjs",
-      "sha256": "b6648a7237034a7278f6a21f5fb711182f774f7ce06cdac897ec1594ae6f2cd4"
+      "sha256": "d4fc56ee545709c4db7505c27f72e8a97ede9e32dedb4d1fd6df314d05a7e983"
     },
     {
       "mode": "100644",
@@ -1459,6 +1544,16 @@
     },
     {
       "mode": "100644",
+      "path": "workspace/test/reactions.test.mjs",
+      "sha256": "e89aa1a07bda64d39d51c9804a558e60690c4bed562be332009782c2099481de"
+    },
+    {
+      "mode": "100644",
+      "path": "workspace/test/rewind.test.mjs",
+      "sha256": "7c33a7a2a039310dae1413d026a26ba34ed3129ae9b752f04df9c313bc5c792d"
+    },
+    {
+      "mode": "100644",
       "path": "workspace/test/roots-atomic.test.mjs",
       "sha256": "3d259c099fa2cc52d03535b9b8258ae8cee4b54d33ebb25146203aad77cd10bd"
     },
@@ -1490,10 +1585,10 @@
     {
       "mode": "100644",
       "path": "workspace/test/workspace.test.mjs",
-      "sha256": "111decb13285b953d813a2c8dea8d9428729b9fd7824b7895c5a4eb2db3caf09"
+      "sha256": "37fdeaf46d3dc204143e1b379d35578e4704e074d70302378634c6d70c81e8b3"
     }
   ],
   "historyPolicy": "fresh snapshot; no private source ancestry or author metadata",
   "schema": 1,
-  "sourceSHA": "2b1116c08dd27b6a12f42963c670a4a4f0e427af"
+  "sourceSHA": "d6c02d3e9e5a82dad8d1417cfade29dc957a3656"
 }
