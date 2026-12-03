@@ -130,7 +130,21 @@ export class McpGateway {
   }
 
   // ---- client side (MCP tools) ----
-  async submit(client, { text, title } = {}) {
+  #clientMutations = new Map();
+  #serializeClient(clientId, operation) {
+    const prior = this.#clientMutations.get(clientId) ?? Promise.resolve();
+    const work = prior.catch(() => {}).then(operation);
+    this.#clientMutations.set(clientId, work);
+    this.#pending.add(work);
+    return work.finally(() => {
+      if (this.#clientMutations.get(clientId) === work) this.#clientMutations.delete(clientId);
+      this.#pending.delete(work);
+    });
+  }
+  submit(client, input = {}) {
+    return this.#serializeClient(client.id, () => this.#submit(client, input));
+  }
+  async #submit(client, { text, title } = {}) {
     if (typeof text !== 'string' || !text.trim() || text.length > MAX_TEXT) throw fail(400, `text must be 1..${MAX_TEXT} characters`);
     if (title !== undefined && (typeof title !== 'string' || title.length > 200)) throw fail(400, 'title too long');
     if (!this.#deliver) throw fail(503, 'Agent not ready');
@@ -173,7 +187,7 @@ export class McpGateway {
       .sort((a, b) => b.createdAt - a.createdAt).slice(0, 100).map(order => this.view(order));
   }
   async stop(client, id) {
-    return this.#cancel(this.#own(client, id));
+    return this.#serializeClient(client.id, () => this.#cancel(this.#own(client, id)));
   }
   async #cancel(order) {
     if (TERMINAL.has(order.status)) return order;
@@ -197,7 +211,7 @@ export class McpGateway {
   operatorList() { return this.#store.read().orders.sort((a, b) => b.createdAt - a.createdAt).slice(0, 200).map(order => ({ client: order.client, ...this.view(order) })); }
   async operatorStop(id) {
     const order = this.#order(id); if (!order) throw fail(404, 'No such order');
-    return this.#cancel(order);
+    return this.#serializeClient(order.client, () => this.#cancel(this.#order(id)));
   }
 
   // ---- HTTP (Streamable HTTP, JSON responses) ----

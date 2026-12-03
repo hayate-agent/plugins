@@ -1,5 +1,5 @@
 import { randomUUID, createHash } from 'node:crypto';
-import { mkdir, writeFile, open } from 'node:fs/promises';
+import { mkdir, writeFile, open, realpath } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { createMediaStore, validatePromptImages, inspectImage, MAX_IMAGE_BYTES } from './media.mjs';
 const IMAGE_CHUNK_BYTES = 60000;
@@ -49,6 +49,10 @@ const answerText = detail => {
 const askedText = detail => { const raw = String(detail ?? ''); try { const value = JSON.parse(raw); const first = value && typeof value === 'object' ? Object.values(value).find(item => typeof item === 'string' && item.trim()) : undefined; if (typeof first === 'string' && Object.keys(value).length === 1) return first; } catch { /* as is */ } return raw; };
 const stepText = text => String(text ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').slice(0, MAX_STEP_TEXT);   // finished runs kept per chat, and their steps (the store holds them for the Agents panel)
 /** Transport-independent project domain. Owns no browser, HTTP listener or second agent runtime. */
+// Emojis that only say "seen / done / thanks": kept on the message, the agent is not woken for them.
+const ACKNOWLEDGING = new Set(['👍', '👍🏻', '👍🏼', '👍🏽', '👍🏾', '👍🏿', '✅', '✔️', '🙏', '👌', '❤️', '🎉', '💯', '👏', '🆗']);
+export const ACKNOWLEDGING_EMOJIS = [...ACKNOWLEDGING];
+const MAX_REACTIONS = 8;
 export class Workspace {
   #calls = new Map(); #stopped = new Set(); #begun = new Map(); orders; #deliver; #live = new Map(); #pending = new Set(); #stopping = false; #listeners = new Set(); #notification; #transports = new Map(); #deltas;
   constructor({ home, cwd, roots = [cwd], executionContexts, agent = 'Hayate' }) {
@@ -410,8 +414,12 @@ export class Workspace {
       return this.stream(principal, previous.id);
     }
     if (project?.deleted || project?.archived) throw Error('Restore the project before creating a stream');
-    const cwd = await this.files.resolve(creation.cwd);
-    const directories = [...new Set(await Promise.all([cwd, ...(project?.directories ?? [cwd])].map(p => this.files.resolve(p))))];
+    // The folder choice is optional: without one (and without a project folder) the chat runs in the agent's
+    // own working directory, which is host configuration, not a browser path. Operator-configured roots only
+    // bound an EXPLICIT choice; the agent cwd is never refused because the roots share a narrower folder.
+    const agentDefault = !input.cwd && !project?.cwd && creation.cwd === this.cwd;
+    const cwd = agentDefault ? await realpath(this.cwd) : await this.files.resolve(creation.cwd);
+    const directories = agentDefault ? [cwd] : [...new Set(await Promise.all([cwd, ...(project?.directories ?? [cwd])].map(p => this.files.resolve(p))))];
     const stream = { id: randomUUID(), owner: principal, projectId: project?.id ?? null, title: creation.title,
       cwd, directories, settings: settings(input.settings ?? {}), completed: 0, read: 0,
       messages: [], receipts: [], ...(input.idempotencyKey ? { creationKey: input.idempotencyKey, creation } : {}), createdAt: Date.now(), updatedAt: Date.now() };
@@ -436,10 +444,12 @@ export class Workspace {
     // even if the source has since been renamed.
     const label = title(input.title ?? previous?.forkTitle ?? `${source.title.slice(0, 150)} (fork)`);
     // Optional: fork from just before one of the operator's own messages. The identity of a retry includes it.
-    const fromMessage = input.entryId;
+    const fromMessage = input.entryId, atMessage = input.at === true;
+    if (input.at !== undefined && typeof input.at !== 'boolean') throw Error('Invalid message to fork from');
+    if (atMessage && fromMessage === undefined) throw Error('Invalid message to fork from');
     if (fromMessage !== undefined && (typeof fromMessage !== 'string' || !fromMessage || fromMessage.length > 200)) throw Error('Invalid message to fork from');
     if (previous) {
-      if (previous.forkSource !== sourceId || previous.forkTitle !== label || previous.forkFrom !== fromMessage) throw Error('Fork identity conflict');
+      if (previous.forkSource !== sourceId || previous.forkTitle !== label || previous.forkFrom !== fromMessage || (previous.forkAt === true) !== atMessage) throw Error('Fork identity conflict');
       return { ...this.stream(principal, previous.id), ...(fromMessage !== undefined ? { text: previous.forkText ?? '' } : {}) };
     }
     if (source.deleted || source.archived) throw Error('Restore the chat before forking');
@@ -450,23 +460,24 @@ export class Workspace {
     if (fromMessage !== undefined) {
       const index = messages.findIndex(message => message.id === fromMessage);
       if (index < 0) throw Error('That message is not part of this chat any more');
-      if (messages[index].role !== 'user') throw Error('Only your own messages can be forked from');
-      selectedText = messages[index].text ?? '';
-      messages = messages.slice(0, index);
+      // Before: only your own message (its text goes to the composer). At: any message, the history ends WITH it and nothing is prefilled.
+      if (!atMessage && messages[index].role !== 'user') throw Error('Only your own messages can be forked from');
+      selectedText = atMessage ? '' : messages[index].text ?? '';
+      messages = messages.slice(0, atMessage ? index + 1 : index);
     }
     const context = JSON.stringify(messages.map(({ role, text }) => ({ role, text })));
     if (Buffer.byteLength(context, 'utf8') > 120_000) throw Error('Conversation is too large to fork without losing context');
     const fork = { id: randomUUID(), owner: principal, projectId: source.projectId,
       title: label, cwd: source.cwd, directories: source.directories, settings: structuredClone(source.settings),
       completed: 0, read: 0, messages, receipts: [], forkContext: context,
-      forkSource: sourceId, forkTitle: label, forkKey: input.idempotencyKey, ...(fromMessage !== undefined ? { forkFrom: fromMessage, forkText: selectedText } : {}), createdAt: Date.now(), updatedAt: Date.now() };
+      forkSource: sourceId, forkTitle: label, forkKey: input.idempotencyKey, ...(fromMessage !== undefined ? { forkFrom: fromMessage, forkText: selectedText, ...(atMessage ? { forkAt: true } : {}) } : {}), createdAt: Date.now(), updatedAt: Date.now() };
     if (!this.contexts) throw Error('Host execution context required');
     await this.contexts.bind(`plugin:workspaces:${fork.id}`, { cwd: fork.cwd, directories: fork.directories });
     const selected = await this.store.change(next => {
       const current = this.#stream(next, principal, sourceId);
       const previous = next.streams.find(s => s.owner === principal && s.forkKey === input.idempotencyKey);
       if (previous) {
-        if (previous.forkSource !== sourceId || previous.forkTitle !== label || previous.forkFrom !== fromMessage) throw Error('Fork identity conflict');
+        if (previous.forkSource !== sourceId || previous.forkTitle !== label || previous.forkFrom !== fromMessage || (previous.forkAt === true) !== atMessage) throw Error('Fork identity conflict');
         return previous.id;
       }
       // Context binding awaited: lifecycle may have changed before persistence.
@@ -476,6 +487,94 @@ export class Workspace {
     });
     // `text` lets the browser put the chosen message into the composer of the new chat.
     return { ...this.stream(principal, selected), ...(fromMessage !== undefined ? { text: selectedText ?? this.#stream(this.store.read(), principal, selected).forkText ?? '' } : {}) };
+  }
+  /** Delete a message and everything after it IN THIS chat (`rewind-from-message-v1`). The agent continues from the message before it:
+   * the stored history is cut, the earlier history becomes the context of the next turn (same mechanism as a fork), and the host conversation
+   * is reset (`/new`) so the agent no longer knows what was deleted. Refused while the agent works. Retried with the same key = no second effect. */
+  #streamMutations = new Map();
+  #serializeStream(streamId, operation) {
+    const prior = this.#streamMutations.get(streamId) ?? Promise.resolve();
+    const work = prior.catch(() => {}).then(operation);
+    this.#streamMutations.set(streamId, work);
+    this.#pending.add(work);
+    return work.finally(() => {
+      if (this.#streamMutations.get(streamId) === work) this.#streamMutations.delete(streamId);
+      this.#pending.delete(work);
+    });
+  }
+  rewindStream(principal, streamId, input, options = {}) {
+    return this.#serializeStream(streamId, () => this.#rewindStream(principal, streamId, input, options));
+  }
+  async #rewindStream(principal, streamId, input, { peer = false } = {}) {
+    actor(principal);
+    if (peer) throw Error('Deleting messages is operator-only');
+    if (this.#stopping || !this.#deliver) throw Error('Workspace ingress is not running');
+    if (!id(input?.idempotencyKey)) throw Error('Rewind key must be a UUID');
+    const entryId = input.entryId;
+    if (typeof entryId !== 'string' || !entryId || entryId.length > 200) throw Error('Invalid message to delete from');
+    const stream = this.#stream(this.store.read(), principal, streamId);
+    if (stream.rewindKey === input.idempotencyKey) return { rewound: true, repeated: true };
+    if (stream.legacy || stream.deleted || stream.archived) return { refused: 'not-applicable' };
+    if (this.#live.has(streamId)) return { refused: 'busy' };
+    if (!stream.messages?.some(message => message.id === entryId)) return { refused: 'unknown-message' };
+    // Reset the host conversation first: if that fails nothing was cut and the operator can retry.
+    await this.#deliver({ session: streamId, target: streamId, sender: principal, id: `${streamId}:rewind:${randomUUID()}`, text: '/new' });
+    let removed = 0, trimmed = false;
+    await this.store.change(next => {
+      const current = this.#stream(next, principal, streamId);
+      const index = current.messages.findIndex(message => message.id === entryId);
+      if (index < 0) throw Error('That message is not part of this chat any more');
+      removed = current.messages.length - index;
+      current.messages = current.messages.slice(0, index);
+      // Context of the next turn: the newest part of what remains that fits the bound (a fork refuses instead; a delete must not).
+      const kept = current.messages.map(({ role, text }) => ({ role, text }));
+      while (kept.length && Buffer.byteLength(JSON.stringify(kept), 'utf8') > 120_000) { kept.shift(); trimmed = true; }
+      if (kept.length) current.forkContext = JSON.stringify(kept); else delete current.forkContext;
+      current.rewindKey = input.idempotencyKey; current.updatedAt = Date.now();
+    });
+    try { this.events.append(streamId, 'history.reset', { reason: 'rewind' }); } catch { /* the next read repairs */ }
+    return { rewound: true, removed, ...(trimmed ? { contextTrimmed: true } : {}) };
+  }
+  /** React to a message with an emoji (`reactions-v1`). The emoji hangs on that message; `remove: true` takes it back. Both are idempotent
+   * (a retried request changes nothing and wakes nobody twice). Acknowledging emojis (thumbs up, check, ...) mean "seen / done": they are kept
+   * and shown, the agent is NOT woken for them. Every other new emoji reaches the agent like an ordinary reply that names the message it hangs on.
+   * Operator only. */
+  reactToMessage(principal, streamId, input, options = {}) {
+    return this.#serializeStream(streamId, () => this.#reactToMessage(principal, streamId, input, options));
+  }
+  async #reactToMessage(principal, streamId, input, { peer = false } = {}) {
+    actor(principal);
+    if (peer) throw Error('Reacting is operator-only');
+    if (this.#stopping || !this.#deliver) throw Error('Workspace ingress is not running');
+    const emoji = typeof input?.emoji === 'string' ? input.emoji.trim() : '';
+    if (!emoji || emoji.length > 16 || /[\p{L}\p{N}\s<>&"']/u.test(emoji) || !/\p{Extended_Pictographic}/u.test(emoji)) throw Error('Invalid emoji');
+    if (typeof input.messageId !== 'string' || !input.messageId || input.messageId.length > 200) throw Error('Invalid message to react to');
+    const remove = input.remove === true;
+    const stream = this.#stream(this.store.read(), principal, streamId);
+    if (stream.legacy || stream.deleted || stream.archived) return { refused: 'not-applicable' };
+    let reactions, changed = false, target;
+    await this.store.change(next => {
+      const current = this.#stream(next, principal, streamId);
+      const message = current.messages.find(item => item.id === input.messageId);
+      if (!message) throw Error('That message is not part of this chat any more');
+      target = { role: message.role, text: message.text };
+      const had = Array.isArray(message.reactions) ? message.reactions : [];
+      const present = had.some(item => item?.emoji === emoji && item.by === 'operator');
+      changed = remove ? present : !present;
+      if (!changed) { reactions = had; return; }
+      if (remove) message.reactions = had.filter(item => !(item?.emoji === emoji && item.by === 'operator'));
+      else { if (had.length >= MAX_REACTIONS) throw Error('Too many reactions on one message'); message.reactions = [...had, { emoji, by: 'operator', at: Date.now() }]; }
+      reactions = message.reactions;
+    });
+    // The message again with its reactions: clients replace the message of that id in place (no reload, no scroll jump).
+    if (changed) { const updated = this.stream(principal, streamId).messages.find(item => item.id === input.messageId); if (updated) this.#emitMessage(streamId, updated); }
+    const woke = changed && !remove && !ACKNOWLEDGING.has(emoji);
+    if (woke) {
+      const quote = String(target.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 400);
+      const whose = target.role === 'assistant' ? 'on your message' : 'on my message';
+      await this.#deliver({ session: streamId, target: streamId, sender: principal, id: `${streamId}:react:${randomUUID()}`, text: `[Reaction ${emoji} ${whose}${quote ? `: "${quote}"` : ''}] Treat this as my reply to that message. Work out from the context what the emoji means (amused, sad, unsure, a question, approval ...). Answer or act only if that calls for it; if there is nothing to add, reply exactly NO_REPLY.` });
+    }
+    return { reacted: true, changed, reactions, woke };
   }
   async attachConversation(principal, { conversationId, title: label, projectId }) {
     if (!id(conversationId) || !this.contexts?.get) throw Error('Existing conversation and host context required');
@@ -577,7 +676,10 @@ export class Workspace {
   }
   /** `peer`: text from a paired AgentLink peer. It is delivered under a distinct sender, so it is never
    * the declared operator sender (no operator commands such as /orders from a scoped peer). */
-  async submit(principal, streamId, message, { peer = false } = {}) {
+  submit(principal, streamId, message, options = {}) {
+    return this.#serializeStream(streamId, () => this.#submit(principal, streamId, message, options));
+  }
+  async #submit(principal, streamId, message, { peer = false } = {}) {
     if (this.#stopping || !this.#deliver) throw Error('Workspace ingress is not running');
     if (!id(message.id) || typeof message.text !== 'string' || (!message.text.trim() && !message.attachments?.length)) throw Error('A stable message UUID and text are required');
     const data = this.store.read(); const stream = this.#stream(data, principal, streamId);

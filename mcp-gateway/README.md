@@ -114,3 +114,32 @@ the protected-resource metadata.
 node --test mcp-gateway/test/*.test.mjs
 node --import <core>/node_modules/tsx/dist/loader.mjs mcp-gateway/test/host.mjs <core>   # against the real host
 ```
+
+## Client bridge with OpenBao (no secret on the client host)
+
+`client.mjs` is a stdio MCP server for Codex, Claude Code, Hermes or any client that starts local
+MCP servers. It forwards each message to the gateway with a short-lived OAuth access token from the
+client-credentials grant. It reads the client secret from OpenBao (`shared/openbao.mjs`: AppRole or
+Kubernetes login, short-lived token renewed at ⅔ of its lease) at every token request. The bridge
+caches no secret and a rotation needs no restart. If OpenBao or the provider refuses, the client
+gets a JSON-RPC error, never an unauthenticated call.
+
+Config (operator-owned, `0600`):
+
+```json
+{ "gateway": "http://127.0.0.1:3213/mcp", "issuer": "https://sso.example.org/realms/hayate",
+  "clientId": "hayate-mcp-codex", "secret": "openbao:kv/hayate/oidc/hayate-mcp-codex#client-secret",
+  "scope": "hayate:orders",
+  "openbao": { "address": "https://secrets.example.org",
+    "auth": { "method": "approle", "roleIdFile": "/path/role-id", "secretIdFile": "/path/secret-id" } } }
+```
+
+Registration, e.g. Codex `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.hayate]
+command = "node"
+args = ["<plugins>/mcp-gateway/client.mjs", "/path/mcp-client-codex.json"]
+```
+
+Claude Code: `claude mcp add hayate -- node <plugins>/mcp-gateway/client.mjs /path/mcp-client-claude-code.json`.

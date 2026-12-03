@@ -24,7 +24,7 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw deny();
   const snapshot = workspace.snapshot(owner), allowed = new Set(Object.values(config.projects ?? {}));
   if (config.shareStandalone === true) allowed.add(null);
-  const features = ['read-markers', 'idempotent-stream-create', 'organize-streams', 'rename-streams', 'stream-lifecycle-v1', 'fork-streams', 'fork-from-message-v1', 'timeline-outline-v1', 'turn-control-v1', 'work-list-v1', 'work-step-v1', 'order-control-v1', 'orders-list-v1', ...(workspace.hostModels ? ['session-model-v1'] : []), ...(config.shareStandalone === true ? ['standalone-chats', 'working-directory-v1', 'directory-create-v1'] : [])];
+  const features = ['read-markers', 'idempotent-stream-create', 'organize-streams', 'rename-streams', 'stream-lifecycle-v1', 'fork-streams', 'fork-from-message-v1', 'fork-at-message-v1', ...(workspace.rewindStream ? ['rewind-from-message-v1'] : []), ...(workspace.reactToMessage ? ['reactions-v1'] : []), 'timeline-outline-v1', 'turn-control-v1', 'work-list-v1', 'work-step-v1', 'order-control-v1', 'orders-list-v1', ...(workspace.hostModels ? ['session-model-v1'] : []), ...(config.shareStandalone === true ? ['standalone-chats', 'working-directory-v1', 'directory-create-v1'] : [])];
   const stream = id => { const value = workspace.stream(owner, id); if (!allowed.has(value.projectId)) throw deny(); return value; };
   if (capability === 'projects') {
     if (input.action === 'resolve') {
@@ -45,7 +45,12 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
     if (input.action === 'orders') { if (!workspace.allOrders) throw deny(); const result = workspace.allOrders(owner); return { orders: result.orders.filter(item => allowed.has(snapshot.streams.find(value => value.id === item.streamId)?.projectId)), total: result.total }; }
     if (input.action === 'fork') {
       stream(input.streamId);
-      return workspace.forkStream(owner, input.streamId, { idempotencyKey: input.idempotencyKey, title: input.title, ...(input.entryId !== undefined ? { entryId: input.entryId } : {}) });
+      return workspace.forkStream(owner, input.streamId, { idempotencyKey: input.idempotencyKey, title: input.title, ...(input.entryId !== undefined ? { entryId: input.entryId } : {}), ...(input.at !== undefined ? { at: input.at } : {}) });
+    }
+    if (input.action === 'rewind') {
+      if (!workspace.rewindStream) throw deny();
+      stream(input.streamId);
+      return workspace.rewindStream(owner, input.streamId, { idempotencyKey: input.idempotencyKey, entryId: input.entryId }, { peer: inbound === true });
     }
     if (input.action === 'rename') {
       stream(input.streamId);
@@ -113,6 +118,10 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
     // Directly paired peers (inbound) are not operator input: distinct sender, no operator commands. The outbound
     // relay serves the operator's own dashboard and stays the operator (as for dashboard tools above).
     // Turn control (neutral feature `turn-control-v1`): stop the running turn; the delivery mode of a message is `steer` or `followUp`.
+    if (input.action === 'react') {
+      if (!workspace.reactToMessage || typeof input.emoji !== 'string') throw deny();
+      return workspace.reactToMessage(owner, input.streamId, { messageId: input.messageId, emoji: input.emoji, remove: input.remove === true }, { peer: inbound === true });
+    }
     if (input.action === 'stop') return workspace.stopTurn(owner, input.streamId, { peer: inbound === true });
     // Order control (neutral feature `order-control-v1`): start or stop one order of this chat that the work list offers it for.
     if (input.action === 'order') {

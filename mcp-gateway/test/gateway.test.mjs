@@ -34,6 +34,27 @@ async function fixture(t, { clients, scopes, control } = {}) {
   return { idp, store, gateway, channel, delivered, cancels, url, rpc, call, token };
 }
 
+test('stop waits for in-flight admission before asking host cancellation, including operator stop', async t => {
+  const f = await fixture(t);
+  const client = { id: 'codex', title: 'Codex', maxActive: 2, maxPerDay: 100 };
+  for (const operator of [false, true]) {
+    const entered = Promise.withResolvers(), release = Promise.withResolvers();
+    let admitted = false, cancelled = false;
+    await f.channel.start(async () => { entered.resolve(); await release.promise; admitted = true; }, {
+      cancel: async () => { assert.equal(admitted, true, 'host registration has settled before cancellation'); cancelled = true; return 'queued'; }
+    });
+    const submitting = f.gateway.submit(client, { text: 'do not execute after cancellation' });
+    await entered.promise;
+    const order = f.gateway.list(client, { active: true })[0];
+    const stopping = operator ? f.gateway.operatorStop(order.id) : f.gateway.stop(client, order.id);
+    assert.equal(cancelled, false);
+    assert.equal(f.gateway.get(client, order.id).status, 'queued', 'no premature terminal cancellation');
+    release.resolve(); await submitting; await stopping;
+    assert.equal(cancelled, true);
+    assert.equal(f.gateway.get(client, order.id).status, 'cancelled');
+  }
+});
+
 test('unauthenticated requests get the RFC 9728 resource metadata challenge; metadata names the issuer', async t => {
   const f = await fixture(t);
   const none = await f.rpc(undefined, 'initialize', {});

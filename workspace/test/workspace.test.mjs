@@ -289,3 +289,20 @@ test('a new chat may be started in a chosen folder inside the roots; no choice =
   assert.equal(chosen.cwd, await realpath(a));
   await assert.rejects(service.createStream('operator', { title: 'Outside', cwd: os.tmpdir() + '/..' }), /outside|Absolute|not found/i);
 });
+
+test('the folder choice is optional: without one a new chat runs in the agent cwd even outside the shared roots', async t => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'workspace-'));
+  const work = path.join(home, 'work'); await mkdir(work);
+  const bindings = new Map();
+  // Like a container agent: cwd is the home, the operator only shares a work directory for the picker.
+  const service = new Workspace({ home, cwd: home, roots: [work], executionContexts: { async bind(key, value) { bindings.set(key, value); }, get: key => bindings.get(key) } });
+  await service.open(); t.after(async () => { await service.stop(); await rm(home, { recursive: true, force: true }); });
+  const realHome = await realpath(home);
+  const chat = await service.createStream('operator', { title: 'From the dashboard', idempotencyKey: randomUUID() });
+  assert.equal(chat.cwd, realHome);
+  assert.deepEqual(bindings.get(`plugin:workspaces:${chat.id}`), { cwd: realHome, directories: [realHome] });
+  // Same creation key, same result (idempotent retry from the dashboard).
+  // An EXPLICIT folder outside the roots is still refused.
+  await assert.rejects(service.createStream('operator', { title: 'Escape', cwd: home }), { status: 403 });
+  await assert.rejects(service.createStream('operator', { title: 'Escape', cwd: '/' }), { status: 403 });
+});

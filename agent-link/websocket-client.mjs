@@ -8,9 +8,10 @@ const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{1
 
 /** Agent-originated connection. Reconnects the channel, never productive requests. */
 export class OutboundAgentLink {
+  static validConfig(config) { return !(!Array.isArray(config?.capabilities) || config.capabilities.some(c => !CAPABILITIES.includes(c)) || !config.projects || typeof config.projects !== 'object' || Array.isArray(config.projects) || Object.values(config.projects).some(v => typeof v !== 'string')) && (config.relays === undefined || Array.isArray(config.relays) && config.relays.every(peer => peer && typeof peer.origin === 'string')); }
   #socket; #timer; #closing = false; #work = new Set(); #active = new Set(); #seen = new Set(); #stop; #delay; #connecting; #heartbeat; #blocked = false; #enrolling = false;
   constructor({ home, agent, workspace, credentials, config, foregroundWork = work => work(), reconnectMinMs = 500, reconnectMaxMs = 30000, heartbeatTimeoutMs = 90000 }) {
-    if (typeof agent !== 'string' || !agent || !workspace || !credentials?.withSecret || !Array.isArray(config?.capabilities) || config.capabilities.some(c => !CAPABILITIES.includes(c)) || !config.projects || typeof config.projects !== 'object' || Array.isArray(config.projects) || Object.values(config.projects).some(v => typeof v !== 'string')) throw Error('Explicit outbound agent identity, services and local capability/project policy required');
+    if (typeof agent !== 'string' || !agent || !workspace || !credentials?.withSecret || !OutboundAgentLink.validConfig(config)) throw Error('Explicit outbound agent identity, services and local capability/project policy required');
     if (!Number.isSafeInteger(reconnectMinMs) || reconnectMinMs < 25 || !Number.isSafeInteger(reconnectMaxMs) || reconnectMaxMs < reconnectMinMs || reconnectMaxMs > 60000) throw Error('Invalid reconnect limits');
     if (!Number.isSafeInteger(heartbeatTimeoutMs) || heartbeatTimeoutMs < 100 || heartbeatTimeoutMs > 180000) throw Error('Invalid heartbeat deadline');
     this.heartbeatTimeoutMs = heartbeatTimeoutMs;
@@ -19,6 +20,18 @@ export class OutboundAgentLink {
     this.store = new Store(path.join(home, 'agent-link-outbound/state.json'), { version: 1, connection: null });
     this.policy = new Map((config.relays ?? []).map(peer => [canonicalOrigin(peer.origin), peer]));
   }
+  /** Live policy change (operator-released configuration overlay): later connects and requests use it.
+   * An established connection whose relay is no longer allowed is closed by the next policy check. */
+  reconfigure(config) {
+    if (!OutboundAgentLink.validConfig(config)) throw Error('Invalid outbound AgentLink configuration');
+    const policy = new Map((config.relays ?? []).map(peer => [canonicalOrigin(peer.origin), peer]));
+    this.config = config; this.policy = policy;
+    // A relay that is no longer allowed loses its live socket at once (requests, events and a
+    // handshake in progress check #allowed too); the stored enrollment stays for an operator decision.
+    const connection = this.store.read().connection;
+    if (connection && !this.#allowed(connection.endpoint)) { clearTimeout(this.#timer); this.#timer = undefined; this.#socket?.terminate(); }
+  }
+  #allowed(origin) { return this.policy.has(origin) || this.config.allowOperatorRelays === true; }
   #owned(work) {
     if (this.#closing) return Promise.reject(Error('Outbound AgentLink stopping'));
     const operation = this.foregroundWork(work); this.#work.add(operation);
@@ -59,7 +72,7 @@ export class OutboundAgentLink {
     await this.store.change(data => { if (data.connection?.id === connection.id) data.connection = null; });
   }); }
   #schedule() {
-    if (this.#closing || this.#blocked || this.#timer || !this.store.read().connection) return;
+    if (this.#closing || this.#blocked || this.#timer || !this.store.read().connection || !this.#allowed(this.store.read().connection.endpoint)) return;
     this.#timer = setTimeout(() => { this.#timer = undefined; this.#connect(); }, this.#delay);
     this.#delay = Math.min(this.maxDelay, this.#delay * 2);
   }
@@ -72,7 +85,7 @@ export class OutboundAgentLink {
     const work = (async () => {
       const policy = this.#policy(connection.endpoint), ca = policy.caFile ? await readFile(policy.caFile) : undefined;
       await this.credentials.withSecret('operator', connection.credential, token => {
-        if (this.#closing || this.#blocked) return;
+        if (this.#closing || this.#blocked || !this.#allowed(connection.endpoint)) return;
         const socket = new WebSocket(connection.endpoint.replace(/^https:/, 'wss:') + '/api/agent-link/v1/connect', 'hayate.agent-link.v1', {
           headers: { Authorization: 'Bearer ' + token, 'X-Hayate-Agent-ID': connection.id, ...(typeof this.workspace.events?.subscribe === 'function' && connection.capabilities.includes('messages') && this.config.capabilities.includes('messages') ? { 'X-Hayate-Agent-Features': 'stream-delta-v1' } : {}) }, ca, handshakeTimeout: 10000,
           maxPayload: 262144, perMessageDeflate: false, followRedirects: false,
@@ -90,7 +103,7 @@ export class OutboundAgentLink {
         let streaming = false, unsubscribe;
         const forward = envelope => {
           // Events carry message text and tool activity: same grant as a `messages` request.
-          if (!streaming || this.#socket !== socket || socket.readyState !== 1 || !connection.capabilities.includes('messages') || !this.config.capabilities.includes('messages')) return;
+          if (!streaming || this.#socket !== socket || socket.readyState !== 1 || !this.#allowed(connection.endpoint) || !connection.capabilities.includes('messages') || !this.config.capabilities.includes('messages')) return;
           // Same target-owned scope as `workspaceRequest`: only streams of shared projects.
           const allowed = new Set(Object.values(this.config.projects ?? {})); if (this.config.shareStandalone === true) allowed.add(null);
           try { if (!allowed.has(this.workspace.stream('operator', envelope.session).projectId)) return; } catch { return; }
@@ -98,7 +111,7 @@ export class OutboundAgentLink {
           if (Buffer.byteLength(text) > 70000 || socket.bufferedAmount >= 500000) { if (socket.readyState === 1) socket.send(JSON.stringify({ type: 'changed', revision: String(Date.now()) })); return; }
           socket.send(text);
         };
-        socket.on('open', () => { if (this.#closing || this.#socket !== socket) { socket.terminate(); return; } this.#delay = this.minDelay; this.#seen.clear(); heartbeat(); if (connection.capabilities.includes('messages') && this.config.capabilities.includes('messages')) unsubscribe = this.workspace.events?.subscribe?.(forward); });
+        socket.on('open', () => { if (this.#closing || this.#socket !== socket || !this.#allowed(connection.endpoint)) { socket.terminate(); return; } this.#delay = this.minDelay; this.#seen.clear(); heartbeat(); if (connection.capabilities.includes('messages') && this.config.capabilities.includes('messages')) unsubscribe = this.workspace.events?.subscribe?.(forward); });
         socket.once('close', () => unsubscribe?.());
         // Server pings are required liveness evidence. TCP can remain half-open
         // after a NAT/proxy failure; reconnect the channel, never replay work.
@@ -108,6 +121,7 @@ export class OutboundAgentLink {
         socket.on('close', code => { if (this.#socket !== socket) return; clearTimeout(this.#heartbeat); this.#socket = undefined; if (code === 4003) this.#invalidate(connection.id); this.#schedule(); });
         socket.on('message', (bytes, binary) => {
           if (this.#closing || this.#blocked || this.#socket !== socket || binary || this.#active.size >= 16) { socket.close(1008, 'Unavailable'); return; }
+          if (!this.#allowed(connection.endpoint)) { socket.terminate(); return; }
           let frame;
           try {
             frame = JSON.parse(bytes.toString('utf8'));
