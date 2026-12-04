@@ -155,7 +155,9 @@ test('unconfirmed mutating command becomes unknown and is never executed again',
 });
 
 test('receipt capacity preserves completed, unknown and in-flight replay fences across restart', async t => {
-  const { bridge, base, home } = await setup(t, { commandTimeoutMs: 300 });
+  // Capacity setup writes hundreds of durable receipts while pending-fence is
+  // deliberately held. Only unknown-fence should exercise the short deadline.
+  const { bridge, base, home } = await setup(t, { commandTimeoutMs: 30_000 });
   const { credential, pairingId } = await pair(bridge, base); await bridge.approve('operator', pairingId);
   let hold, entered;
   const dispatched = new Promise(resolve => { entered = resolve; });
@@ -167,9 +169,10 @@ test('receipt capacity preserves completed, unknown and in-flight replay fences 
   const { tabHandle } = await bridge.open('s', 'operator', { url: 'https://example.org/' });
   const args = { elementRef: 'e1', snapshotId: 's1' };
   const completed = await bridge.command('s', { tabHandle, operation: 'click', args, requestId: 'completed-fence' });
-  const unknown = await bridge.command('s', { tabHandle, operation: 'click', args, requestId: 'unknown-fence' });
+  const unknown = await bridge.command('s', { tabHandle, operation: 'click', args, requestId: 'unknown-fence', timeoutMs: 300 });
   assert.equal(unknown.status, 'unknown');
-  const pending = bridge.command('s', { tabHandle, operation: 'click', args, requestId: 'pending-fence' });
+  // The held command must outlive the slow part of this test (500 filler receipts, three more commands): its own long timeout, not the 300 ms the unknown fence needs.
+  const pending = bridge.command('s', { tabHandle, operation: 'click', args, requestId: 'pending-fence', timeoutMs: 30_000 });
   await dispatched;
   await bridge.store.change(data => {
     while (data.receipts.length < 500) data.receipts.push({ ...data.receipts[0], requestId: `filler-${data.receipts.length}` });

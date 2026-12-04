@@ -1,6 +1,6 @@
 {
-  "contentDigest": "32ffab7f0dd8c892b896571207f583498b80bb199f9f3c0d19e8234e3ec52f00",
-  "coreSHA": "08cc70463ee4f977dad80e8cfedf69779ef0fc89",
+  "contentDigest": "d3ee1d8eb920c49265af0399e03c302388de97aeb6b3cc8e89581fd620fefd8b",
+  "coreSHA": "dbe11fc065b7e87fc7e369af5d407f3b08932183",
   "files": [
     {
       "mode": "100644",
@@ -140,7 +140,7 @@
     {
       "mode": "100644",
       "path": "agent-link/test/link.test.mjs",
-      "sha256": "aeeb77afc6bfe3997dd5b37daaace20832e09785bfbbb78ef74ab15c1f81bc95"
+      "sha256": "36a058f9ead9ec4f44e480724c6289304ec231c6f5a2555bfc2be94e989f3003"
     },
     {
       "mode": "100644",
@@ -170,7 +170,7 @@
     {
       "mode": "100644",
       "path": "agent-link/workspace-protocol.mjs",
-      "sha256": "3ac1c80bd10875b5a7da20150b7c2da518064631ddce5c78b5bd131db88b0f3d"
+      "sha256": "7de43a238148645947f88b07dad5c061641da3fb3973c9faf9db96eb541d6459"
     },
     {
       "mode": "100644",
@@ -205,7 +205,7 @@
     {
       "mode": "100644",
       "path": "browser-bridge/test/bridge.test.mjs",
-      "sha256": "90af3c24d04f7ea93b91e3c7d16d5e648827d1564d624570b1e375e24c578f76"
+      "sha256": "b4f9dcf50ce19fe6a1055a5b622157fd9dbffd900c6bc368f0b084baf33652b8"
     },
     {
       "mode": "100644",
@@ -455,7 +455,7 @@
     {
       "mode": "100644",
       "path": "dashboard-api/workspace-http.mjs",
-      "sha256": "02b4cd20c1d4ef3fc46958e95034ca1141f3237c0c69d57f4480782f792fb32e"
+      "sha256": "51955a8e1d6f185c9d1c307b7f320eda8d9389980750213151be3a4acb351679"
     },
     {
       "mode": "100644",
@@ -585,12 +585,92 @@
     {
       "mode": "100644",
       "path": "git-workflows/README.md",
-      "sha256": "683074fa6f6a823b9c6ddfd372002cfdad678a01df9d89c27251700c8fb08270"
+      "sha256": "6c7c475c220cece8187f94fde6d4b8c4ea2b4bf073b3d52063dc7d2687695f9a"
+    },
+    {
+      "mode": "100644",
+      "path": "git-workflows/adapters-integration.test.mjs",
+      "sha256": "1f0f106d27d268bff94075fac83463bc944f0c115a1ce01b4cb1fa28c574d4eb"
+    },
+    {
+      "mode": "100644",
+      "path": "git-workflows/cleanup-worktree.mjs",
+      "sha256": "5a8c3d0bfbec05fc2ff3917d398a13f1a630b84cfae131e6a253eff88b44d177"
+    },
+    {
+      "mode": "100644",
+      "path": "git-workflows/cleanup-worktree.test.mjs",
+      "sha256": "88ebf4a19ed91e0f1260a461026b64b685a7dd4552df9e502e89fcb760aa4f0b"
+    },
+    {
+      "mode": "100644",
+      "path": "git-workflows/commit-push.mjs",
+      "sha256": "4d6221a5e96efa532868a21abb07e8446fcf616860a06352e7c2e71efe3f54d0"
+    },
+    {
+      "mode": "100644",
+      "path": "git-workflows/commit-push.test.mjs",
+      "sha256": "03621713f176a7c59439f034c2c3ecd7be9288163d57bc659aae1b5afc357bf3"
+    },
+    {
+      "mode": "100644",
+      "path": "git-workflows/forge-adapters.mjs",
+      "sha256": "5c31984122006d3ab28042bfca02e5fb27b950e94ed8c974681b85319dc7edde"
+    },
+    {
+      "mode": "100644",
+      "path": "git-workflows/forge-adapters.test.mjs",
+      "sha256": "360da592e718a8b2616035d899659925a13a1b9906071af38f440e43544f1fa6"
+    },
+    {
+      "mode": "100644",
+      "path": "git-workflows/host-integration.test.mjs",
+      "sha256": "75670ebf84864d6d51149313b374ef498ec57c5fe468a263d806118b0b1e2716"
     },
     {
       "mode": "100644",
       "path": "git-workflows/index.mjs",
-      "sha256": "290758689140dce9ebcd0095caf8bb70efcaa8e85e8f4014191cb34c90a0d1c8"
+      "sha256": "ea86a3c50667831069970e1286d9165e77b524d1c179c5ec71a0d979eb570a4b"
+    },
+    {
+      "mode": "100644",
+      "path": "git-workflows/pi-pr-reviewer.mjs",
+      "sha256": "271defb182491559d2fcf4ddafefe40bea9a186b4a54a1401dc21f01a902ea1e"
+    },
+    {
+      "mode": "100644",
+      "path": "git-workflows/pi-pr-reviewer.test.mjs",
+      "sha256": "b4b10ab87d29dc3be5723f36533ee497773e271ed2734d2f66443f1ac777724a"
+    },
+    {
+      "mode": "100644",
+      "path": "git-workflows/pr-and-merge.mjs",
+      "sha256": "633e207667b8ef0d4e4440d00a2b042f6e17e0a1270639c2864c6370c3e23f6a"
+    },
+    {
+      "mode": "100644",
+      "path": "git-workflows/pr-and-merge.test.mjs",
+      "sha256": "5fbf52192d55fa1f357aa6d34564f02b88a2851f032fcc57d4db7ce89c280893"
+    },
+    {
+      "mode": "100644",
+      "path": "git-workflows/pr-operations.mjs",
+      "sha256": "49a326e3f793a42b7c0c725113b5d670bd72673069f68e8ddfe32a9dffb1b238"
+    },
+    {
+      "mode": "100644",
+      "path": "git-workflows/pr-operations.test.mjs",
+      "sha256": "548e936b1a3b723eeb6594fa29e4466a30cc1d259a942ed2abcbf891d8e6b0b6"
+    },
+    {
+      "mode": "100644",
+      "path": "git-workflows/review-workflow.mjs",
+      "sha256": "5097c2439169172f99a79e0744a6d358ce9ae4c43118e723009aedb75b2e91aa"
+    },
+    {
+      "mode": "100644",
+      "path": "git-workflows/review-workflow.test.mjs",
+      "sha256": "ce9e9a5fc9b9cf23ddd539d3713e5d70599fe392d62b5e39668c77211ab29e7a"
     },
     {
       "mode": "100644",
@@ -610,7 +690,7 @@
     {
       "mode": "100644",
       "path": "git-workflows/test.mjs",
-      "sha256": "86d6d678946d451d57dad6465c3af78bb205e00d2a2f0e022651b0d44b24a393"
+      "sha256": "68efc6949bfbac1c38a6b3238d43a7c75812cfc0922d58e04a7e5ffc1cba8d6c"
     },
     {
       "mode": "100644",
@@ -1135,7 +1215,7 @@
     {
       "mode": "100644",
       "path": "test/git-workflows-native.test.mjs",
-      "sha256": "2b9fbdaefb2c714586efa12c440aa0762df2ac129b21eff6b0999a0937b0e1e3"
+      "sha256": "bc60f5d9d3b692c2fac15f6e5afedf54d17247ec239b9e57a863614c3e244d6e"
     },
     {
       "mode": "100644",
@@ -1450,7 +1530,7 @@
     {
       "mode": "100644",
       "path": "workspace/index.mjs",
-      "sha256": "877d1f675836ce1196405f15a396e17639843ea37efbcb3cafae4d8d03714d24"
+      "sha256": "43783321e321fe4557b81e9ef761e150f8bd16ef7135739cb4cd9ca8a62f1ea7"
     },
     {
       "mode": "100644",
@@ -1480,7 +1560,7 @@
     {
       "mode": "100644",
       "path": "workspace/service.mjs",
-      "sha256": "d4fc56ee545709c4db7505c27f72e8a97ede9e32dedb4d1fd6df314d05a7e983"
+      "sha256": "8c0983a9ac56a7ca1b630fcebbb39f1d767f0114e50c5c6107522803d15e7502"
     },
     {
       "mode": "100644",
@@ -1580,7 +1660,7 @@
     {
       "mode": "100644",
       "path": "workspace/test/work-list.test.mjs",
-      "sha256": "3b32053bc22d19b09020ff2d1fc5c50a5d2b96cb75e2488e76c128ac589ca253"
+      "sha256": "1086174baef1c99987ea503348a558c12b418a2e0276bf56ce7ecf6d7b9c744f"
     },
     {
       "mode": "100644",
@@ -1590,5 +1670,5 @@
   ],
   "historyPolicy": "fresh snapshot; no private source ancestry or author metadata",
   "schema": 1,
-  "sourceSHA": "d6c02d3e9e5a82dad8d1417cfade29dc957a3656"
+  "sourceSHA": "708647043b3a478c42a041719904bb1c34473ef5"
 }

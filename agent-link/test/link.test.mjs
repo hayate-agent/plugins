@@ -124,3 +124,34 @@ test('untrusted TLS, unconfigured destinations and insufficient capabilities fai
   await assert.rejects(f.central.request('operator', agent.id, 'activity', { action: 'list' }), /refused/);
   await f.central.remove('operator', agent.id); assert.equal(f.central.list('operator').length, 0, 'Revoke is safely idempotent after target-side revocation');
 });
+
+test('a connected agent creates a shared project once, only inside the offered roots, and can then move chats into it', async t => {
+  const f = await setup(t);
+  const { workspaceRequest } = await import('../workspace-protocol.mjs');
+  const ask = (config, capability, input) => workspaceRequest(f.workspace, config, 'operator', capability, input);
+  const closed = { projects: {} }, open = { projects: {}, shareStandalone: true };
+  const key = randomUUID(), creation = { action: 'create', title: 'Mine', cwd: f.targetHome, idempotencyKey: key };
+  assert.ok(!(await ask(closed, 'streams', { action: 'list' })).features.includes('project-create-v1'), 'no standalone sharing: no project creation offered');
+  await assert.rejects(ask(closed, 'projects', creation), /refused/);
+  assert.ok((await ask(open, 'streams', { action: 'list' })).features.includes('project-create-v1'));
+  const [a, b] = await Promise.all([ask(open, 'projects', creation), ask(open, 'projects', creation)]);
+  assert.equal(a.id, b.id, 'the same key is the same project');
+  assert.equal(f.workspace.snapshot('operator').projects.length, 3);
+  assert.ok((await ask(open, 'projects', { action: 'list' })).projects.some(project => project.id === a.id), 'the new project is shared with the peer');
+  assert.ok(!(await ask(open, 'projects', { action: 'list' })).projects.some(project => project.id === f.other.id), 'other projects stay private');
+  assert.deepEqual(await ask(open, 'projects', { ...creation, idempotencyKey: randomUUID(), cwd: path.parse(f.targetHome).root }), { error: 'not-allowed' });
+  await assert.rejects(ask(open, 'projects', { ...creation, idempotencyKey: 'x' }), /refused/);
+  await assert.rejects(ask(open, 'projects', { ...creation, idempotencyKey: randomUUID(), title: ' ' }), /refused/);
+  const chat = await ask(open, 'streams', { action: 'create', projectId: null, title: 'Loose', idempotencyKey: randomUUID() });
+  await ask(open, 'streams', { action: 'move', streamId: chat.id, projectId: a.id });
+  assert.equal(f.workspace.stream('operator', chat.id).projectId, a.id);
+  await assert.rejects(ask(open, 'streams', { action: 'move', streamId: chat.id, projectId: f.other.id }), /refused/);
+  const inbound = (capability, input, config = open) => workspaceRequest(f.workspace, config, 'operator', capability, input, { inbound: true });
+  assert.ok(!(await inbound('streams', { action: 'list' })).features.includes('project-create-v1'));
+  await assert.rejects(inbound('projects', { ...creation, idempotencyKey: randomUUID() }), /refused/);
+  assert.ok(!(await inbound('projects', { action: 'list' })).projects.some(project => project.id === a.id), 'global shared flag grants no inbound peer access');
+  assert.ok(!(await inbound('streams', { action: 'list' })).streams.some(stream => stream.id === chat.id));
+  await assert.rejects(inbound('messages', { action: 'read', streamId: chat.id }), /refused/);
+  const mapped = { ...open, projects: { explicit: a.id } };
+  assert.ok((await inbound('streams', { action: 'list' }, mapped)).streams.some(stream => stream.id === chat.id), 'explicit operator mapping still grants access');
+});

@@ -23,6 +23,8 @@ export default {
     const dashboard = dashboardToolsSetting(config, api.mcpTools);
     // The operator's orders of a chat (todos), read-only; absent on a Core that does not offer them.
     workspace.orders = api.orders;
+    // The scheduled jobs (cron) of this chat and of the whole agent, read-only; absent on a Core that does not offer them.
+    workspace.cron = api.cron;
     // The usable models with their reasoning levels, read-only (model picker); absent on a Core that does not offer them.
     workspace.hostModels = api.models;
     workspace.dashboardTools = dashboard.host; workspace.dashboardToolsMode = dashboard.mode; workspace.dashboardToolsExplicit = dashboard.explicit;
