@@ -395,6 +395,48 @@ test('two orders with the same text merge into two different runs, never both in
   assert.equal(records.length, 2, 'two tasks, two cards');
 });
 
+test('schedule of a chat (cron-list-v1): only what the host lists for THIS chat, re-cut and bounded, read-only', async t => {
+  const { workspace, stream } = await chat(t);
+  const other = await workspace.createStream('operator', { title: 'Other' });
+  assert.deepEqual(workspace.schedule('operator', stream.id), { jobs: [] }, 'no host cron: empty, not an error');
+  const asked = [];
+  workspace.cron = { list: key => { asked.push(key); return key.endsWith(stream.id) ? [
+    null, { schedule: 'no name' }, 'text', { name: 'recheck', schedule: '0 8 * * *', scope: 'chat', enabled: true, running: false, next: '2026-12-03T08:00:00Z', prompt: 'Check\n   the   build', secret: 'x', owner: 'y' },
+    { name: 'backup', schedule: '@daily', scope: 'weird', enabled: false, running: true, script: 'backup.sh' },
+    ...Array.from({ length: 80 }, (_, i) => ({ name: `j${i}`, schedule: '* * * * *', scope: 'agent', enabled: true, running: false }))] : [{ name: 'other chat job', schedule: '* * * * *', scope: 'chat', enabled: true, running: false }]; } };
+  const own = workspace.schedule('operator', stream.id);
+  assert.deepEqual(asked, [`plugin:workspaces:${stream.id}`], 'the host is asked for this chat only');
+  assert.equal(own.jobs.length, 50, 'bounded'); assert.equal(own.jobs[0].name, 'recheck', 'entries without a name are dropped');
+  assert.deepEqual(own.jobs[0], { name: 'recheck', schedule: '0 8 * * *', scope: 'chat', enabled: true, running: false, next: '2026-12-03T08:00:00Z', prompt: 'Check the build' }, 'fields re-cut: whitespace folded, nothing passed through');
+  assert.deepEqual(own.jobs[1], { name: 'backup', schedule: '@daily', scope: 'agent', enabled: false, running: true, script: 'backup.sh' }, 'unknown scope = agent');
+  assert.ok(own.jobs.every(job => job.name !== 'other chat job'));
+  workspace.cron = { list: () => { throw Error('host down'); } }; assert.deepEqual(workspace.schedule('operator', stream.id), { jobs: [] });
+  workspace.cron = { list: () => 'not a list' }; assert.deepEqual(workspace.schedule('operator', stream.id), { jobs: [] });
+  assert.throws(() => workspace.schedule('alice', stream.id), 'another user cannot read it');
+  const imported = await workspace.createStream('operator', { title: 'Imported' });
+  await workspace.store.change(data => { data.streams.find(item => item.id === imported.id).legacy = { channel: 'matrix', conversationId: 'c' }; });
+  assert.throws(() => workspace.schedule('operator', imported.id), /not available/, 'an imported chat has no schedule of its own');
+  // Protocol: announced only with a host cron; a read.
+  workspace.cron = { list: () => [] };
+  const listed = await workspaceRequest(workspace, { shareStandalone: true }, 'operator', 'streams', { action: 'list' });
+  assert.ok(listed.features.includes('cron-list-v1'));
+  assert.deepEqual(await workspaceRequest(workspace, { shareStandalone: true }, 'operator', 'messages', { action: 'schedule', streamId: stream.id }), { jobs: [] });
+  workspace.cron = { list: () => [
+    { name: 'chat-owned', scope: 'chat', prompt: 'Own chat work' },
+    { name: 'agent-secret', scope: 'agent', prompt: 'Private agent work', script: 'private.sh' },
+  ] };
+  const request = { action: 'schedule', streamId: stream.id };
+  assert.equal((await workspaceRequest(workspace, { shareStandalone: true }, 'operator', 'messages', request)).jobs.length, 2, 'own outbound dashboard retains agent jobs');
+  const peer = await workspaceRequest(workspace, { shareStandalone: true }, 'operator', 'messages', request, { inbound: true });
+  assert.deepEqual(peer.jobs.map(job => job.name), ['chat-owned']);
+  assert.ok(!JSON.stringify(peer).includes('Private agent work') && !JSON.stringify(peer).includes('private.sh'));
+  assert.doesNotThrow(() => validateAgentRead('messages', { action: 'schedule', streamId: stream.id }), 'it is a read');
+  workspace.cron = undefined;
+  assert.ok(!(await workspaceRequest(workspace, { shareStandalone: true }, 'operator', 'streams', { action: 'list' })).features.includes('cron-list-v1'));
+  await assert.rejects(() => workspaceRequest(workspace, { shareStandalone: true }, 'operator', 'messages', { action: 'schedule', streamId: stream.id }));
+  void other;
+});
+
 test('the answer to an operator command is stored as a notice, and it reaches the reader (page and stream); the agent\'s own answer is not', async t => {
   const home = await mkdtemp(path.join(os.tmpdir(), 'notice-'));
   const workspace = new Workspace({ home, cwd: home, executionContexts: { async bind() {} } });

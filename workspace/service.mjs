@@ -171,6 +171,18 @@ export class Workspace {
           tasks: order.steps.slice(0, 30).map(step => ({ id: String(step.id).slice(0, 80), label: text(step.title, 300), state: state[step.status] ?? 'pending' })) };
       });
   }
+  /** The scheduled jobs that apply to ONE chat (`cron-list-v1`): the ones this chat created (`scope: chat`) and the agent-wide ones (`scope: agent`).
+   * Read-only and bounded; the host decides which jobs belong to the chat. Fields are re-cut here, never passed through. */
+  schedule(principal, streamId) {
+    const stream = this.#stream(this.store.read(), principal, streamId);
+    if (stream.legacy) throw Error('Schedules are not available for this conversation');
+    let views; try { views = this.cron?.list(`plugin:workspaces:${streamId}`) ?? []; } catch { return { jobs: [] }; }
+    if (!Array.isArray(views)) return { jobs: [] };
+    const text = (value, n) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
+    return { jobs: views.filter(job => job && typeof job === 'object' && typeof job.name === 'string').slice(0, 50).map(job => ({
+      name: text(job.name, 120), schedule: text(job.schedule, 120), scope: job.scope === 'chat' ? 'chat' : 'agent', enabled: job.enabled !== false, running: job.running === true,
+      ...(typeof job.next === 'string' && job.next ? { next: text(job.next, 40) } : {}), ...(typeof job.prompt === 'string' && job.prompt ? { prompt: text(job.prompt, 300) } : {}), ...(typeof job.script === 'string' && job.script ? { script: text(job.script, 120) } : {}) })) };
+  }
   /** The OPEN orders of all chats of this operator (`orders-list-v1`), newest first, bounded: for a view that is not tied to one chat.
    * Same record fields as the work list (`orderId`, `actions`, `runtime`), plus the chat they belong to. */
   allOrders(principal) {
@@ -395,12 +407,17 @@ export class Workspace {
     const directories = [...new Set(await Promise.all([cwd, ...(input.directories ?? [])].map(p => this.files.resolve(p))))];
     const repositories = await Promise.all((input.repositories ?? []).map(p => this.files.repository(p)));
     const project = { id: randomUUID(), owner: principal, title: title(input.title), parentId: input.parentId ?? null,
-      cwd, directories, repositories, settings: settings(input.settings ?? {}), createdAt: Date.now(), updatedAt: Date.now() };
+      cwd, directories, repositories, settings: settings(input.settings ?? {}), createdAt: Date.now(), updatedAt: Date.now(),
+      // A project created by a connected agent (peer protocol): it is shared with that peer from the start; the key makes a retry idempotent.
+      ...(input.shared === true ? { shared: true } : {}), ...(input.shared === true && id(input.creationKey) ? { creationKey: input.creationKey } : {}) };
+    let result = project;
     await this.store.change(data => {
+      const previous = project.creationKey && data.projects.find(p => p.owner === principal && p.creationKey === project.creationKey);
+      if (previous) { result = previous; return; }
       if (project.parentId) this.#project(data, principal, project.parentId);
       data.projects.push(project);
     });
-    return structuredClone(project);
+    return structuredClone(result);
   }
   async createStream(principal, input) {
     if (!this.contexts) throw Error('The host execution-context capability is required; presentation-only cwd changes are refused');

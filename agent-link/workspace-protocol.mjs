@@ -24,7 +24,11 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw deny();
   const snapshot = workspace.snapshot(owner), allowed = new Set(Object.values(config.projects ?? {}));
   if (config.shareStandalone === true) allowed.add(null);
-  const features = ['read-markers', 'idempotent-stream-create', 'organize-streams', 'rename-streams', 'stream-lifecycle-v1', 'fork-streams', 'fork-from-message-v1', 'fork-at-message-v1', ...(workspace.rewindStream ? ['rewind-from-message-v1'] : []), ...(workspace.reactToMessage ? ['reactions-v1'] : []), 'timeline-outline-v1', 'turn-control-v1', 'work-list-v1', 'work-step-v1', 'order-control-v1', 'orders-list-v1', ...(workspace.hostModels ? ['session-model-v1'] : []), ...(config.shareStandalone === true ? ['standalone-chats', 'working-directory-v1', 'directory-create-v1'] : [])];
+  // Projects a connected agent created itself (action `create` below) belong to what is shared with it.
+  // Only the operator's outbound dashboard owns globally shared projects.
+  // Inbound peers remain restricted to explicit configured project mappings.
+  if (!inbound) for (const project of snapshot.projects) if (project.shared === true) allowed.add(project.id);
+  const features = ['read-markers', 'idempotent-stream-create', 'organize-streams', 'rename-streams', 'stream-lifecycle-v1', 'fork-streams', 'fork-from-message-v1', 'fork-at-message-v1', ...(workspace.rewindStream ? ['rewind-from-message-v1'] : []), ...(workspace.reactToMessage ? ['reactions-v1'] : []), 'timeline-outline-v1', 'turn-control-v1', 'work-list-v1', 'work-step-v1', 'order-control-v1', 'orders-list-v1', ...(workspace.cron ? ['cron-list-v1'] : []), ...(workspace.hostModels ? ['session-model-v1'] : []), ...(config.shareStandalone === true ? ['standalone-chats', 'working-directory-v1', 'directory-create-v1', ...(!inbound ? ['project-create-v1'] : [])] : [])];
   const stream = id => { const value = workspace.stream(owner, id); if (!allowed.has(value.projectId)) throw deny(); return value; };
   if (capability === 'projects') {
     if (input.action === 'resolve') {
@@ -32,6 +36,16 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
       return { projectId: typeof projectId === 'string' && allowed.has(projectId) ? projectId : null, features };
     }
     if (input.action === 'list') return { projects: snapshot.projects.filter(project => allowed.has(project.id)) };
+    // New project (neutral feature `project-create-v1`): the folder must lie inside the roots this agent offers anyway for new chats
+    // (the workspace refuses anything else); the project is shared with the asking peer. Same key, same project.
+    if (input.action === 'create' && config.shareStandalone === true && !inbound) {
+      if (typeof input.title !== 'string' || !input.title.trim() || input.title.length > 160 || typeof input.cwd !== 'string' || !input.cwd || input.cwd.length > 1024) throw deny();
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.idempotencyKey ?? '')) throw deny();
+      try {
+        const { id, title, cwd } = await workspace.createProject(owner, { title: input.title, cwd: input.cwd, shared: true, creationKey: input.idempotencyKey });
+        return { id, title, cwd };
+      } catch (error) { if (error?.status === 400 || error?.status === 403 || error?.status === 404) return { error: 'not-allowed' }; throw error; }
+    }
     if (input.action === 'apply') {
       const project = input.project, local = config.projects?.[project?.id];
       if (typeof local !== 'string' || !Object.hasOwn(config.projects, project.id)) throw deny();
@@ -129,6 +143,13 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
       return workspace.controlOrder(owner, input.streamId, input.orderId, input.op, { peer: inbound === true });
     }
     // Model and reasoning of this chat (neutral feature `session-model-v1`): `models` lists what the agent offers (read), `model` chooses for this chat.
+    // The scheduled jobs of this chat and of the agent (neutral feature `cron-list-v1`), read-only.
+    if (input.action === 'schedule') {
+      if (!workspace.cron) throw deny();
+      const result = workspace.schedule(owner, input.streamId);
+      // A paired peer owns only its authorized chat, never the agent's jobs.
+      return inbound ? { jobs: result.jobs.filter(job => job.scope === 'chat') } : result;
+    }
     if (input.action === 'models') { if (!workspace.hostModels) throw deny(); return workspace.models(owner, input.streamId); }
     if (input.action === 'model') {
       const only = value => value === undefined || typeof value === 'string' && value.length <= 200;

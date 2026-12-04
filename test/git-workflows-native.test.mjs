@@ -15,8 +15,8 @@ test('native compatibility qualifies public Git workflow guidance before service
     t.skip('public snapshot deliberately excludes native producer');
     return;
   }
-  const guidance = '            node --test git-workflows/test.mjs';
-  assert.ok(workflow.includes(guidance), 'guidance tests are mandatory native qualification');
+  const guidance = '            node --test git-workflows/test.mjs git-workflows/*.test.mjs';
+  assert.ok(workflow.includes(guidance), 'guidance and executable workflow tests are mandatory native qualification');
   assert.ok(workflow.indexOf(guidance) < workflow.indexOf('node --test workspace/test/'));
   assert.match(workflow, /node --import tsx --test --test-concurrency=4 test\/\*\.test\.ts/);
 });
