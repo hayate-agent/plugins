@@ -119,14 +119,14 @@ test('a Hayate agent never announces itself as a PI host: it keeps its own worki
 
 test('neutral protocol: a Hayate agent offers folders and turn control without exposing its harness', async () => {
   const calls = [];
-  const ws = { ...workspace, files: { roots: () => ['/work'], browse: async path => ({ directory: path, parent: '/work', entries: [] }) },
+  const ws = { ...workspace, cwd: '/agent/base', files: { roots: () => ['/work'], browse: async path => ({ directory: path, parent: '/work', entries: [] }) },
     createStream: async (owner, input) => { calls.push(['create', input]); return { id: 'n', ...input }; },
     stopTurn: async (owner, id) => { calls.push(['stop', id]); return { stopped: true }; },
     submit: async (owner, id, message) => { calls.push(['submit', message]); return { accepted: true }; } };
   const features = (await workspaceRequest(ws, config, 'operator', 'streams', { action: 'list' })).features;
   assert.ok(features.includes('working-directory-v1') && features.includes('turn-control-v1'));
   assert.ok(!features.some(name => name.startsWith('pi-')), 'no PI marker');
-  assert.deepEqual(await workspaceRequest(ws, config, 'operator', 'streams', { action: 'directories' }), { roots: ['/work'] });
+  assert.deepEqual(await workspaceRequest(ws, config, 'operator', 'streams', { action: 'directories' }), { roots: ['/work'], defaultCwd: '/agent/base' });
   assert.equal((await workspaceRequest(ws, config, 'operator', 'streams', { action: 'directories', path: '/work/a' })).directory, '/work/a');
   await assert.rejects(workspaceRequest(ws, config, 'operator', 'streams', { action: 'directories', path: 5 }), /refused/);
   await workspaceRequest(ws, config, 'operator', 'streams', { action: 'create', projectId: null, title: 't', idempotencyKey: 'k', cwd: '/work/a' });

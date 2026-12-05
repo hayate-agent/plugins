@@ -1,6 +1,6 @@
 {
-  "contentDigest": "d3ee1d8eb920c49265af0399e03c302388de97aeb6b3cc8e89581fd620fefd8b",
-  "coreSHA": "1f1c88f9d0a8d058f9abc1972a18c16cc540f045",
+  "contentDigest": "d91ed95bee083989642b7b86e4461a9a84a6a5db46e4a5b39fcf89c98f379e04",
+  "coreSHA": "b0f6aa2b4ef24fe57a6a387466af18b541952605",
   "files": [
     {
       "mode": "100644",
@@ -85,7 +85,7 @@
     {
       "mode": "100644",
       "path": "agent-link/enroll-prompt.mjs",
-      "sha256": "77b404c56dd54d3b7f4b567dffc6c7060b496c80f4c4fd926964a46a20ae2f9f"
+      "sha256": "30ed675cd637011b144dbda383db329906ea6ffa5999c5293290f8fc1cba24bb"
     },
     {
       "mode": "100644",
@@ -100,12 +100,12 @@
     {
       "mode": "100644",
       "path": "agent-link/package-lock.json",
-      "sha256": "e14811261a6715fdab2c1130e434c7e3cff6c811ded7fcaa87cbc216c077ed3c"
+      "sha256": "8af838bd03936a031b88b5addf5fbc46f6c844bcf4de5e716a96151d64cb7d5c"
     },
     {
       "mode": "100644",
       "path": "agent-link/package.json",
-      "sha256": "da08e92f2a975259bdeafcbc6663884cddfb5b7240842ae7cc48b53c2f7c1119"
+      "sha256": "500c1345089ad509b6fe5720de6052609aa3b528aba1698196788b0d105bc584"
     },
     {
       "mode": "100644",
@@ -125,12 +125,12 @@
     {
       "mode": "100644",
       "path": "agent-link/test/dashboard-tools.test.mjs",
-      "sha256": "e2f2f9390dda10bcefe15800bc1c1167d772992e4483a36f746fdf2d21fe5400"
+      "sha256": "f4e2b1e50642b9ecd0102964273493c61464048737b85177ab65c608b70e84d5"
     },
     {
       "mode": "100644",
       "path": "agent-link/test/enroll-prompt.test.mjs",
-      "sha256": "560d29fc8e1ed9960bc610b35449e65907c53227d7f9bf24291f9b958f377c06"
+      "sha256": "b3d1f19b1cfa23113d062c9e997b6e8174f9132741378a585639e56761c03cc3"
     },
     {
       "mode": "100644",
@@ -150,7 +150,7 @@
     {
       "mode": "100644",
       "path": "agent-link/test/websocket.test.mjs",
-      "sha256": "7957771e6ff18135fc2ab34a96cb6ea23969f00f73e752dc63ae24eb46eae840"
+      "sha256": "5d7581fe7e0e6f954297043fe61e2f0844e1e148ecdf4a8b8982421f1559d6b9"
     },
     {
       "mode": "100644",
@@ -160,17 +160,17 @@
     {
       "mode": "100644",
       "path": "agent-link/websocket-client.mjs",
-      "sha256": "2041d81942d4a362841b34db6aef0f53f9ff492c55e5dbb26826b0a1c5dd8850"
+      "sha256": "1f9291575ebdedefcedf98a3c41e7592cf76cc64265205977ecc1a948f29d418"
     },
     {
       "mode": "100644",
       "path": "agent-link/websocket-relay.mjs",
-      "sha256": "4d77d81635fe62898332426c786ca876b820d14072178961b07c1af14610ba86"
+      "sha256": "fc9ae5f347bbf1d1ba6be2c0e13912cfe10b27aba64b0c26f6acba61863a34c4"
     },
     {
       "mode": "100644",
       "path": "agent-link/workspace-protocol.mjs",
-      "sha256": "7de43a238148645947f88b07dad5c061641da3fb3973c9faf9db96eb541d6459"
+      "sha256": "576e85cf3561b0c51b0acc5097af5c61dc9a5e8cd9bdf783fd0aa32a14579834"
     },
     {
       "mode": "100644",
@@ -211,6 +211,426 @@
       "mode": "100644",
       "path": "browser-bridge/test/screenshot.test.mjs",
       "sha256": "d9778705b0d35698a12e8f0f25bdef3b5574bba60fbdec2c615d2b2d0e49d98f"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/README.md",
+      "sha256": "b2a848ef7702cd3d6094beefed25e19a7b0b2edc1d5fb29a271d875f1b18699e"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/branch-policy.mjs",
+      "sha256": "f26b73e1e1c001864d29d67046df61cbb0c5c8399aa68bfbbd254e112616a608"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/branch-policy.test.mjs",
+      "sha256": "2e0d7ee8a0b8d76f83b11f5dbc480ab7b37b30a8f02a09196bc91f5c9f183a3a"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/child-receipt.mjs",
+      "sha256": "925ce34efa867d19ad94444e5fe2f8957ea529ea9f923a099cf4a1b2d5a5ab58"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/child-receipt.test.mjs",
+      "sha256": "ff193a9809e24fa3937c9b89a68e3659b00cf972ce646ed31666ede1a444d101"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/commit-evidence.mjs",
+      "sha256": "56d70d91a5b8da114040b210e5c5d8854fa0aaab90d6c1b357019c5a7a467858"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/commit-evidence.test.mjs",
+      "sha256": "c3380dec48cd63df066bef0c78c421b7aeb5bd429fa82be164e213af471a526c"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/commit-paths.mjs",
+      "sha256": "e66ed8854d9023f1be2f977ac02b96d1ad346408dbfde22d59f27304ad32470e"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/commit-paths.test.mjs",
+      "sha256": "29d518fa65d37aaf6bd6bc03b09aefc00356d1eae497504c913f25d563b25193"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/configured-plugin.mjs",
+      "sha256": "dfe1b94a971bdc67e0be652c6f05af377b1566ba25a81e768dd07ae75aac8986"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/context.mjs",
+      "sha256": "6bec6d6a1e900992f4edfd7e38c0f365f091265df2194a7234efc6a2570d6ba6"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/context.test.mjs",
+      "sha256": "0a068314202554a14700cc6347c84085639fddf3ad95aa9b9a37cdc014908cc8"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/decision-activation.test.mjs",
+      "sha256": "45f6cebdfdd75981e61dd59e94f4211b1a443d61fd2ed39e4b2d941a4ce7e7a2"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/decision-command.mjs",
+      "sha256": "7f1fcc6ecc2a2a46d2230d7f82de5e71a9f515d179e0ae0464dad35d151a5f34"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/decision-command.test.mjs",
+      "sha256": "ece65e9200dd1738625b60bc929102fe6af6964e79f9fc561a158ee78b510902"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/decision-preview.mjs",
+      "sha256": "a36cb4a00b49f16f918d446be26519aff4d213f7cc9839893cffdc912f100b99"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/decision-preview.test.mjs",
+      "sha256": "d515349a5c2c560762ae628d0dce1d1c93d6dc1ef633d99129e7dfd4bdca5f45"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/decision-service.mjs",
+      "sha256": "eb6038874bc4e75d766fde6c9c71fa24ce4e6e85805325a750242d2a1c3f99a6"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/decision-service.test.mjs",
+      "sha256": "0c4b7ac86e0cdbcbcc629a69daeb40afd69f6d0f53cd77ce72f762280cb5984d"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/decision-store.mjs",
+      "sha256": "a3fefac85dcbf8de472ed9b7873afd9a1f410676617194b122a0b88addc67001"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/decision-store.test.mjs",
+      "sha256": "2d205b5db17296be7db3a611073ec0d565a315d8e3e11145d77ee47d41435067"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/default-integration.test.mjs",
+      "sha256": "9aba21f4690155406dc5567b0d3aa881899df22d9acfa462a928e5945d890035"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/default-provider.mjs",
+      "sha256": "f6070c5184625661f6c660e2619a81ee81be27ee6860eca2c06d0f3c7f4f76a8"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/default-provider.test.mjs",
+      "sha256": "dfbacc95ef81b0748db093209989f167cd8ab86918c2e470d9633581c3ab7a99"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/default-validation.mjs",
+      "sha256": "369657a306c836b88dc706ff8cab2a6cc6e08e11095984a22bdcdcdde9e17757"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/default-validation.test.mjs",
+      "sha256": "675af698475e3fe07e0d908d030c6a02d2367dabbf4fa2b613bc9a82f9ffe4da"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/evidence-credentials.mjs",
+      "sha256": "4a50e78beba6fbe8de7d1a77a330250d0e2fcccf29f86f61838a8ab64aa27b14"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/evidence-credentials.test.mjs",
+      "sha256": "78f56bd3da9dc886cb88c6b5f106f75b2791a07f7832391957b991647aa8d9d8"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/finalize.mjs",
+      "sha256": "dc8b8139d8a6e69ea1d3264fd793480a008def04268ac973c3d916288c4bf76b"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/finalize.test.mjs",
+      "sha256": "c13c00e36271b51a5d79464d167ebd3e92f24a8b09ea049faa09cd5bea5f7d8d"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/git-config-guard.mjs",
+      "sha256": "024f396c978af45fcf1ca200b56179eab5d53916b28380add0a57d44112dbdd8"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/git-config-guard.test.mjs",
+      "sha256": "4cf5f4eaf5a3ae4e41c817a453c71d0399398a5c93ba122faa42593908c2b2d8"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/host-adaptation.test.mjs",
+      "sha256": "09b8d2aa24c311ca41a54dbd3057a81552074718306e86c7986687d9039e9b6a"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/index.mjs",
+      "sha256": "32aaee0af50654c75b198f3a7ad4369d64f3066911fcc3b5e0580cb73e39b921"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/index.test.mjs",
+      "sha256": "2262d3fc98cc77f8487c907faff3a14e6e29af67bca18d41cc5b8bca02252a51"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/inspect.mjs",
+      "sha256": "9e1e001d1ba0f3a85fa455148ed07b36ff02012cfc671dd98bea97b05d644fc8"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/inspect.test.mjs",
+      "sha256": "ee31cdfae2a6f2522509a60176ac71f66032ae730d5517908ef5d1f133ebeaa6"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/new-branch-flow.test.mjs",
+      "sha256": "25f22ac9ba4660db9b1e5128f7cc318018730812df82f7fc5c76f0163125a955"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/pi-child-guard.mjs",
+      "sha256": "64eb88fba7a712f5ef7b495277dda0ccd3e85957cfbb07186ac0f42215f65bcf"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/pi-child-guard.test.mjs",
+      "sha256": "7daa95f0dfb98eb05f38bb3754ffd748e36ef123a089fafb71405756b86341fb"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/pi-partition.test.mjs",
+      "sha256": "95c748202c0ef3713b3204fec5e5c2f58a42fdb633dda092c2b31d982b741025"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/pi-review-availability.mjs",
+      "sha256": "53c14bc3aea2580bbfae9d71456c63df74cdb8107df406c5c9bafdc695f5668c"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/pi-review-availability.test.mjs",
+      "sha256": "eb1ffcf56dce39a248e408e2acc574684868e6313a44ee2ed58cfe7ea62993a6"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/pi-review-evidence.mjs",
+      "sha256": "838edca0fb2951708066aa443e35df8fb089401e52a0f86e56cc22b435f3d954"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/pi-review-evidence.test.mjs",
+      "sha256": "71fefe0a7f2d9704f6e11dec456a5c3de55992db88a7a5a295353691e404a249"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/pi-review-fallback.test.mjs",
+      "sha256": "7eb62de382a8c5f7c690491526b311bdb7b2470900d9ac3c37bb4704ca7721f8"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/pi-reviewer.mjs",
+      "sha256": "86117a3cdaa4c289e147181c32c61d43f7caec547c1c0b8aff3f33a18a26045f"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/pi-reviewer.test.mjs",
+      "sha256": "cc67de86f35cf8222bbcc6c7f1a2ddffb5447a6227331cff863ee36872c56b30"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/prepare.mjs",
+      "sha256": "0e6e3bae3e399df77c8b68be51152da533f35a7bd7464df88a01d52bc867cf9c"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/prepare.test.mjs",
+      "sha256": "f6cb892be276d7605d0b37be1abf5bf2762f1bc6c9bab76a3d7aebba2ef863b7"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/prepared-evidence.mjs",
+      "sha256": "b720b77b59b439062ecec7576e6867d1a672b191ff9916b5d769cbd367f67d05"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/prepared-evidence.test.mjs",
+      "sha256": "9450bf37bbae4a8a7537bccef624df1eff64b42effe2edf39cd373351cd3bdc5"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/prepared-tree.mjs",
+      "sha256": "b08d5fc3b6cac17d4672357a807ea9f070f2fd93d3a716bb20890ec1da3b2891"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/prepared-tree.test.mjs",
+      "sha256": "d431d1c53b7b9210fc791ab687e7caa18ddca0a38a6c70ae8c856a16239fb3da"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/protected-branch.test.mjs",
+      "sha256": "10a0aa1b72eb1ee3cfd91499544155a91bc0dfe9193de8f7934d16116f8bfab4"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/protected-paths.mjs",
+      "sha256": "b70f58879ad68cedffd2c69fe65d79df66c1b2b27b4403c4a28a333569210e99"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/protected-paths.test.mjs",
+      "sha256": "d14c0dad9cf5ab4944414b65542e2dbac0773826ae6553be002de7a8fafa1b03"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/provider-plugin.mjs",
+      "sha256": "166d2e99fd74e91a8a7f008df2cbed9a11f73006f6fa3f424e16d54a24a9eedf"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/provider-plugin.test.mjs",
+      "sha256": "47fcc5951b9d9e363a38928b823c052ad836a46ae774ed1acdb745cc5d473332"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/provider-workflow.test.mjs",
+      "sha256": "7868d2e03a0fc8fe32c8e81d09d499192a4049f8f9eebb03fe65f6aea1404d13"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/provider.mjs",
+      "sha256": "6abbb9115466d40f1fcb21c29852683db0ad766b771219eb6e191b1476a6ba44"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/provider.test.mjs",
+      "sha256": "756922ecc717b6f70e0d0fb4f21cbd29362d0d2db5991e55cc88746f939e2d3f"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/push-review.mjs",
+      "sha256": "16b6383f1723a2734240038b9dcba887547a7afad1f365cb13f81399c047e37d"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/push-review.test.mjs",
+      "sha256": "c33336831d0c3344e3d6ca078afc989c66c5292860c693c70a3d7869e81fd206"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/review.mjs",
+      "sha256": "1e620c44297635565f736fa7ff34f9a2dabf7aa2709acc00bfada058b08d707b"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/review.test.mjs",
+      "sha256": "6c875265cfbfc0b5d921d4b9e96e077fd5d21e0a5ed0dfc17021f7701b64f379"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/reviewer-adapter.mjs",
+      "sha256": "982e0efd554106da60f3fff71758a6e530f24f919955969dc6ed2738bb463db3"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/reviewer-adapter.test.mjs",
+      "sha256": "f1eaa741ff991678c69311107388e1977daa896e9fb89be229f8d10899003cbf"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/reviewer-process.mjs",
+      "sha256": "b27683fed6eb36e42798cf0f5b748f05b396ab55f2aea23c589087300fad271d"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/reviewer-process.test.mjs",
+      "sha256": "c7933a4eca62b1f11681fdba6508878085e0973b64e8a647cc602d898dfccea0"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/selection.mjs",
+      "sha256": "415c49c41c0cbde710f0764aa147fea828e816cca9482c9e8af04e585f125c93"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/selection.test.mjs",
+      "sha256": "d0298ed908065cb147697aad9635bed704698dfe19632c635cc75feea8b9e4b7"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/target.mjs",
+      "sha256": "5fea2aef0b2a6ce6f753887c801eb37526163c822767b54834393a92a76f1841"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/target.test.mjs",
+      "sha256": "c6923ac109d9c965ec09b90819aee2f6415e196e7b6d93efdef363d83cd25d30"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/validation.mjs",
+      "sha256": "111855aa1dde4b48980c72b428b70824db16b2bc1c7b83dbc31a0df63ec6928d"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/validation.test.mjs",
+      "sha256": "eca5296be23258e214bf4efcad20b99aef95c17aa30fb5e3c8023e681ce2db73"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/verify-commit.mjs",
+      "sha256": "464ddcf18257d6003775fbdd548aeae577459bacbfa30aba7696af417ffe78b5"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/verify-commit.test.mjs",
+      "sha256": "03cc661391d6bb7773b80cc826e12711d302628b48678160b3872736e56af022"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/verify-staged.mjs",
+      "sha256": "4a60e8ec5085e10164baf6cc03ab3def89b81af73c3415c6be3f00d5f42bc954"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/verify-staged.test.mjs",
+      "sha256": "0cd3259369c8752151d126e9bc31804ec6179e0f71a00372cee5365b9df94017"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/workflow.mjs",
+      "sha256": "84171d0d0dd705c3490efa29a5895580b5155f17496cb02ee1bd5df96fcacc2a"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/workflow.test.mjs",
+      "sha256": "f6c8cd6a8fd0de55049dd96df8dc303c4a353509f9eceee654eb890664540088"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/worktree-evidence.mjs",
+      "sha256": "a53477d0b1fdc44baacc7f8796b35088e898c9a4d7acbef86d624bc8a1a55045"
+    },
+    {
+      "mode": "100644",
+      "path": "commit-and-push/worktree-evidence.test.mjs",
+      "sha256": "acff37de540212c9ba05d5c89cf9fd72efcad4db640291f642cc438284084f82"
     },
     {
       "mode": "100644",
@@ -280,7 +700,7 @@
     {
       "mode": "100644",
       "path": "dashboard-api/relay-errors.mjs",
-      "sha256": "a088d0e03769b5febfb046eaa0b5a936602bb56b834620109c70d51fc8b72692"
+      "sha256": "7a3ae0028b8f83acf8f31c96984cadc87a4b7d8f7d7007fd24165f977e35e5e9"
     },
     {
       "mode": "100644",
@@ -291,6 +711,11 @@
       "mode": "100644",
       "path": "dashboard-api/stream-cache.mjs",
       "sha256": "2c8c066e4396425e3e10a42cc66bdfa81dc992442d05ecbdcc75dc97db92a3ab"
+    },
+    {
+      "mode": "100644",
+      "path": "dashboard-api/test/agent-parity.test.mjs",
+      "sha256": "012428edefc7c9c46542faf5fdafb348b879c4eef07368b43db0b966a74c8eca"
     },
     {
       "mode": "100644",
@@ -400,7 +825,7 @@
     {
       "mode": "100644",
       "path": "dashboard-api/test/relay-errors.test.mjs",
-      "sha256": "1a753509f999204a4b95846b3f8d0827a7eab82245ce4840ceb82c50486953ab"
+      "sha256": "4bae9cc94c0c08f2148dacb4dec0a862b6e709671ffe9daca35f73df8f183a22"
     },
     {
       "mode": "100644",
@@ -455,7 +880,7 @@
     {
       "mode": "100644",
       "path": "dashboard-api/workspace-http.mjs",
-      "sha256": "51955a8e1d6f185c9d1c307b7f320eda8d9389980750213151be3a4acb351679"
+      "sha256": "8ed2ca9ec56f486ef8261a2c8b98c79a185f416b370de3f23c7267b3b43a6356"
     },
     {
       "mode": "100644",
@@ -465,7 +890,7 @@
     {
       "mode": "100644",
       "path": "docs/agent-link-websocket.md",
-      "sha256": "00b2822ca9c576bf5188e680db190edd41fe7c0af5e563f0094afaf92f09933c"
+      "sha256": "4c038f423dfe5fd86f145c0ab5915a40a8dab62053d694d07abf75e047942aad"
     },
     {
       "mode": "100644",
@@ -516,6 +941,11 @@
       "mode": "100644",
       "path": "docs/recovery-diagnostic-investigation.md",
       "sha256": "71bb72d8d0143d425de9f7212d473a38657824891650a4f603b2b69849cacf41"
+    },
+    {
+      "mode": "100644",
+      "path": "docs/session-query-integration.md",
+      "sha256": "257ef30b422789f6435b62402cfb5f3e46926622889a243112d55c40640796af"
     },
     {
       "mode": "100644",
@@ -675,7 +1105,7 @@
     {
       "mode": "100644",
       "path": "git-workflows/skills/hayate-commit-and-push/SKILL.md",
-      "sha256": "f3fa205de83271b42dec093c34255867ee30f392a9529eaee7c348657b4c5031"
+      "sha256": "c7ad6bb935d68752092184bf35d185d2801d85c4c6951c0bf662b284c38edb0f"
     },
     {
       "mode": "100644",
@@ -690,7 +1120,7 @@
     {
       "mode": "100644",
       "path": "git-workflows/test.mjs",
-      "sha256": "68efc6949bfbac1c38a6b3238d43a7c75812cfc0922d58e04a7e5ffc1cba8d6c"
+      "sha256": "e1681014cbe37ef4086319a986b772917ce43a29b8f0188a40d28643b684e2c3"
     },
     {
       "mode": "100644",
@@ -750,7 +1180,7 @@
     {
       "mode": "100644",
       "path": "manifest.json",
-      "sha256": "5bd6656e152c4aef9ee1f641df0d9653526abe7fa90ed87a65f74958461747c7"
+      "sha256": "9a31f162f6ca11a2069c56710f7b7953521055e4041124acca51d2d3f4777be8"
     },
     {
       "mode": "100644",
@@ -1084,6 +1514,16 @@
     },
     {
       "mode": "100644",
+      "path": "src/session-query-plugin.ts",
+      "sha256": "dce91d90b0e75f015e19460419febfe71a43058a8dcc2fa9e16024576f8f2586"
+    },
+    {
+      "mode": "100644",
+      "path": "src/session-query-worker.py",
+      "sha256": "c5b363256e089d7f3fd476a937c38b95ca04215c043693f89dc239fa54bd4e22"
+    },
+    {
+      "mode": "100644",
       "path": "src/slack-files.mjs",
       "sha256": "ef191eb073e150dd482ab33e4e57eb296265f53002780f439f4a38f1ebb3b84b"
     },
@@ -1215,7 +1655,7 @@
     {
       "mode": "100644",
       "path": "test/git-workflows-native.test.mjs",
-      "sha256": "bc60f5d9d3b692c2fac15f6e5afedf54d17247ec239b9e57a863614c3e244d6e"
+      "sha256": "f7ed4976a3aab9eb33285cacc5a11a72a695e45ec4c2a82035849a20dcfe57e8"
     },
     {
       "mode": "100644",
@@ -1515,7 +1955,7 @@
     {
       "mode": "100644",
       "path": "workspace/dashboard-tools-setting.mjs",
-      "sha256": "a2df604f443cf726aa5aa9058b4ad336cd7faf78a73311a254c4438a0184a567"
+      "sha256": "b001da97cc1341f33d6b245f4efe461c9de9c5ca5e2444ff85358d454eefc1ce"
     },
     {
       "mode": "100644",
@@ -1530,7 +1970,7 @@
     {
       "mode": "100644",
       "path": "workspace/index.mjs",
-      "sha256": "43783321e321fe4557b81e9ef761e150f8bd16ef7135739cb4cd9ca8a62f1ea7"
+      "sha256": "0fc2635b540fdc8fd8c4300d52425926f6f95c7a9d2ae11cad013a2b9d0c1915"
     },
     {
       "mode": "100644",
@@ -1545,7 +1985,7 @@
     {
       "mode": "100644",
       "path": "workspace/openui-guide.mjs",
-      "sha256": "efac21c37f6094b933d8040aee23b2a3768ead66772518213b6d6dc91a00ec7c"
+      "sha256": "a86024869d8e4c6cb94594f463d10fd896483b9a5522b2ba4d830f2e6885a964"
     },
     {
       "mode": "100644",
@@ -1560,7 +2000,12 @@
     {
       "mode": "100644",
       "path": "workspace/service.mjs",
-      "sha256": "8c0983a9ac56a7ca1b630fcebbb39f1d767f0114e50c5c6107522803d15e7502"
+      "sha256": "083a0a1d98265ddfd5aa42eea2f1d476b06399de7b8d67106197eaa587d7c125"
+    },
+    {
+      "mode": "100644",
+      "path": "workspace/test/agent-lifecycle.test.mjs",
+      "sha256": "41f5d4ab8ba26dd5a755de1aa52798af83894bf018cde5cfad7b79eb25d796e7"
     },
     {
       "mode": "100644",
@@ -1650,7 +2095,7 @@
     {
       "mode": "100644",
       "path": "workspace/test/session-model.test.mjs",
-      "sha256": "f02ba6a51d55c56e21b2cdf33d45c0a64daf455796aa4ffa40f8455b61ce988c"
+      "sha256": "53f9d34c8a204d22b752a15c2fe6a2ab99fcab4d9f607c7d94126dde129af37a"
     },
     {
       "mode": "100644",
@@ -1670,5 +2115,5 @@
   ],
   "historyPolicy": "fresh snapshot; no private source ancestry or author metadata",
   "schema": 1,
-  "sourceSHA": "708647043b3a478c42a041719904bb1c34473ef5"
+  "sourceSHA": "c219b958de7608aa3209677ee56d6281b933f487"
 }

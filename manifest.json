@@ -31,6 +31,8 @@
     "reloadable-tools-plugin.ts",
     "review-plugin.ts",
     "session-observer-plugin.ts",
+    "session-query-plugin.ts",
+    "session-query-worker.py",
     "subagent-plugin.ts",
     "wasm-tools-plugin.ts"
   ],

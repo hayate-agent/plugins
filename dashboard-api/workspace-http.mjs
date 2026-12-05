@@ -1,14 +1,15 @@
 import { describeAgentFailure } from './relay-errors.mjs';
-import { dashboardToolsRequest } from '../agent-link/workspace-protocol.mjs';
+import { dashboardToolsRequest, workspaceRequest } from '../agent-link/workspace-protocol.mjs';
 import { AGENT_TYPES } from '../agent-link/enroll-prompt.mjs';
 /** HTTP projection only. Projects, files, secrets and agent registration belong
  * to independently installed backend plugins, never to the WebUI data store. */
 export function validateAgentRead(capability, input) {
-  const allowed = { projects: ['list', 'resolve'], streams: ['list', 'fork-eligibility', 'directories', 'orders'], messages: ['read', 'submission-status', 'changes', 'image-read', 'outline', 'around', 'work', 'work-step', 'models', 'schedule'], activity: ['list'] };
+  const allowed = { projects: ['list', 'resolve'], streams: ['list', 'fork-eligibility', 'directories', 'orders', 'new-chat-models'], messages: ['read', 'submission-status', 'changes', 'image-read', 'outline', 'around', 'work', 'work-step', 'models', 'schedule'], activity: ['list'] };
   if (!input || typeof input !== 'object' || Array.isArray(input) || !allowed[capability]?.includes(input.action)) {
     // Dashboard polling: listing tools, or a call the browser declares read-only (the agent enforces that claim).
     const dashboardRead = capability === 'messages' && input?.action === 'dashboard-tools' && (input.op === 'list' || input.op === 'call' && input.readOnly === true);
-    if (!dashboardRead && !(capability === 'messages' && ['pi-chats', 'sessions'].includes(input?.action) && ['list', 'preview'].includes(input.operation))) throw Object.assign(Error('Read-only agent operation required'), { status: 405 });
+    const catalogRead = capability === 'projects' && input?.action === 'catalog' && ['providers', 'organizations', 'repositories'].includes(input.operation);
+    if (!catalogRead && !dashboardRead && !(capability === 'messages' && ['pi-chats', 'sessions'].includes(input?.action) && ['list', 'preview'].includes(input.operation))) throw Object.assign(Error('Read-only agent operation required'), { status: 405 });
   }
   return { capability, input };
 }
@@ -54,13 +55,20 @@ export class WorkspaceHTTP {
   }
   /** Agent command with idempotent opId. Same ledger for the browser WebSocket
    * and the POST fallback: an operation executes at most once per principal. */
+  agentRequest(principal, agentId, capability, input) {
+    if (agentId !== 'local') return this.service('agent-hub').request(principal, agentId, capability, input);
+    if (!this.localAgent) throw Object.assign(Error('No local execution host'), { status: 409 });
+    // Same contract and owner checks as AgentLink, but no peer sharing policy: this is
+    // the authenticated operator on their own agent. This flag is never accepted from input.
+    return workspaceRequest(this.service('workspaces'), { shareStandalone: true }, principal, capability, input, { operatorLocal: true });
+  }
   command(principal, { opId, agentId, capability, input } = {}) {
     if (!OP_ID.test(opId ?? '') || !AGENT_ID.test(agentId ?? '') || typeof capability !== 'string' || capability.length > 64 || !input || typeof input !== 'object' || Array.isArray(input)) return Promise.resolve({ ok: false, status: 400, executed: false, error: 'Invalid agent command; nothing was executed' });
-    return this.ledger.run(principal, opId, { agentId, capability, input }, () => this.service('agent-hub').request(principal, agentId, capability, input));
+    return this.ledger.run(principal, opId, { agentId, capability, input }, () => this.agentRequest(principal, agentId, capability, input));
   }
   capabilities() {
     const live = this.services?.get('agent-link-relay')?.implementation?.subscribe ? 1 : null;
-    return { 'browser-live-v1': live, 'browser-stream-v1': live, 'browser-commands-v1': live && this.services?.get('agent-hub')?.version === 1 ? 1 : null, serverTime: Date.now(), ...Object.fromEntries(['workspaces', 'credentials', 'agent-hub', 'git-catalog', 'agent-link-relay', 'agent-link-outbound'].map(name => [name, this.services?.get(name)?.version ?? null])), 'local-agent': this.localAgent, 'project-creation': this.localAgent, 'local-work-v1': this.localAgent && typeof this.services?.get('workspaces')?.implementation?.work === 'function' ? 1 : null, 'local-work-step-v1': this.localAgent && typeof this.services?.get('workspaces')?.implementation?.step === 'function' ? 1 : null, ...this.#localControls() };
+    return { 'browser-live-v1': live, 'browser-stream-v1': live, 'browser-commands-v1': live && this.services?.get('agent-hub')?.version === 1 ? 1 : null, serverTime: Date.now(), ...Object.fromEntries(['workspaces', 'credentials', 'agent-hub', 'git-catalog', 'agent-link-relay', 'agent-link-outbound'].map(name => [name, this.services?.get(name)?.version ?? null])), 'local-agent': this.localAgent, 'local-agent-protocol-v1': this.localAgent ? 1 : null, 'project-creation': this.localAgent, 'local-work-v1': this.localAgent && typeof this.services?.get('workspaces')?.implementation?.work === 'function' ? 1 : null, 'local-work-step-v1': this.localAgent && typeof this.services?.get('workspaces')?.implementation?.step === 'function' ? 1 : null, ...this.#localControls() };
   }
   /** What this agent's OWN dashboard can control, announced like the neutral features a relayed agent announces: the client decides only by these. */
   #localControls() {
@@ -164,9 +172,9 @@ export class WorkspaceHTTP {
       validateAgentRead(capability, input);
       // `changes` is answered from the bounded cache when it holds the window;
       // otherwise (miss, other epoch, gap) the agent answers as before.
-      const value = capability === 'messages' && input.action === 'changes'
+      const value = agentRead[1] !== 'local' && capability === 'messages' && input.action === 'changes'
         ? await this.changes(principal, agentRead[1], input)
-        : await this.service('agent-hub').request(principal, agentRead[1], capability, input);
+        : await this.agentRequest(principal, agentRead[1], capability, input);
       if (!authorized()) throw Object.assign(Error('Authentication required'), { status: 401 });
       // HEAD currently performs the same authorized read. A push-maintained
       // revision will replace this computation, not hide periodic upstream work.
@@ -196,7 +204,7 @@ export class WorkspaceHTTP {
         else json(res, outcome.status ?? 502, { error: outcome.error, ...(outcome.executed !== undefined ? { executed: outcome.executed } : {}) });
         return true;
       }
-      try { json(res, 200, await this.service('agent-hub').request(principal, agentRequest[1], input.capability, input.input)); }
+      try { json(res, 200, await this.agentRequest(principal, agentRequest[1], input.capability, input.input)); }
       catch (error) { if (error?.status) throw error; const failure = describeAgentFailure(error); json(res, failure.status, { error: failure.error }); }
       return true;
     }

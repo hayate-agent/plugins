@@ -250,7 +250,11 @@ test('the invitation comes with a complete prompt, lives one hour, and the agent
   assert.ok(invite.prompt.includes(f.origin), 'the dashboard URL is inside the prompt');
   assert.ok(invite.prompt.includes('"Minerva"'), 'the agent name is inside the prompt');
   assert.match(invite.prompt, /plugin_agent_link_connect/, 'it names a real tool, not a slash command');
-  assert.match(invite.prompt, /agent-link\/outbound\.mjs/, 'it says which components to enable');
+  assert.ok(invite.prompt.includes(`/component install agent-link latest relay=${f.origin}`), 'the operator gets the supported component installation command for this relay');
+  assert.match(invite.prompt, /installing code is reserved to the operator/, 'the agent cannot install its own connection component');
+  assert.match(invite.prompt, /\/sudo/);
+  assert.match(invite.prompt, /\/restart/);
+  assert.doesNotMatch(invite.prompt, /agent-link-outbound\.json|agent-link\/outbound\.mjs/, 'no obsolete manual plugin configuration');
   assert.doesNotMatch(invite.prompt, /\/agent-link-outbound enroll/, 'no command the agent cannot run');
   assert.doesNotMatch(await readFile(path.join(f.centralHome, 'agent-link-relay/state.json'), 'utf8'), new RegExp(invite.code), 'the relay still stores only a hash');
   const tool = connectTool(f.client);
@@ -285,7 +289,12 @@ test('an invitation expires after its lifetime and the lifetime is bounded', asy
   const f = await fixture(t, { invitationLifetimeMs: 1000 });
   const invite = await f.relay.invite('operator', { name: 'Short' });
   assert.ok(invite.expiresAt - Date.now() <= 1000);
-  await new Promise(resolve => setTimeout(resolve, 1100));
+  // Persist expiration before attempting enrollment; a host/container clock jump
+  // must not turn a guessed 1.1-second sleep into a still-valid invitation.
+  await f.relay.store.change(data => {
+    assert.equal(data.invitations.length, 1);
+    data.invitations[0].expiresAt = Date.now() - 1;
+  });
   await assert.rejects(f.client.enroll(f.origin, invite.code), /refused|failed|Invalid/);
   assert.throws(() => new AgentRelay({ home: f.centralHome, origin: f.origin, host: '127.0.0.1', port: 1, invitationLifetimeMs: 999 }), /Invalid invitation lifetime/);
   assert.throws(() => new AgentRelay({ home: f.centralHome, origin: f.origin, host: '127.0.0.1', port: 1, invitationLifetimeMs: 86400001 }), /Invalid invitation lifetime/);
@@ -335,6 +344,15 @@ test('an operator-released configuration overlay (Core api.config) changes the r
   assert.equal(client.status().connected, false, 'no reconnect to a relay that is no longer allowed');
   assert.equal(listeners.length, 1); for (const stop of stops.reverse()) await stop(); stops.length = 0;
   assert.equal(listeners.length, 0, 'unsubscribed on stop');
+});
+
+test('the relay passes the fixed reason "limit" on (a chat limit of the agent is not "older connector"), and still drops unknown words', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(new URL('../websocket-relay.mjs', import.meta.url), 'utf8');
+  const reasons = /const REFUSAL_REASONS = new Set\(\[([^\]]*)\]\)/.exec(source)?.[1].split(',').map(item => item.trim().replace(/'/g, ''));
+  assert.ok(reasons, 'the list of refusal reasons exists');
+  for (const word of ['limit', 'conflict', 'not-found', 'too-large', 'timeout', 'unavailable', 'invalid', 'forbidden']) assert.ok(reasons.includes(word), `${word} travels on`);
+  assert.equal(reasons.includes('anything-else'), false);
 });
 
 test('a refusal names its reason end to end (not found is not "older connector"); the reason is one fixed word', async t => {

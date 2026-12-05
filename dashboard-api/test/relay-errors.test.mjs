@@ -31,6 +31,7 @@ test('an agent that names its reason is not blamed on an older connector; one wi
   assert.equal(refused('not-found').status, 404); assert.match(refused('not-found').error, /no longer has this item/); assert.doesNotMatch(refused('not-found').error, /older connector/);
   assert.equal(refused('too-large').status, 413); assert.equal(refused('invalid').status, 400); assert.equal(refused('forbidden').status, 403);
   assert.equal(refused('conflict').status, 409); assert.equal(refused('timeout').status, 504); assert.equal(refused('unavailable').status, 502);
+  assert.equal(refused('limit').status, 409); assert.match(refused('limit').error, /most chats/); assert.doesNotMatch(refused('limit').error, /conflicts with its current state|older connector/);
   assert.match(refused().error, /older connector/, 'no reason = an old connector');
   assert.match(refused('something-else').error, /older connector/, 'an unknown reason is not shown');
   for (const inherited of ['constructor', 'toString', '__proto__']) assert.match(refused(inherited).error, /older connector/, `${inherited} is no reason`);

@@ -53,7 +53,21 @@ agent connections use separate scoped credentials, never browser cookies.
 
 ## Target agent
 
-Enable `credentials/index.mjs`, `workspace/index.mjs` and
+On a Hayate agent with core `/component` support (also for read-only installations such as a
+Kubernetes ConfigMap), the operator installs everything in the agent's chat. No GitOps change is
+needed:
+
+```text
+/sudo <code>                       # only if /sudo is configured
+/component install agent-link latest relay=https://dashboard.example.org
+/restart
+```
+
+This installs the release-pinned `credentials`, `workspace` and `agent-link/outbound` plugins and
+the `agent-link-outbound.json` overlay shown below. The dashboard's enrollment prompt tells the
+operator these exact commands when the agent lacks `plugin_agent_link_connect`.
+
+Manual alternative: enable `credentials/index.mjs`, `workspace/index.mjs` and
 `agent-link/outbound.mjs`. No `agent-link/server.mjs` listener is required.
 
 `agent-link-outbound.json`:
@@ -110,8 +124,12 @@ so the dashboard has one code path for both:
 1. Centrally: **Agents → Invite outbound agent**. Choose a name and get a masked,
    single-use invitation, valid for one hour. The dialog offers **Copy prompt**: a
    complete instruction for the target agent with the dashboard URL and the code
-   already inside. Paste it into the target agent; it enables missing components,
-   calls the `plugin_agent_link_connect` tool and reports back.
+   already inside. Paste it into the target agent; it calls the
+   `plugin_agent_link_connect` tool and reports back. If the tool is missing, the
+   agent does not change its configuration itself; it tells the operator the exact
+   core commands instead: `/sudo <code>`, `/component install agent-link latest
+   relay=<dashboard-origin>`, `/restart`, then paste the prompt again. This works
+   for read-only installations (for example a Kubernetes ConfigMap) too.
 2. On the target: paste the prompt into the agent, or use **Agents → Connect this agent outbound**, or as administrator:
    `/agent-link-outbound enroll https://dashboard.example.org <invitation-code>`.
 3. Centrally: refresh incoming connections, inspect identity and permissions, then

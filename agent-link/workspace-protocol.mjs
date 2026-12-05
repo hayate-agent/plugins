@@ -20,17 +20,43 @@ export async function dashboardToolsRequest(workspace, input, { inbound = false 
 }
 
 /** Same target-owned authorization for direct HTTPS and outbound WSS. */
-export async function workspaceRequest(workspace, config, owner, capability, input, { inbound = false } = {}) {
+export async function workspaceRequest(workspace, config, owner, capability, input, { inbound = false, operatorLocal = false } = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw deny();
   const snapshot = workspace.snapshot(owner), allowed = new Set(Object.values(config.projects ?? {}));
   if (config.shareStandalone === true) allowed.add(null);
   // Projects a connected agent created itself (action `create` below) belong to what is shared with it.
   // Only the operator's outbound dashboard owns globally shared projects.
   // Inbound peers remain restricted to explicit configured project mappings.
+  if (operatorLocal && inbound) throw deny();
+  if (operatorLocal) { allowed.add(null); for (const project of snapshot.projects) allowed.add(project.id); }
   if (!inbound) for (const project of snapshot.projects) if (project.shared === true) allowed.add(project.id);
-  const features = ['read-markers', 'idempotent-stream-create', 'organize-streams', 'rename-streams', 'stream-lifecycle-v1', 'fork-streams', 'fork-from-message-v1', 'fork-at-message-v1', ...(workspace.rewindStream ? ['rewind-from-message-v1'] : []), ...(workspace.reactToMessage ? ['reactions-v1'] : []), 'timeline-outline-v1', 'turn-control-v1', 'work-list-v1', 'work-step-v1', 'order-control-v1', 'orders-list-v1', ...(workspace.cron ? ['cron-list-v1'] : []), ...(workspace.hostModels ? ['session-model-v1'] : []), ...(config.shareStandalone === true ? ['standalone-chats', 'working-directory-v1', 'directory-create-v1', ...(!inbound ? ['project-create-v1'] : [])] : [])];
+  const features = ['read-markers', 'idempotent-stream-create', 'organize-streams', 'rename-streams', 'stream-lifecycle-v1', 'fork-streams', 'fork-from-message-v1', 'fork-at-message-v1', ...(workspace.rewindStream ? ['rewind-from-message-v1'] : []), ...(workspace.reactToMessage ? ['reactions-v1'] : []), 'timeline-outline-v1', 'turn-control-v1', 'work-list-v1', 'work-step-v1', 'order-control-v1', 'orders-list-v1', ...(workspace.cron ? ['cron-list-v1'] : []), ...(workspace.hostModels ? ['session-model-v1'] : []), ...(allowed.size > 0 && typeof workspace.hostModels?.defaults === 'function' ? ['new-chat-model-v1'] : []), ...(config.shareStandalone === true ? ['standalone-chats', 'working-directory-v1', 'directory-create-v1', ...(!inbound ? ['project-create-v1', 'project-manage-v1', 'stream-settings-v1', 'stream-convert-v1', 'workspace-settings-v1', ...(workspace.gitCatalog ? ['git-catalog-v1'] : []), ...(workspace.agentHub ? ['project-sync-v1'] : [])] : [])] : [])];
   const stream = id => { const value = workspace.stream(owner, id); if (!allowed.has(value.projectId)) throw deny(); return value; };
   if (capability === 'projects') {
+    if (input.action === 'sync' && !inbound && config.shareStandalone === true && workspace.agentHub) {
+      const project = snapshot.projects.find(value => value.id === input.projectId);
+      if (!project || !allowed.has(project.id)) throw deny();
+      return { results: await workspace.agentHub.syncProject(owner, { id: project.id, title: project.title, settings: project.settings }) };
+    }
+    if (input.action === 'catalog' && !inbound && config.shareStandalone === true && workspace.gitCatalog) {
+      const catalog = workspace.gitCatalog;
+      if (input.operation === 'providers') return { providers: catalog.list() };
+      if (input.operation === 'organizations') return catalog.organizations(owner, input.provider, input.page ?? 1);
+      if (input.operation === 'repositories') return catalog.repositories(owner, input.provider, input.organization, input.page ?? 1);
+      throw deny();
+    }
+    if (input.action === 'settings' && !inbound && config.shareStandalone === true) {
+      await workspace.update(owner, 'global', null, input.settings);
+      return { updated: true };
+    }
+    if (input.action === 'update' && !inbound && config.shareStandalone === true) {
+      if (!allowed.has(input.projectId) || input.projectId === null) throw deny();
+      const patch = input.patch;
+      if (!patch || typeof patch !== 'object' || Array.isArray(patch) || Object.keys(patch).some(key => !['title', 'settings', 'archived', 'deleted', 'parentId'].includes(key))) throw deny();
+      if (patch.parentId != null && !allowed.has(patch.parentId)) throw deny();
+      await workspace.update(owner, 'project', input.projectId, patch);
+      return { updated: true };
+    }
     if (input.action === 'resolve') {
       const projectId = Object.hasOwn(config.projects ?? {}, input.projectId) ? config.projects[input.projectId] : null;
       return { projectId: typeof projectId === 'string' && allowed.has(projectId) ? projectId : null, features };
@@ -42,7 +68,8 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
       if (typeof input.title !== 'string' || !input.title.trim() || input.title.length > 160 || typeof input.cwd !== 'string' || !input.cwd || input.cwd.length > 1024) throw deny();
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.idempotencyKey ?? '')) throw deny();
       try {
-        const { id, title, cwd } = await workspace.createProject(owner, { title: input.title, cwd: input.cwd, shared: true, creationKey: input.idempotencyKey });
+        if (input.parentId != null && !allowed.has(input.parentId)) throw deny();
+        const { id, title, cwd } = await workspace.createProject(owner, { title: input.title, cwd: input.cwd, ...(input.directories !== undefined ? { directories: input.directories } : {}), ...(input.repositories !== undefined ? { repositories: input.repositories } : {}), ...(input.parentId !== undefined ? { parentId: input.parentId } : {}), shared: !operatorLocal, creationKey: input.idempotencyKey });
         return { id, title, cwd };
       } catch (error) { if (error?.status === 400 || error?.status === 403 || error?.status === 404) return { error: 'not-allowed' }; throw error; }
     }
@@ -54,7 +81,7 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
     }
   }
   if (capability === 'streams') {
-    if (input.action === 'list') return { features, streams: snapshot.streams.filter(value => allowed.has(value.projectId) && (input.projectId === undefined || value.projectId === input.projectId)) };
+    if (input.action === 'list') return { features, ...(snapshot.lifecycle ? { lifecycle: snapshot.lifecycle } : {}), ...(!inbound && config.shareStandalone === true ? { settings: snapshot.settings } : {}), streams: snapshot.streams.filter(value => allowed.has(value.projectId) && (input.projectId === undefined || value.projectId === input.projectId)) };
     // The open orders of all chats (neutral feature `orders-list-v1`), read-only, same owner scope as the stream list.
     if (input.action === 'orders') { if (!workspace.allOrders) throw deny(); const result = workspace.allOrders(owner); return { orders: result.orders.filter(item => allowed.has(snapshot.streams.find(value => value.id === item.streamId)?.projectId)), total: result.total }; }
     if (input.action === 'fork') {
@@ -65,6 +92,16 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
       if (!workspace.rewindStream) throw deny();
       stream(input.streamId);
       return workspace.rewindStream(owner, input.streamId, { idempotencyKey: input.idempotencyKey, entryId: input.entryId }, { peer: inbound === true });
+    }
+    if (input.action === 'settings' && !inbound && config.shareStandalone === true) {
+      stream(input.streamId);
+      await workspace.update(owner, 'stream', input.streamId, { settings: input.settings });
+      return { updated: true };
+    }
+    if (input.action === 'convert' && !inbound && config.shareStandalone === true) {
+      stream(input.streamId);
+      const project = await workspace.convert(owner, input.streamId, { shared: !operatorLocal });
+      return { id: project.id, title: project.title };
     }
     if (input.action === 'rename') {
       stream(input.streamId);
@@ -85,11 +122,15 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
       stream(input.streamId); if (!allowed.has(input.projectId)) throw deny();
       await workspace.update(owner, 'stream', input.streamId, { projectId: input.projectId }); return { moved: true };
     }
+    if (input.action === 'new-chat-models' && allowed.has(input.projectId ?? null) && typeof workspace.hostModels?.defaults === 'function') {
+      if (input.cwd !== undefined && (typeof input.cwd !== 'string' || input.cwd.length > 1024 || (input.cwd && input.projectId != null))) throw deny();
+      return workspace.newChatModels(owner, { projectId: input.projectId ?? null, ...(input.cwd ? { cwd: input.cwd } : {}) });
+    }
     // Folder choice for a new chat (neutral feature `working-directory-v1`): this agent keeps its own working directories and only
     // lists what the operator configured as roots. Without a choice a new chat uses the agent's own default.
     if (input.action === 'directories' && allowed.has(null)) {
       if (input.path !== undefined && (typeof input.path !== 'string' || input.path.length > 1024)) throw deny();
-      return input.path === undefined ? { roots: workspace.files.roots() } : workspace.files.browse(input.path);
+      return input.path === undefined ? { roots: workspace.files.roots(), ...(typeof workspace.cwd === 'string' && workspace.cwd ? { defaultCwd: workspace.cwd } : {}) } : workspace.files.browse(input.path);
     }
     // New folder (neutral feature `directory-create-v1`): the same roots as the listing; a refusal is an answer the dialog can show.
     if (input.action === 'make-directory' && allowed.has(null)) {
