@@ -1,6 +1,15 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
+import { readFile } from 'node:fs/promises';
 import plugin from './index.mjs';
+
+test('commit skill documents the native tool invocation without assuming availability', async () => {
+  const skill = await readFile(new URL('./skills/hayate-commit-and-push/SKILL.md', import.meta.url), 'utf8');
+  for (const token of ['plugin_commit_and_push', 'plugin_commit_and_push_inspect', 'paths', 'remote', 'ref', 'message', 'noPush: true', 'current session', 'unavailable']) {
+    assert.ok(skill.includes(token), `missing ${token}`);
+  }
+  assert.match(skill, /not a `--repo` argument/);
+});
 
 test('registered PR operations route Forgejo inputs through host validation', async () => {
   const tools = [];

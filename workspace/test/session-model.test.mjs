@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, realpath, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { Workspace } from '../service.mjs';
@@ -20,6 +20,44 @@ async function chat(t, hostModels = { list: async () => MODELS }) {
   return { workspace, stream, delivered };
 }
 const ask = (workspace, streamId, input) => workspaceRequest(workspace, { shareStandalone: true }, 'operator', 'messages', { streamId, ...input });
+
+test('new chat model defaults are live, bounded, and do not require a stream', async t => {
+  let defaults = { model: 'anthropic/claude-sonnet', thinking: 'high' };
+  const { workspace } = await chat(t, { list: async () => MODELS, defaults: () => defaults });
+  const request = () => workspaceRequest(workspace, { shareStandalone: true }, 'operator', 'streams', { action: 'new-chat-models' });
+  assert.deepEqual(await request(), { models: MODELS, current: defaults });
+  defaults = { model: 'openai/gpt-x', thinking: 'off' };
+  assert.deepEqual((await request()).current, defaults);
+  defaults = {};
+  assert.deepEqual((await request()).current, { model: null, thinking: null });
+  const features = (await workspaceRequest(workspace, { shareStandalone: true }, 'operator', 'streams', { action: 'list' })).features;
+  assert.ok(features.includes('new-chat-model-v1'));
+  const old = await chat(t, { list: async () => MODELS });
+  assert.equal((await workspaceRequest(old.workspace, { shareStandalone: true }, 'operator', 'streams', { action: 'list' })).features.includes('new-chat-model-v1'), false);
+  assert.doesNotThrow(() => validateAgentRead('streams', { action: 'new-chat-models' }));
+  await assert.rejects(() => workspaceRequest(workspace, { shareStandalone: false }, 'operator', 'streams', { action: 'new-chat-models' }));
+  const project = await workspace.createProject('operator', { title: 'Project', cwd: workspace.cwd });
+  const projectConfig = { projects: { shared: project.id }, shareStandalone: false };
+  const projectFeatures = (await workspaceRequest(workspace, projectConfig, 'operator', 'streams', { action: 'list' })).features;
+  assert.ok(projectFeatures.includes('new-chat-model-v1'));
+  assert.deepEqual((await workspaceRequest(workspace, projectConfig, 'operator', 'streams', { action: 'new-chat-models', projectId: project.id })).current, { model: null, thinking: null });
+  await assert.rejects(() => workspaceRequest(workspace, projectConfig, 'operator', 'streams', { action: 'new-chat-models', projectId: 'unshared' }));
+});
+
+test('new chat defaults use only the authorized effective creation directory', async t => {
+  const seen = [];
+  const { workspace } = await chat(t, { list: async () => MODELS, defaults: cwd => { seen.push(cwd); return {}; } });
+  const child = path.join(workspace.cwd, 'child'); await mkdir(child);
+  const project = await workspace.createProject('operator', { title: 'Project', cwd: child });
+  const config = { shareStandalone: true, projects: { shared: project.id } };
+  const request = input => workspaceRequest(workspace, config, 'operator', 'streams', { action: 'new-chat-models', ...input });
+  await request({}); await request({ cwd: child }); await request({ projectId: project.id });
+  assert.deepEqual(seen, [await realpath(workspace.cwd), await realpath(child), await realpath(child)]);
+  await assert.rejects(() => request({ cwd: os.tmpdir() }));
+  await assert.rejects(() => request({ projectId: project.id, cwd: child }));
+  await assert.rejects(() => request({ projectId: 'unshared' }));
+  assert.equal(seen.length, 3);
+});
 
 test('the agent lists its models with the reasoning levels of each, and what the chat uses now', async t => {
   const { workspace, stream } = await chat(t);

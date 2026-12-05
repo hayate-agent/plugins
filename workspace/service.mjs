@@ -215,8 +215,22 @@ export class Workspace {
     const stream = this.#stream(this.store.read(), principal, streamId);
     if (stream.legacy) throw Error('Model choice is not available for this conversation');
     const list = await this.#modelList();
-    const usage = stream.usage ?? {}, choice = stream.choice ?? {};
-    return { models: list, current: { model: choice.model ?? usage.model ?? null, thinking: choice.thinking ?? usage.thinkingLevel ?? null } };
+    const usage = stream.usage ?? {}, choice = stream.choice ?? {}, preferred = this.hostModels?.selection?.() ?? {};
+    return { models: list, current: { model: preferred.model ?? choice.model ?? usage.model ?? null, thinking: preferred.thinking ?? choice.thinking ?? usage.thinkingLevel ?? null } };
+  }
+  /** Read live defaults for a new standalone chat without creating a stream. */
+  async newChatModels(principal, input = {}) {
+    actor(principal);
+    const project = input.projectId == null ? null : this.#project(this.store.read(), principal, input.projectId);
+    if (project?.deleted || project?.archived) throw Error('Restore the project before creating a stream');
+    const wanted = input.cwd || project?.cwd;
+    const cwd = wanted ? await this.files.resolve(wanted) : await realpath(this.cwd);
+    const models = await this.#modelList();
+    const defaults = await this.hostModels.defaults(cwd);
+    return { models, current: {
+      model: typeof defaults?.model === 'string' && MODEL_REF.test(defaults.model) ? defaults.model : null,
+      thinking: LEVELS.includes(defaults?.thinking) ? defaults.thinking : null,
+    } };
   }
   async #modelList() {
     let list; try { list = await this.hostModels?.list() ?? []; } catch { list = []; }
@@ -306,13 +320,15 @@ export class Workspace {
     const projects = data.projects.filter(p => p.owner === principal).map(({ owner, ...project }) => ({ ...project,
       unread: summaries.get(project.id)?.unread ?? false,
       active: summaries.get(project.id)?.active ?? 0 }));
-    return { agent: this.agent, projects, streams, settings: Object.hasOwn(data.settings, principal) ? data.settings[principal] : {}, roots: this.files.roots() };
+    return { agent: this.agent, ...(this.lifecycle ? { lifecycle: this.lifecycle() } : {}), projects, streams, settings: Object.hasOwn(data.settings, principal) ? data.settings[principal] : {}, roots: this.files.roots() };
   }
   stream(principal, streamId) {
     const { owner, receipts, forkText, runs, ...stream } = this.#stream(this.store.read(), principal, streamId);
+    const preferred = this.hostModels?.selection?.();
+    if (preferred && !stream.legacy) stream.usage = { ...stream.usage, ...(preferred.model ? { model: preferred.model } : {}), ...(preferred.thinking ? { thinkingLevel: preferred.thinking } : {}) };
     // Image bytes never travel in a conversation: the browser sees what exists and fetches one block on demand.
     if (Array.isArray(stream.messages)) stream.messages = stream.messages.map(message => message?.attachments?.length ? { ...message, images: message.attachments.map(item => ({ mimeType: attachmentType(item.name), bytes: item.size })) } : message);
-    return { ...stream, ...this.#external(stream), unread: stream.completed > (stream.read ?? 0), activity: stream.legacy ? this.#external(stream).activity ?? null : this.#live.get(streamId) ?? null };
+    return { ...stream, ...(this.lifecycle ? { lifecycle: this.lifecycle() } : {}), ...this.#external(stream), unread: stream.completed > (stream.read ?? 0), activity: stream.legacy ? this.#external(stream).activity ?? null : this.#live.get(streamId) ?? null };
   }
   /** One bounded page of a stream, newest first cursor: `before` is the id of the oldest
    * message already held by the client. Same shape as the PI connector's page so one
@@ -409,7 +425,7 @@ export class Workspace {
     const project = { id: randomUUID(), owner: principal, title: title(input.title), parentId: input.parentId ?? null,
       cwd, directories, repositories, settings: settings(input.settings ?? {}), createdAt: Date.now(), updatedAt: Date.now(),
       // A project created by a connected agent (peer protocol): it is shared with that peer from the start; the key makes a retry idempotent.
-      ...(input.shared === true ? { shared: true } : {}), ...(input.shared === true && id(input.creationKey) ? { creationKey: input.creationKey } : {}) };
+      ...(input.shared === true ? { shared: true } : {}), ...(id(input.creationKey) ? { creationKey: input.creationKey } : {}) };
     let result = project;
     await this.store.change(data => {
       const previous = project.creationKey && data.projects.find(p => p.owner === principal && p.creationKey === project.creationKey);
@@ -654,9 +670,9 @@ export class Workspace {
       if (kind === 'project') object.updatedAt = Date.now();
     });
   }
-  async convert(principal, streamId) {
+  async convert(principal, streamId, { shared = false } = {}) {
     const stream = this.#stream(this.store.read(), principal, streamId);
-    const project = await this.createProject(principal, { title: stream.title, cwd: stream.cwd, directories: stream.directories, parentId: stream.projectId });
+    const project = await this.createProject(principal, { title: stream.title, cwd: stream.cwd, directories: stream.directories, parentId: stream.projectId, shared });
     await this.update(principal, 'stream', stream.id, { projectId: project.id });
     return project;
   }

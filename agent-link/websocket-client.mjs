@@ -106,7 +106,12 @@ export class OutboundAgentLink {
           if (!streaming || this.#socket !== socket || socket.readyState !== 1 || !this.#allowed(connection.endpoint) || !connection.capabilities.includes('messages') || !this.config.capabilities.includes('messages')) return;
           // Same target-owned scope as `workspaceRequest`: only streams of shared projects.
           const allowed = new Set(Object.values(this.config.projects ?? {})); if (this.config.shareStandalone === true) allowed.add(null);
-          try { if (!allowed.has(this.workspace.stream('operator', envelope.session).projectId)) return; } catch { return; }
+          try {
+            const projectId = this.workspace.stream('operator', envelope.session).projectId;
+            // Projects created through this operator's outbound dashboard are
+            // shared too (same scope as workspaceRequest, not just static mappings).
+            if (!allowed.has(projectId) && !this.workspace.snapshot('operator').projects.some(project => project.id === projectId && project.shared === true)) return;
+          } catch { return; }
           const text = JSON.stringify({ type: 'event', envelope });
           if (Buffer.byteLength(text) > 70000 || socket.bufferedAmount >= 500000) { if (socket.readyState === 1) socket.send(JSON.stringify({ type: 'changed', revision: String(Date.now()) })); return; }
           socket.send(text);

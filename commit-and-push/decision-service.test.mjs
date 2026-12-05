@@ -1,0 +1,41 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createDecisionStore } from './decision-store.mjs';
+import { createDecisionService } from './decision-service.mjs';
+import { registerDecisionCommand } from './decision-command.mjs';
+import { createDefaultProvider } from './default-provider.mjs';
+
+const state = { root: '/repo', fingerprint: 'a'.repeat(64), worktreeFingerprint: 'work', targetFingerprint: 'target', paths: ['a'], commitPaths: ['old'], remote: 'origin', ref: 'refs/heads/main', tree: 'b'.repeat(40) };
+
+test('operator decision gates default provider and is bound to the reviewed state', async () => {
+  const store = createDecisionStore({ nonce: () => '1'.repeat(32) });
+  let snapshot = { root: '/repo', fingerprint: 'work' };
+  const service = createDecisionService(store, {}, async () => snapshot);
+  let command;
+  registerDecisionCommand({ registerCommand: value => { command = value; } }, store);
+  const provider = createDefaultProvider({ services: { get: () => ({ version: 1, implementation: service }) } }, { review: async () => ({}), inspectSession: async () => snapshot, discoverChecks: async () => [] });
+  const { requestId } = service.requestDecision(state, { sessionKey: 's' });
+  assert.equal(await provider.authorizeControl('/repo', 's'), false);
+  assert.match(await command.run(`show ${requestId}`, { sessionKey: 's' }), /commitPaths/);
+  assert.match(await command.run(`approve ${requestId}`, { sessionKey: 'other' }), /not recorded/);
+  assert.match(await command.run(`approve ${requestId}`, { sessionKey: 's' }), /recorded/);
+  assert.equal(await provider.authorizeControl('/repo', 's'), true);
+  assert.equal(await provider.authorizePaths(snapshot, ['a'], undefined, 's', 'selected'), true);
+  assert.equal(await provider.authorizePaths(snapshot, ['old'], undefined, 's', 'selected'), false);
+  assert.equal(await provider.authorizePaths(snapshot, ['old'], undefined, 's', 'commits'), true);
+  const payload = { snapshot, target: { remote: state.remote, ref: state.ref, fingerprint: state.targetFingerprint }, tree: state.tree, fingerprint: state.fingerprint };
+  assert.equal(await provider.authorizeEvidence(payload, undefined, 's'), true);
+  assert.equal(await provider.authorizeEvidence({ ...payload, tree: 'c'.repeat(40) }, undefined, 's'), false);
+  assert.equal(await provider.authorizeEvidence({ ...payload, target: { ...payload.target, fingerprint: 'changed' } }, undefined, 's'), false);
+  assert.equal(await provider.authorizeEvidence({ ...payload, fingerprint: 'changed' }, undefined, 's'), false);
+  assert.equal(await provider.authorizeEvidence(payload, undefined, 'other'), false);
+  const abort = new AbortController();
+  abort.abort();
+  assert.equal(await provider.authorizeControl('/repo', 's', abort.signal), false);
+  assert.equal(await provider.authorizePaths(snapshot, ['a'], abort.signal, 's', 'selected'), false);
+  assert.equal(await provider.authorizeEvidence(payload, abort.signal, 's'), false);
+  snapshot = { ...snapshot, fingerprint: 'changed' };
+  assert.equal(await provider.authorizeControl('/repo', 's'), false);
+  await command.run('revoke', { sessionKey: 's' });
+  assert.equal(await provider.authorizeEvidence(payload, undefined, 's'), false);
+});

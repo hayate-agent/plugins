@@ -27,6 +27,12 @@ export default {
     workspace.cron = api.cron;
     // The usable models with their reasoning levels, read-only (model picker); absent on a Core that does not offer them.
     workspace.hostModels = api.models;
+    const lifecycle = api.services.get('agent-lifecycle');
+    if (lifecycle?.version === 1 && typeof lifecycle.implementation.snapshot === 'function') workspace.lifecycle = () => lifecycle.implementation.snapshot();
+    // Resolve lazily: plugin activation order must not decide whether the same
+    // operator sees their configured repository catalog locally or over AgentLink.
+    Object.defineProperty(workspace, 'gitCatalog', { get: () => api.services.get('git-catalog')?.implementation });
+    Object.defineProperty(workspace, 'agentHub', { get: () => api.services.get('agent-hub')?.implementation });
     workspace.dashboardTools = dashboard.host; workspace.dashboardToolsMode = dashboard.mode; workspace.dashboardToolsExplicit = dashboard.explicit;
     await workspace.open();
     api.onStop(() => workspace.stop());

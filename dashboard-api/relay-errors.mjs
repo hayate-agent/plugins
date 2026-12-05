@@ -15,6 +15,7 @@ const REFUSED = {
   'too-large': [413, 'The answer is too large to send through the relay.'],
   invalid: [400, 'The agent rejected the request as invalid.'],
   forbidden: [403, 'The agent does not allow this.'],
+  limit: [409, 'This agent already runs the most chats it may have at once. Close one it no longer needs, then try again.'],
   conflict: [409, 'The agent refused: this conflicts with its current state.'],
   timeout: [504, 'The agent took too long to read it; try again.'],
   unavailable: [502, 'The agent could not read it right now; try again in a moment.'],
