@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, chmod, rm, readFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, chmod, rm, readFile, realpath } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createServer } from 'node:net';
@@ -11,7 +11,8 @@ import { LocalVault } from '../../credentials/vault.mjs';
 import { Workspace } from '../../workspace/service.mjs';
 
 export async function setup(t) {
-  const home = await mkdtemp(path.join(os.tmpdir(), 'hayate-peers-'));
+  // Real path: on macOS os.tmpdir() is a /var -> /private/var symlink and the product reports resolved paths.
+  const home = await realpath(await mkdtemp(path.join(os.tmpdir(), 'hayate-peers-')));
   const targetHome = path.join(home, 'target'), centralHome = path.join(home, 'central'); await mkdir(targetHome); await mkdir(centralHome);
   const keyFile = path.join(home, 'key.pem'), certFile = path.join(home, 'cert.pem');
   await promisify(execFile)('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', keyFile, '-out', certFile, '-days', '1', '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1']); await chmod(keyFile, 0o600);

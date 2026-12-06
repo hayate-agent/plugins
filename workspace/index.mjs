@@ -2,7 +2,6 @@ import { readFile } from 'node:fs/promises';
 import { dashboardToolsSetting } from './dashboard-tools-setting.mjs';
 import path from 'node:path';
 import { Workspace } from './service.mjs';
-import { loadDecoder } from './media-decode.mjs';
 export { Workspace };
 
 /** Headless agent overlay. WebUI, TUI and messaging are consumers of the same service. */
@@ -17,7 +16,7 @@ export default {
     if (config.roots !== undefined && (!Array.isArray(config.roots) || config.roots.some(p => typeof p !== 'string' || !path.isAbsolute(p)))) throw Error('workspace.json roots must be absolute directories');
     const workspace = new Workspace({ home: api.home, cwd: api.cwd, agent: api.agent, roots: config.roots, executionContexts: api.executionContexts });
     // Uploads need the Core attachment channel and the optional pixel decoder.
-    workspace.imageUploads = api.channelAttachments === 1 && Boolean(await loadDecoder());
+    workspace.imageUploads = api.channelAttachments === 1;
     // Tools for generated dashboards (MCP servers of this agent); absent on a Core that does not offer them.
     // On for every agent by default; workspace.json "dashboardTools": "read" | "off" narrows it (see dashboard-tools-setting.mjs).
     const dashboard = dashboardToolsSetting(config, api.mcpTools);
