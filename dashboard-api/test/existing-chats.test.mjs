@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, rm, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
@@ -8,7 +8,7 @@ import { Workspace } from '../../workspace/service.mjs';
 import { WebUIChannel } from '../index.mjs';
 
 test('existing chats appear in projects and keep original host session key, transcript and retry identity', async t => {
-  const home = await mkdtemp(path.join(os.tmpdir(), 'existing-chats-')); const id = randomUUID();
+  const home = await realpath(await mkdtemp(path.join(os.tmpdir(), 'existing-chats-'))); const id = randomUUID();
   await mkdir(path.join(home, 'webui'));
   await writeFile(path.join(home, 'webui/conversations.json'), JSON.stringify({ version: 1, chats: [{ id, title: 'Retained conversation', updatedAt: 1, messages: [{ id: randomUUID(), role: 'user', text: 'Old request' }, { id: randomUUID(), role: 'assistant', text: 'Old answer' }] }] }));
   const bindings = new Map();
