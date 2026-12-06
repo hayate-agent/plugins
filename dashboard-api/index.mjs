@@ -25,8 +25,16 @@ export default {
   async create(context) {
     const port = Number(process.env.HAYATE_WEBUI_PORT ?? 3210);
     let network;
-    try { network = JSON.parse(await readFile(path.join(context.home, 'webui-network.json'), 'utf8')); }
-    catch (error) { if (error.code !== 'ENOENT') throw error; }
+    const file = path.join(context.home, 'webui-network.json');
+    try {
+      // An empty file (a leftover from an old installation) means no network configuration, like a missing one.
+      const text = await readFile(file, 'utf8');
+      if (text.trim()) network = JSON.parse(text);
+    } catch (error) {
+      if (error.code === 'ENOENT') { /* loopback without TLS */ }
+      else if (error instanceof SyntaxError) throw Error(`Invalid ${file}: ${error.message}`, { cause: error });
+      else throw error;
+    }
     return { channel: new WebUIChannel({ home: context.home, agent: context.agent, port, services: context.services, network }) };
   },
 };

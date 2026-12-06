@@ -26,6 +26,15 @@ test('factory is inert and exposes native gateway + optional settings plugin', a
   assert.equal(instance.channel.name, 'webui'); assert.equal(instance.channel.url, undefined);
   assert.equal(typeof gateway.activate, 'function');
 });
+test('an empty webui-network.json (old leftover) means no network configuration instead of crashing startup', async t => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'hayate-webui-network-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await writeFile(path.join(home, 'webui-network.json'), '');
+  const instance = await gateway.create({ home, agent: 'Test' });
+  assert.equal(instance.channel.name, 'webui');
+  await writeFile(path.join(home, 'webui-network.json'), '{ not json');
+  await assert.rejects(gateway.create({ home, agent: 'Test' }), /webui-network\.json/, 'a damaged file still fails, naming the file');
+});
 test('native ingress fixes routing and sender, preserves retry identity and Unicode', async t => {
   const received = [];
   const { post, chat, get } = await setup(t, async input => { received.push(input); });
