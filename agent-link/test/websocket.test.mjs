@@ -10,6 +10,7 @@ import { CAPABILITIES } from '../workspace-protocol.mjs';
 import { WebSocket } from '../vendor/websocket.mjs';
 import outboundPlugin, { connectTool } from '../outbound.mjs';
 import { writeFile } from 'node:fs/promises';
+import { describeAgentFailure } from '../../dashboard-api/relay-errors.mjs';
 
 async function wait(fn, timeout = 5000) { const until = Date.now() + timeout; while (!fn()) { if (Date.now() > until) throw Error('Condition did not become true'); await new Promise(resolve => setTimeout(resolve, 15)); } }
 async function fixture(t, options = {}, clientOptions = {}) {
@@ -55,6 +56,88 @@ test('outbound WSS works with no target listener, requires manual approval and k
   assert.doesNotMatch(await readFile(path.join(f.centralHome, 'agent-link-relay/state.json'), 'utf8'), new RegExp(invite.code));
   assert.doesNotMatch(JSON.stringify(f.relay.list('operator')), /clientDigest|hubDigest|approvalDigest|token|credential/);
   assert.doesNotMatch(JSON.stringify(f.client.status()), /credential|token/);
+});
+
+test('accepted message replay is idempotent and changed content remains a conflict', async t => {
+  const f = await fixture(t); const { agent } = await register(f);
+  const stream = await f.central.request('operator', agent.id, 'streams', { action: 'create', projectId: f.project.id, title: 'Replay', idempotencyKey: randomUUID() });
+  let deliveries = 0;
+  await f.workspace.channel.start(async () => { deliveries++; });
+  const message = { action: 'send', streamId: stream.id, id: randomUUID(), text: 'original' };
+  assert.deepEqual(await f.central.request('operator', agent.id, 'messages', message), { accepted: true, id: message.id });
+  assert.deepEqual(await f.central.request('operator', agent.id, 'messages', message), { accepted: true, id: message.id });
+  await assert.rejects(f.central.request('operator', agent.id, 'messages', { ...message, text: 'changed' }), error => {
+    assert.equal(error.reason, 'conflict');
+    return true;
+  });
+  await assert.rejects(f.central.request('operator', agent.id, 'messages', { ...message, text: '' }), error => {
+    assert.equal(error.reason, 'conflict');
+    return true;
+  });
+  await assert.rejects(f.central.request('operator', agent.id, 'messages', { ...message, id: randomUUID(), text: '' }), error => {
+    assert.equal(error.reason, 'not-delivered');
+    return true;
+  });
+  assert.equal(deliveries, 1);
+});
+
+test('pre-delivery rejection remains definite through workspace and outbound relay', async t => {
+  const f = await fixture(t, { heartbeatMs: 1000 }); const { agent } = await register(f);
+  const stream = await f.central.request('operator', agent.id, 'streams', { action: 'create', projectId: f.project.id, title: 'Isolated', idempotencyKey: randomUUID() });
+  const seen = [];
+  await f.workspace.channel.start(async input => { seen.push(input); throw Object.assign(Error('isolated API or literal turn'), { code: 'PRE_DELIVERY_REJECTED' }); });
+  for (const mode of ['steer', 'followUp']) {
+    const id = randomUUID();
+    await assert.rejects(f.central.request('operator', agent.id, 'messages', { action: 'send', streamId: stream.id, id, text: 'test', mode }), error => {
+      assert.equal(error.reason, 'not-delivered');
+      assert.deepEqual(describeAgentFailure(error), { status: 409, error: 'Input was not delivered.' });
+      return true;
+    });
+    assert.equal(f.workspace.stream('operator', stream.id).messages.find(m => m.id === id).accepted, false);
+  }
+  assert.deepEqual(seen.map(input => input.deliveryMode), ['steer', 'followUp']);
+  let calls = 0;
+  await f.workspace.channel.start(async () => { calls++; throw Error('unclassified failure'); });
+  await assert.rejects(f.central.request('operator', agent.id, 'messages', { action: 'send', streamId: stream.id, id: randomUUID(), text: 'test', mode: 'steer' }), error => {
+    assert.equal(error.reason, 'send-unknown');
+    assert.deepEqual(describeAgentFailure(error), { status: 502, error: 'The message may or may not have been delivered. Check the chat before sending it again.' });
+    return true;
+  });
+  assert.equal(calls, 1);
+
+  // Validation happens before the delivery callback is invoked.
+  await assert.rejects(f.central.request('operator', agent.id, 'messages', { action: 'send', streamId: stream.id, id: randomUUID(), text: '   ' }), error => {
+    assert.equal(error.reason, 'not-delivered');
+    return true;
+  });
+  assert.equal(calls, 1);
+  await f.workspace.channel.start(async () => { throw Object.assign(Error('callback failed'), { status: 403 }); });
+  await assert.rejects(f.central.request('operator', agent.id, 'messages', { action: 'send', streamId: stream.id, id: randomUUID(), text: 'test' }), error => {
+    assert.equal(error.reason, 'send-unknown');
+    return true;
+  });
+
+  // Delivery succeeds, then the accepted-state write fails with a refusal-like status.
+  const change = f.workspace.store.change.bind(f.workspace.store);
+  let delivered = 0;
+  await f.workspace.channel.start(async () => {
+    delivered++;
+    f.workspace.store.change = async () => { throw Object.assign(Error('write failed'), { status: 409 }); };
+  });
+  try {
+    await assert.rejects(f.central.request('operator', agent.id, 'messages', { action: 'send', streamId: stream.id, id: randomUUID(), text: 'test' }), error => {
+      assert.equal(error.reason, 'send-unknown');
+      assert.deepEqual(describeAgentFailure(error), { status: 502, error: 'The message may or may not have been delivered. Check the chat before sending it again.' });
+      return true;
+    });
+    assert.equal(delivered, 1);
+  } finally { f.workspace.store.change = change; }
+  f.workspace.page = () => { throw Error('unclassified read failure'); };
+  await assert.rejects(f.central.request('operator', agent.id, 'messages', { action: 'read', streamId: stream.id }), error => {
+    assert.equal(error.reason, 'unavailable');
+    assert.deepEqual(describeAgentFailure(error), { status: 502, error: 'The agent could not read it right now; try again in a moment.' });
+    return true;
+  });
 });
 
 test('image-read crosses the outbound WSS relay in bounded chunks and is refused for other streams', async t => {

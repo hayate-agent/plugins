@@ -25,7 +25,12 @@ export class HayateAdapter {
         res.on('data', chunk => { size += chunk.length; if (size > 1000000) res.destroy(Error('Peer response exceeds transport limit')); else chunks.push(chunk); });
         res.on('error', () => reject(Error('Peer response interrupted; reconcile before retry')));
         res.on('end', () => {
-          if (res.statusCode !== 200) { reject(Error('Peer request refused; reconcile before retry')); return; }
+          if (res.statusCode !== 200) {
+            let response; try { response = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch {}
+            if (res.statusCode === 409 && response?.reason === 'not-delivered') reject(Object.assign(Error('Input was not delivered.'), { status: 409, code: 'PRE_DELIVERY_REJECTED' }));
+            else reject(Error('Peer request refused; reconcile before retry'));
+            return;
+          }
           try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { reject(Error('Invalid peer response')); }
         });
       });

@@ -11,6 +11,8 @@ const KNOWN = [
 ];
 // Why an agent refused (it names the reason itself): only an agent that gives none is blamed on an older connector.
 const REFUSED = {
+  'not-delivered': [409, 'Input was not delivered.'],
+  'send-unknown': [502, 'The message may or may not have been delivered. Check the chat before sending it again.'],
   'not-found': [404, 'The agent no longer has this item (a message, image or chat that was removed or never saved).'],
   'too-large': [413, 'The answer is too large to send through the relay.'],
   invalid: [400, 'The agent rejected the request as invalid.'],

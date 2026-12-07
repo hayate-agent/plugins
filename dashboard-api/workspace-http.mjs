@@ -4,7 +4,7 @@ import { AGENT_TYPES } from '../agent-link/enroll-prompt.mjs';
 /** HTTP projection only. Projects, files, secrets and agent registration belong
  * to independently installed backend plugins, never to the WebUI data store. */
 export function validateAgentRead(capability, input) {
-  const allowed = { projects: ['list', 'resolve'], streams: ['list', 'fork-eligibility', 'directories', 'orders', 'new-chat-models'], messages: ['read', 'submission-status', 'changes', 'image-read', 'outline', 'around', 'work', 'work-step', 'models', 'schedule'], activity: ['list'] };
+  const allowed = { projects: ['list', 'resolve'], streams: ['list', 'fork-eligibility', 'directories', 'orders', 'new-chat-models', 'external-mcp-orders', 'external-mcp-tools'], messages: ['read', 'submission-status', 'changes', 'image-read', 'outline', 'around', 'work', 'work-step', 'models', 'schedule'], activity: ['list'] };
   if (!input || typeof input !== 'object' || Array.isArray(input) || !allowed[capability]?.includes(input.action)) {
     // Dashboard polling: listing tools, or a call the browser declares read-only (the agent enforces that claim).
     const dashboardRead = capability === 'messages' && input?.action === 'dashboard-tools' && (input.op === 'list' || input.op === 'call' && input.readOnly === true);
@@ -74,7 +74,7 @@ export class WorkspaceHTTP {
   #localControls() {
     const impl = this.localAgent ? this.services?.get('workspaces')?.implementation : undefined;
     const has = (...names) => impl && names.every(name => typeof impl[name] === 'function') ? 1 : null;
-    return { 'local-orders-v1': has('allOrders'), 'local-order-control-v1': has('controlOrder'), 'local-turn-control-v1': has('stopTurn'), 'local-model-v1': has('models', 'chooseModel') && impl.hostModels ? 1 : null, 'local-message-actions-v1': has('rewindStream'), 'local-reactions-v1': has('reactToMessage') };
+    return { 'local-mcp-oauth-v1': impl?.mcpOAuth ? 1 : null, 'local-delivery-mode-v1': has('submit') && impl.deliveryModes ? 1 : null, 'local-orders-v1': has('allOrders'), 'local-order-control-v1': has('controlOrder'), 'local-turn-control-v1': has('stopTurn'), 'local-model-v1': has('models', 'chooseModel') && impl.hostModels ? 1 : null, 'local-message-actions-v1': has('rewindStream'), 'local-reactions-v1': has('reactToMessage') };
   }
   service(name) {
     const value = this.services?.get(name);

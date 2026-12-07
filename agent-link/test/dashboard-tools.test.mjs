@@ -136,5 +136,7 @@ test('neutral protocol: a Hayate agent offers folders and turn control without e
   assert.deepEqual(await workspaceRequest(ws, config, 'operator', 'messages', { action: 'stop', streamId: 's' }), { stopped: true });
   await workspaceRequest(ws, config, 'operator', 'messages', { action: 'send', streamId: 's', id: 'i', text: 'x', mode: 'steer' });
   assert.equal(calls.at(-1)[1].mode, 'steer');
+  assert.deepEqual(await workspaceRequest(ws, config, 'operator', 'messages', { action: 'send', streamId: 's', id: 'idle-id', text: 'idle text', mode: 'idle' }), { accepted: true });
+  assert.deepEqual(calls.at(-1), ['submit', { id: 'idle-id', text: 'idle text', mode: 'idle' }]);
   await assert.rejects(workspaceRequest(ws, config, 'operator', 'messages', { action: 'send', streamId: 's', id: 'i', text: 'x', mode: 'rm -rf' }), /refused/);
 });

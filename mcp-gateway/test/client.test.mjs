@@ -13,16 +13,17 @@ import { fakeProvider } from '../../shared/test/oidc-provider.mjs';
 async function fixture(t) {
   const idp = await fakeProvider(); t.after(() => idp.stop());
   const home = await mkdtemp(path.join(os.tmpdir(), 'mcp-client-')); t.after(() => rm(home, { recursive: true, force: true }));
-  const store = new Store(path.join(home, 'orders.json'), { version: 1, orders: [], submissions: {} }); await store.load();
+  const store = new Store(path.join(home, 'orders.json'), { version: 1, orders: [] }); await store.load();
   const gateway = new McpGateway({ config: { listen: { port: 0 }, resource: 'http://127.0.0.1/mcp', oauth: { issuer: idp.issuer, audience: 'hayate-mcp', scopes: ['hayate:orders'] },
     clients: [{ id: 'codex', match: { clientIds: ['hayate-mcp-codex'] } }] }, store });
   const channel = gateway.channel(); const delivered = [];
   await channel.start(async message => { delivered.push(message); }, { cancel: async () => 'queued' });
   t.after(() => channel.stop());
+  idp.discovery = { issuer: idp.issuer, jwks_uri: idp.issuer + '/certs', token_endpoint: idp.issuer + '/custom-token', token_endpoint_auth_methods_supported: ['client_secret_post'] };
   const state = { secret: 'first', grants: [], expiresIn: 300 };
   const secrets = { reads: 0, async secret(ref) { assert.equal(ref, 'openbao:kv/hayate/oidc/hayate-mcp-codex#client-secret'); this.reads++; return state.secret; } };
   const fetcher = async (url, init) => {
-    if (String(url) === idp.issuer + '/protocol/openid-connect/token') {
+    if (String(url) === idp.discovery.token_endpoint) {
       const form = new URLSearchParams(init.body.toString()); state.grants.push(Object.fromEntries(form));
       if (form.get('grant_type') !== 'client_credentials' || form.get('client_secret') !== state.validSecret) return new Response('{"error":"unauthorized_client"}', { status: 401 });
       return Response.json({ access_token: idp.token({ aud: 'hayate-mcp', azp: 'hayate-mcp-codex', scope: 'hayate:orders', ...state.claims }), expires_in: state.expiresIn, token_type: 'Bearer' });

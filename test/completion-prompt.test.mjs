@@ -96,6 +96,7 @@ const core = process.env.HARNESS_CORE_ROOT;
 test('scripted checker JSON round-trips through the real core parser', { skip: !core }, async () => {
   const { assessCompletion } = await import(pathToFileURL(path.join(core, 'src/completion-check.ts')).href);
   const { ValidatorRegistry } = await import(pathToFileURL(path.join(core, 'src/validator.ts')).href);
+  const { DONE_CONTRACT_POLICY } = await import(pathToFileURL(path.join(core, 'src/done-contract.ts')).href);
   const { legacyLLMProvider } = await import('../src/completion-validator-plugin.ts');
   const registry = new ValidatorRegistry(); registry.register(legacyLLMProvider); registry.select('legacy-llm');
   for (const action of [undefined, 'compact', 'handover', null, 'invented']) {
@@ -104,7 +105,7 @@ test('scripted checker JSON round-trips through the real core parser', { skip: !
     let checked = false;
     const result = await assessCompletion({ review: async text => {
       checked = true;
-      assert.equal(text, prompt());
+      assert.equal(text, `${DONE_CONTRACT_POLICY}\n${prompt()}`);
       return JSON.stringify(verdict);
     } }, input, reply, { task }, new AbortController().signal, undefined, now, completionPrompt, undefined, 10000, registry);
     assert.equal(checked, true);

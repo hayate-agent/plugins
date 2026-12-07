@@ -13,7 +13,7 @@ import { marked } from "marked";
 import { writeFileDurable } from "./durable.js";
 import { type Address, type Channel, type DedupPins, type Inbound, PermanentDeliveryError, type SendMeta, type TurnEvent } from "./types.js";
 import { type MatrixEvent, MatrixSyncRecovery } from "./matrix-sync.js";
-import { MatrixCrypto } from "./matrix-crypto.js";
+import type { MatrixCrypto } from "./matrix-crypto.js";
 
 export interface MatrixOptions {
   homeserver: string;
@@ -126,6 +126,10 @@ export class MatrixChannel implements Channel {
   private readonly recovery: MatrixSyncRecovery;
   private abort = new AbortController();
   private loop?: Promise<void>;
+  private startup?: Promise<void>;
+  private shutdown?: Promise<void>;
+  private bootManaged = false;
+  private ready = false;
   private readonly fetch: typeof fetch;
   private readonly log: (m: string) => void;
   private readonly memberCount = new Map<string, { n: number; at: number }>();
@@ -207,7 +211,7 @@ export class MatrixChannel implements Channel {
 
   private readonly reactionStates = new Map<string, string>();
   private react(to: Address, input: Inbound, status: string, emoji: string): void {
-    if (!(this.o.statusReactions ?? this.gateway.statusReactions)) return;
+    if ((this.bootManaged && !this.ready) || !(this.o.statusReactions ?? this.gateway.statusReactions)) return;
     const ids = input.parts?.map((part) => part.id) ?? (input.id ? [input.id] : []);
     for (const id of ids) {
       const stateKey = JSON.stringify([to.target, id]);
@@ -304,6 +308,7 @@ export class MatrixChannel implements Channel {
     let res: Response;
     let text: string;
     try {
+      this.abort.signal.throwIfAborted();
       res = await this.fetch(`${this.o.homeserver}/_matrix/client/v3${p}`, {
         method,
         headers: { "content-type": "application/json", ...(this.o.accessToken ? { authorization: `Bearer ${this.o.accessToken}` } : {}) },
@@ -320,19 +325,72 @@ export class MatrixChannel implements Channel {
 
   // ---------------------------------------------------------------- lifecycle
 
-  async start(deliver: (input: Inbound) => Promise<void>, dedup?: DedupPins): Promise<void> {
+  private prepareStart(deliver: (input: Inbound) => Promise<void>, dedup?: DedupPins): void {
+    if (this.startup || this.loop || this.shutdown) throw Error("Previous Matrix lifecycle is still active");
     this.abort = new AbortController();
+    this.ready = this.started = false;
     this.deliver = deliver;
     this.recovery.onHandOff = (ids) => dedup?.pin(ids);
     this.recovery.onCommitted = (ids) => dedup?.unpin(ids);
+  }
+
+  /** A hot replacement must prove readiness before the Core accepts the candidate. */
+  async start(deliver: (input: Inbound) => Promise<void>, dedup?: DedupPins): Promise<void> {
+    this.prepareStart(deliver, dedup);
+    await (this.startup = this.initialize());
+  }
+
+  /** Core readiness must not wait on Matrix login, keys, or the initial sync. */
+  async startAtBoot(deliver: (input: Inbound) => Promise<void>, dedup?: DedupPins): Promise<void> {
+    this.prepareStart(deliver, dedup);
+    this.bootManaged = true;
+    this.startup = this.connectInBackground().catch(() => this.log("startup recovery stopped unexpectedly"));
+  }
+
+  private async connectInBackground(): Promise<void> {
+    let delay = 1000;
+    while (!this.abort.signal.aborted) {
+      try {
+        await this.initialize();
+        return;
+      } catch (error) {
+        this.started = false;
+        await this.closeCrypto();
+        this.recovery.rewind();
+        if (this.abort.signal.aborted) return;
+        const detail = error instanceof HttpError ? `HTTP ${error.status}` : error instanceof SyntaxError ? "invalid JSON" : error instanceof Error ? error.message : "unknown error";
+        const retryable = error instanceof MatrixTransportError ||
+          (error instanceof HttpError && (error.status === 408 || error.status === 429 || error.status >= 500));
+        if (!retryable) {
+          this.log(`startup failed: ${detail}; Matrix remains offline (check configuration or local state)`);
+          return;
+        }
+        this.log(`startup failed: ${detail}; retry in ${delay / 1000}s`);
+        await this.backoff(delay);
+        delay = Math.min(delay * 2, 60_000);
+      }
+    }
+  }
+
+  private async closeCrypto(): Promise<void> {
+    if (!this.crypto) return;
+    await this.crypto.idle();
+    this.crypto.close();
+    this.crypto = undefined;
+  }
+
+  private async initialize(): Promise<void> {
     const authenticatedUserId = await this.authenticate();
-    this.started = true;
+    this.abort.signal.throwIfAborted();
     if (this.o.userId && this.o.userId !== authenticatedUserId) {
       throw new Error(`configured Matrix user ${this.o.userId} does not match authenticated user ${authenticatedUserId}`);
     }
     this.userId = authenticatedUserId;
+    this.started = true;
     if (this.o.e2ee !== false) {
       if (!this.o.deviceId) throw Error("Matrix E2EE requires the authenticated device_id; set MATRIX_DEVICE_ID for a device-bound token");
+      const { MatrixCrypto } = await import("./matrix-crypto.js");
+      this.abort.signal.throwIfAborted();
       this.crypto = await MatrixCrypto.open(this.o.cryptoStoreDir ?? path.join(path.dirname(this.o.syncStateFile), "matrix-crypto"), this.o.homeserver, this.userId, this.o.deviceId, (m, p, b) => this.api(m, p, b));
       try {
         const pending = JSON.parse(await readFile(this.pendingCryptoFile, "utf8"));
@@ -360,6 +418,8 @@ export class MatrixChannel implements Channel {
       this.recovery.advance(r.next_batch);
       await this.recovery.commit(this.botThreads, this.inviteSnapshot());
     }
+    this.abort.signal.throwIfAborted();
+    this.ready = true;
     this.log(`connected as ${this.userId}`);
     this.loop = this.run();
   }
@@ -375,24 +435,26 @@ export class MatrixChannel implements Channel {
     this.typingTimers.clear();
     this.typingUsers.clear();
     const finish = async () => {
+      await this.startup?.catch(() => undefined);
       await this.loop?.catch(() => undefined);
       await this.telemetry;
       await this.pendingWrite;
-      await this.crypto?.idle();
-      this.crypto?.close();
-      this.crypto = undefined;
+      await this.closeCrypto();
       for (const [key, b] of this.batches) {
         clearTimeout(b.timer);
         this.batches.delete(key);
         this.handOff(b.input);
       }
-      // Advance the cursor only if every hand-off was durably accepted.
-      if (await this.recovery.settle()) await this.recovery.commit(this.botThreads, this.inviteSnapshot()).catch(() => undefined);
+      // Advance the cursor only after initialized sync and durable hand-off.
+      if (await this.recovery.settle() && (!this.bootManaged || this.ready)) await this.recovery.commit(this.botThreads, this.inviteSnapshot()).catch(() => undefined);
     };
-    if (!Number.isFinite(budgetMs)) return finish();
+    const shutdown = this.shutdown ??= finish().finally(() => {
+      if (this.bootManaged) this.ready = this.started = false;
+      this.startup = this.loop = this.shutdown = undefined;
+    });
+    if (!Number.isFinite(budgetMs)) return shutdown;
     let timer: NodeJS.Timeout | undefined;
-    const done = await Promise.race([finish().then(() => true), new Promise<boolean>((r) => (timer = setTimeout(() => r(false), Math.max(0, budgetMs))))]);
-    clearTimeout(timer);
+    const done = await Promise.race([shutdown.then(() => true), new Promise<boolean>((r) => (timer = setTimeout(() => r(false), Math.max(0, budgetMs))))]).finally(() => clearTimeout(timer));
     if (!done) {
       // Hung hand-off: leave the durable cursor where it is (events are redelivered and deduplicated).
       this.recovery.seal();
@@ -416,9 +478,11 @@ export class MatrixChannel implements Channel {
         try {
           return await this.whoami();
         } catch (err) {
+          // A retry must validate the cached token again (and still fall back to
+          // password login if the recovered homeserver rejects that token).
+          this.o.accessToken = undefined;
           if (!(err instanceof HttpError && err.status === 401)) throw err;
           this.log("saved Matrix session rejected, logging in again");
-          this.o.accessToken = undefined;
         }
       }
       await this.login();
@@ -871,6 +935,7 @@ export class MatrixChannel implements Channel {
   }
 
   async send(to: Address, text: string, meta?: SendMeta): Promise<void> {
+    if (this.bootManaged && !this.ready) throw Error("Matrix transport is not ready");
     // Explicit output protocol, never implicit uploads of arbitrary Markdown links.
     if (meta?.presentation !== "progress") {
       const files: string[] = [];
@@ -987,6 +1052,7 @@ export class MatrixChannel implements Channel {
 
   /** Typing indicator; refreshed every 10s for long turns. */
   async typing(to: Address, on: boolean): Promise<void> {
+    if (this.bootManaged && !this.ready) return;
     const users = this.typingUsers.get(to.target) ?? 0;
     if (on) this.typingUsers.set(to.target, users + 1);
     else if (users > 1) { this.typingUsers.set(to.target, users - 1); return; }

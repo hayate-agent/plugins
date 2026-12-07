@@ -5,7 +5,7 @@ import { Store } from '../shared/store.mjs';
 import { canonicalOrigin } from './transport.mjs';
 import { CAPABILITIES } from './workspace-protocol.mjs';
 import { enrollmentPrompt, INVITATION_LIFETIME_MS, AGENT_TYPES } from './enroll-prompt.mjs';
-const REFUSAL_REASONS = new Set(['invalid', 'forbidden', 'not-found', 'conflict', 'too-large', 'timeout', 'unavailable', 'limit']);
+const REFUSAL_REASONS = new Set(['invalid', 'forbidden', 'not-found', 'conflict', 'too-large', 'timeout', 'unavailable', 'limit', 'not-delivered', 'send-unknown']);
 import { WebSocketServer } from './vendor/websocket.mjs';
 const digest = value => createHash('sha256').update(value).digest('hex');
 const secret = () => randomBytes(32).toString('base64url');
