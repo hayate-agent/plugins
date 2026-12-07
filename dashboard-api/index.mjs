@@ -460,6 +460,7 @@ export class WebUIChannel {
   async #submitChat(id, body, turn) {
       this.#chat(id);
       if (typeof body.text !== 'string' || !body.text.trim() || body.text.length > MAX_TEXT || !uuid.test(body.id)) throw fail(400, 'Invalid message or ID (maximum 64000 characters)');
+      if (body.deliveryMode !== undefined && !['steer', 'followUp', 'idle'].includes(body.deliveryMode)) throw fail(400, 'Invalid delivery mode');
       const text = body.text.trim();
       const workspace = this.#services?.get('workspaces');
       if (workspace?.version === 1 && typeof workspace.implementation.attachConversation === 'function') await workspace.implementation.attachConversation('operator', { conversationId: id, title: this.#chat(id).title === 'New conversation' ? clip(text, 72) : this.#chat(id).title });
@@ -468,16 +469,16 @@ export class WebUIChannel {
       await this.#transaction(data => {
         const chat = this.#chat(id, data);
         const previous = chat.messages.find(m => m.id === body.id);
-        if (previous && (previous.role !== 'user' || previous.text !== text)) throw fail(409, 'Message ID already used');
+        if (previous && (previous.role !== 'user' || previous.text !== text || previous.deliveryMode !== body.deliveryMode)) throw fail(409, 'Message ID already used');
         if (!previous) {
-          chat.messages.push({ id: body.id, role: 'user', text, at: Date.now(), accepted: false });
+          chat.messages.push({ id: body.id, role: 'user', text, ...(body.deliveryMode !== undefined ? { deliveryMode: body.deliveryMode } : {}), at: Date.now(), accepted: false });
           if (chat.title === 'New conversation') chat.title = clip(text.replace(/\s+/g, ' '), 72);
           chat.updatedAt = Date.now();
         }
       });
       if (this.#closing) throw fail(503, 'WebUI stopping; retry with the same message ID');
       await this.#deliver({ id: `webui:${id}:${body.id}`, sessionKey: `webui:${id}`, text,
-        source: 'channel', sender: 'webui:local', replyTo: { channel: 'webui', target: id }, turn });
+        source: 'channel', sender: 'webui:local', replyTo: { channel: 'webui', target: id }, turn, ...(body.deliveryMode !== undefined ? { deliveryMode: body.deliveryMode } : {}) });
       await this.#transaction(data => { this.#chat(id, data).messages.find(m => m.id === body.id).accepted = true; });
       return { accepted: true, id: body.id };
   }

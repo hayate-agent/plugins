@@ -17,6 +17,7 @@ export default {
     const workspace = new Workspace({ home: api.home, cwd: api.cwd, agent: api.agent, roots: config.roots, executionContexts: api.executionContexts });
     // Uploads need the Core attachment channel and the optional pixel decoder.
     workspace.imageUploads = api.channelAttachments === 1;
+    workspace.deliveryModes = api.channelDeliveryModes === 1;
     // Tools for generated dashboards (MCP servers of this agent); absent on a Core that does not offer them.
     // On for every agent by default; workspace.json "dashboardTools": "read" | "off" narrows it (see dashboard-tools-setting.mjs).
     const dashboard = dashboardToolsSetting(config, api.mcpTools);
@@ -31,8 +32,14 @@ export default {
     // Resolve lazily: plugin activation order must not decide whether the same
     // operator sees their configured repository catalog locally or over AgentLink.
     Object.defineProperty(workspace, 'gitCatalog', { get: () => api.services.get('git-catalog')?.implementation });
+    Object.defineProperty(workspace, 'mcpGateway', { get: () => { const s = api.services.get('mcp-gateway'); return s?.version === 1 ? s.implementation : undefined; } });
     Object.defineProperty(workspace, 'agentHub', { get: () => api.services.get('agent-hub')?.implementation });
     workspace.dashboardTools = dashboard.host; workspace.dashboardToolsMode = dashboard.mode; workspace.dashboardToolsExplicit = dashboard.explicit;
+    workspace.mcpOAuth = api.mcpOAuth;
+    Object.defineProperty(workspace, 'externalMcpOrders', { get: () => {
+      const service = api.services.get('mcp-gateway');
+      return service?.version === 1 ? service.implementation : undefined;
+    } });
     await workspace.open();
     api.onStop(() => workspace.stop());
     api.registerService('workspaces', 1, workspace);

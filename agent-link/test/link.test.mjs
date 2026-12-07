@@ -7,6 +7,17 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 import { HayateAdapter } from '../transport.mjs';
 import { setup } from './fixture.mjs';
 
+test('pre-delivery rejection remains definite through peer HTTPS', async t => {
+  const f = await setup(t);
+  const issued = await f.target.issueCode('operator', { name: 'Target', capabilities: ['projects', 'streams', 'messages'] });
+  const agent = await f.central.connect('operator', { adapter: 'hayate', endpoint: f.origin, code: issued.code, name: 'Remote' });
+  const stream = await f.central.request('operator', agent.id, 'streams', { action: 'create', projectId: f.project.id, title: 'Isolated', idempotencyKey: randomUUID() });
+  await f.workspace.channel.start(async () => { throw Object.assign(Error('isolated'), { code: 'PRE_DELIVERY_REJECTED' }); });
+  for (const mode of ['steer', 'followUp']) {
+    await assert.rejects(f.central.request('operator', agent.id, 'messages', { action: 'send', streamId: stream.id, id: randomUUID(), text: 'test', mode }), error => error.status === 409 && error.code === 'PRE_DELIVERY_REJECTED' && error.message === 'Input was not delivered.');
+  }
+});
+
 test('two headless instances pair over verified TLS, scope projects, exchange work and revoke real target authorization', async t => {
   const f = await setup(t);
   const issued = await f.target.issueCode('operator', { name: 'Target', capabilities: ['projects', 'streams', 'messages', 'activity'] });

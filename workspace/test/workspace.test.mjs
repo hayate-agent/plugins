@@ -17,6 +17,72 @@ async function setup(t) {
   await service.open(); t.after(async () => { await service.stop(); await rm(home, { recursive: true, force: true }); });
   return { service, home, a, b, bindings };
 }
+test('changed payload after unknown delivery is an identity conflict, including concurrent retries', async t => {
+ const { service } = await setup(t);
+ const chat = await service.createStream('operator', { title: 'Unknown delivery' });
+ let deliveries = 0, release;
+ const entered = new Promise(resolve => { release = resolve; });
+ let unblock;
+ const gate = new Promise(resolve => { unblock = resolve; });
+ await service.channel.start(async () => { deliveries++; release(); await gate; throw Error('mock uncertain delivery'); });
+ const message = { id: randomUUID(), text: 'original', mode: 'steer' };
+ const first = service.submit('operator', chat.id, message, { classifyDelivery: true });
+ await entered;
+ const concurrent = service.submit('operator', chat.id, { ...message, text: 'changed' }, { classifyDelivery: true });
+ unblock();
+ await assert.rejects(first, error => error.code === 'SEND_OUTCOME_UNKNOWN');
+ const conflict = error => error.code === 'MESSAGE_IDENTITY_CONFLICT' && error.status === 409;
+ await assert.rejects(concurrent, conflict);
+ await assert.rejects(service.submit('operator', chat.id, { ...message, mode: 'idle' }, { classifyDelivery: true }), conflict);
+ await assert.rejects(service.submit('operator', chat.id, { ...message, attachments: [{ id: randomUUID() }] }, { classifyDelivery: true }), conflict);
+ assert.equal(deliveries, 1, 'changed retries must not invoke delivery');
+});
+
+test('pre-delivery failure on a prior uncertain message stays unknown', async t => {
+ const { service } = await setup(t);
+ const chat = await service.createStream('operator', { title: 'Uncertain retry' });
+ let deliveries = 0;
+ await service.channel.start(async () => { deliveries++; throw Error('mock uncertain delivery'); });
+ const message = { id: randomUUID(), text: 'original' };
+ const unknown = error => error.code === 'SEND_OUTCOME_UNKNOWN';
+ await assert.rejects(service.submit('operator', chat.id, message, { classifyDelivery: true }), unknown);
+ await service.update('operator', 'stream', chat.id, { archived: true });
+ await assert.rejects(service.submit('operator', chat.id, message, { classifyDelivery: true }), unknown);
+ await assert.rejects(service.submit('operator', chat.id, { ...message, id: randomUUID() }, { classifyDelivery: true }), error => error.code === 'PRE_DELIVERY_REJECTED');
+ assert.equal(deliveries, 1);
+});
+
+test('a later host rejection and stopped ingress cannot disprove a prior uncertain delivery', async t => {
+ const { service } = await setup(t);
+ const chat = await service.createStream('operator', { title: 'Retry rejection' });
+ let deliveries = 0;
+ await service.channel.start(async () => { if (++deliveries === 1) throw Error('uncertain'); throw Object.assign(Error('rejected'), { code: 'PRE_DELIVERY_REJECTED' }); });
+ const message = { id: randomUUID(), text: 'original' };
+ await assert.rejects(service.submit('operator', chat.id, message, { classifyDelivery: true }), error => error.code === 'SEND_OUTCOME_UNKNOWN');
+ await assert.rejects(service.submit('operator', chat.id, message, { classifyDelivery: true }), error => error.code === 'SEND_OUTCOME_UNKNOWN');
+ await assert.rejects(service.submit('operator', chat.id, { id: randomUUID(), text: 'fresh input' }, { classifyDelivery: true }), error => error.code === 'PRE_DELIVERY_REJECTED');
+ await service.channel.stop();
+ await assert.rejects(service.submit('operator', chat.id, message, { classifyDelivery: true }), error => error.code === 'SEND_OUTCOME_UNKNOWN');
+ assert.equal(deliveries, 3);
+});
+
+test('concurrent identical retry after unknown delivery can invoke delivery again', async t => {
+ const { service } = await setup(t);
+ const chat = await service.createStream('operator', { title: 'Identical retry' });
+ let deliveries = 0, entered, unblock;
+ const started = new Promise(resolve => { entered = resolve; });
+ const gate = new Promise(resolve => { unblock = resolve; });
+ await service.channel.start(async () => { deliveries++; if (deliveries === 1) { entered(); await gate; throw Error('mock uncertain delivery'); } });
+ const message = { id: randomUUID(), text: 'original' };
+ const first = service.submit('operator', chat.id, message, { classifyDelivery: true });
+ await started;
+ const retry = service.submit('operator', chat.id, message, { classifyDelivery: true });
+ unblock();
+ await assert.rejects(first, error => error.code === 'SEND_OUTCOME_UNKNOWN');
+ assert.deepEqual(await retry, { accepted: true, id: message.id });
+ assert.equal(deliveries, 2, 'downstream must deduplicate identical IDs after an unknown result');
+});
+
 test('workspace image upload preserves principal scope and durable host attachment bytes', async t => {
  const { service, home } = await setup(t);
  service.imageUploads = true;
@@ -26,8 +92,9 @@ test('workspace image upload preserves principal scope and durable host attachme
  await assert.rejects(service.uploadMedia('other', chat.id, chunk), /not found/);
  const image = await service.uploadMedia('operator', chat.id, chunk);
  const received = []; await service.channel.start(async input => received.push(input));
- const message = { id: randomUUID(), text: '', attachments: [{ id: image.id }] };
+ const message = { id: randomUUID(), text: '', mode: 'steer', attachments: [{ id: image.id }] };
  await service.submit('operator', chat.id, message);
+ assert.equal(received[0].deliveryMode, 'steer');
  const reference = received[0].attachments[0];
  assert.equal(reference.sessionKey, `plugin:workspaces:${chat.id}`);
  const { createHash } = await import('node:crypto');
@@ -38,6 +105,7 @@ test('workspace image upload preserves principal scope and durable host attachme
  assert.equal(received.length, 1, 'accepted retries never redeliver or require expired staging');
  await assert.rejects(service.submit('operator', chat.id, { ...message, attachments: [{ id: randomUUID() }] }), /identity conflict/);
  await assert.rejects(service.submit('operator', chat.id, { ...message, text: 'changed' }), /identity conflict/);
+ await assert.rejects(service.submit('operator', chat.id, { ...message, mode: 'idle' }), /identity conflict/);
 });
 
 test('media admission rejects old hosts and archived projects before accessing staging', async t => {
@@ -108,10 +176,14 @@ test('principal isolation, hierarchy cycles, organizing moves and recoverable li
   await assert.rejects(service.update('alice', 'project', p.id, { parentId: q.id }), /cycle/);
   await service.update('alice', 'stream', s.id, { projectId: q.id });
   assert.equal(service.stream('alice', s.id).cwd, a, 'Organizing does not retarget active execution context');
+  assert.equal(service.channel.conversationRetired(s.id), false);
   await service.update('alice', 'stream', s.id, { deleted: true });
+  assert.equal(service.channel.conversationRetired(s.id), true, 'a deleted chat is reported retired to the host');
+  assert.equal(service.channel.conversationRetired('missing'), false);
   await service.channel.start(async () => {});
   await assert.rejects(service.submit('alice', s.id, { id: randomUUID(), text: 'no' }), /Restore/);
   await service.update('alice', 'stream', s.id, { deleted: false });
+  assert.equal(service.channel.conversationRetired(s.id), false, 'restoring lifts it');
   const converted = await service.convert('alice', s.id); assert.equal(converted.cwd, a);
   assert.equal(service.stream('alice', s.id).projectId, converted.id);
 });
@@ -244,7 +316,13 @@ test('the bundled openui guide is intact and carries its checksum', async () => 
   assert.doesNotMatch(OPENUI_GUIDE, /cannot fetch data or call tools/);
   assert.match(OPENUI_GUIDE, /## Query — Live Data Fetching/); assert.match(OPENUI_GUIDE, /## Mutation — Write Operations/); assert.match(OPENUI_GUIDE, /Btn\(label: string, action\?: ActionExpression\)/);
   assert.match(OPENUI_GUIDE, /never offer to build one/);
-  assert.doesNotMatch(OPENUI_GUIDE.replaceAll('NOT `$metrics = Query(...)`', '').replaceAll('NOT `$result`', ''), /Button\(|TextContent\(|@Reset|@Set\b|@ToAssistant|@OpenUrl|\$\w+ = |, \$\w+[,}\)]/, 'only examples the chat can render');
+  assert.match(OPENUI_GUIDE, /@OpenUrl\(url: string\) — Open a web link \(http\/https only\)/, 'link buttons are wired in the chat');
+  assert.match(OPENUI_GUIDE, /mcph_<hash>_<server>_<tool>/, 'the guide explains why a dashboard name can differ from the tool list');
+  // Nothing of OpenUI is withheld: filters, forms, $variables and every action step are taught (and wired in the WebUI).
+  assert.match(OPENUI_GUIDE, /## Interactive Filters/); assert.match(OPENUI_GUIDE, /## Forms/);
+  for (const step of ['@Run', '@Set', '@Reset', '@OpenUrl', '@StartChat', '@ToAssistant']) assert.ok(OPENUI_GUIDE.includes(step), step);
+  assert.match(OPENUI_GUIDE, /@ToAssistant\(message: string, context\?: any\) — Send a message into THIS chat/);
+  assert.doesNotMatch(OPENUI_GUIDE, /there is no `Button`|no `\$variables`/, 'no stale prohibitions');
 });
 
 test('the chat header gets model, reasoning and token figures from the agent\'s usage events', async t => {
@@ -265,20 +343,30 @@ test('the chat header gets model, reasoning and token figures from the agent\'s 
   assert.equal(inSnapshot, undefined, 'the chat list stays small: no figures there');
 });
 
-test('delivery mode and stop are translated to the agent\'s own commands; the chat keeps the text the operator typed', async t => {
+test('delivery modes are metadata and stop remains a command', async t => {
   const { service } = await setup(t);
   const received = []; await service.channel.start(async input => { received.push(input); });
   const chat = await service.createStream('operator', { title: 'Control chat' });
   const send = (text, mode, extra = {}) => service.submit('operator', chat.id, { id: randomUUID(), text, ...(mode ? { mode } : {}), ...extra });
   await send('Hallo');                           assert.equal(received.at(-1).text, 'Hallo', 'no mode: unchanged');
-  await send('Bitte auch X', 'steer');           assert.equal(received.at(-1).text, '/steer Bitte auch X');
-  await send('Danach Y', 'followUp');            assert.equal(received.at(-1).text, '/queue Danach Y');
-  await send('/title Neu', 'steer');             assert.equal(received.at(-1).text, '/title Neu', 'a command typed by the operator is never wrapped');
+  await send('Bitte auch X', 'steer');           assert.equal(received.at(-1).text, 'Bitte auch X'); assert.equal(received.at(-1).deliveryMode, 'steer');
+  await send('Danach Y', 'followUp');            assert.equal(received.at(-1).text, 'Danach Y'); assert.equal(received.at(-1).deliveryMode, 'followUp');
+  await send('/title Neu', 'idle');              assert.equal(received.at(-1).text, '/title Neu'); assert.equal(received.at(-1).deliveryMode, 'idle');
+  await assert.rejects(send('invalid', 'bad'), /Invalid delivery mode/);
+  const retryId = randomUUID();
+  const retry = mode => service.submit('operator', chat.id, { id: retryId, text: 'Einmal', mode });
+  await retry('steer');
+  const receivedCount = received.length;
+  await retry('steer');
+  assert.equal(received.length, receivedCount, 'same identity is not delivered twice');
+  await assert.rejects(retry('followUp'), /Message identity conflict/);
+  await assert.rejects(retry('idle'), /Message identity conflict/);
+  assert.equal(received.length, receivedCount, 'a changed mode is never redelivered');
   await assert.rejects(service.stopTurn('other', chat.id), /not found/, 'another principal cannot stop it');
   assert.deepEqual(await service.stopTurn('operator', chat.id), { stopped: true });
   assert.equal(received.at(-1).text, '/stop'); assert.equal(received.at(-1).session, chat.id);
   const shown = service.stream('operator', chat.id).messages.filter(m => m.role === 'user').map(m => m.text);
-  assert.deepEqual(shown, ['Hallo', 'Bitte auch X', 'Danach Y', '/title Neu'], 'the history shows what was typed, not the command wrapper');
+  assert.deepEqual(shown, ['Hallo', 'Bitte auch X', 'Danach Y', '/title Neu', 'Einmal'], 'the history shows what was typed');
 });
 
 test('a new chat may be started in a chosen folder inside the roots; no choice = the agent\'s own default; outside the roots is refused', async t => {

@@ -27,13 +27,16 @@ async function fixture(t, { localAgent = true, models = true } = {}) {
 test('own dashboard announces the neutral controls only when the agent can do them', async t => {
   const f = await fixture(t);
   const caps = await (await f.get('/capabilities')).json();
+  assert.equal(caps['local-delivery-mode-v1'], null, 'older host must not advertise unsupported delivery modes');
+  f.workspace.deliveryModes = true;
+  assert.equal((await (await f.get('/capabilities')).json())['local-delivery-mode-v1'], 1);
   for (const name of ['local-orders-v1', 'local-order-control-v1', 'local-turn-control-v1', 'local-model-v1']) assert.equal(caps[name], 1, name);
   const bare = await fixture(t, { models: false });
   const bareCaps = await (await bare.get('/capabilities')).json();
   assert.equal(bareCaps['local-model-v1'], null, 'no host models: no model picker'); assert.equal(bareCaps['local-turn-control-v1'], 1);
   const none = await fixture(t, { localAgent: false });
   const noneCaps = await (await none.get('/capabilities')).json();
-  for (const name of ['local-orders-v1', 'local-order-control-v1', 'local-turn-control-v1', 'local-model-v1']) assert.equal(noneCaps[name], null, name);
+  for (const name of ['local-orders-v1', 'local-order-control-v1', 'local-turn-control-v1', 'local-model-v1', 'local-delivery-mode-v1']) assert.equal(noneCaps[name], null, name);
 });
 
 test('own dashboard: stop the running turn like /stop', async t => {

@@ -21,23 +21,35 @@ export function validIssuer(issuer) {
 
 /** One issuer: discovery document and its signing keys, cached and refreshed on an unknown key id (bounded). */
 export class OidcProvider {
-  #fetch; #now; #discovery; #discoveredAt = 0; #keys = new Map(); #keysAt = 0; #lastRefresh = 0; #pending;
-  constructor({ issuer, fetch: fetcher = globalThis.fetch, now = Date.now }) {
+  #fetch; #now; #oauth; #discovery; #discoveredAt = 0; #keys = new Map(); #keysAt = 0; #lastRefresh = 0; #pending;
+  constructor({ issuer, fetch: fetcher = globalThis.fetch, now = Date.now, oauth = false }) {
     if (!validIssuer(issuer)) throw Error('OIDC issuer must be an https URL');
-    this.issuer = issuer.replace(/\/$/, ''); this.#fetch = fetcher; this.#now = now;
+    this.issuer = issuer.replace(/\/$/, ''); this.#fetch = fetcher; this.#now = now; this.#oauth = oauth;
   }
   async #json(url) {
     const response = await this.#fetch(url, { headers: { accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(10000) });
-    if (!response.ok) throw Error(`OIDC provider request failed (${response.status})`);
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw Object.assign(Error(`OIDC provider request failed (${response.status})`), { status: response.status });
+    }
     const text = await response.text(); if (text.length > 1_000_000) throw Error('OIDC provider response too large');
     return JSON.parse(text);
   }
   async discovery() {
     if (this.#discovery && this.#now() - this.#discoveredAt < 3600000) return this.#discovery;
-    const document = await this.#json(this.issuer + '/.well-known/openid-configuration');
-    // RFC 8414 / OIDC Discovery: the document must name exactly this issuer.
-    if (document?.issuer?.replace(/\/$/, '') !== this.issuer || typeof document.jwks_uri !== 'string') throw Error('OIDC discovery does not match the configured issuer');
-    for (const key of ['jwks_uri', 'authorization_endpoint', 'token_endpoint']) if (document[key] !== undefined && !validIssuer(document[key])) throw Error('OIDC endpoint must be https');
+    const oidcUrl = this.issuer + '/.well-known/openid-configuration';
+    let document;
+    if (this.#oauth) {
+      const { origin, pathname } = new URL(this.issuer);
+      try { document = await this.#json(`${origin}/.well-known/oauth-authorization-server${pathname === '/' ? '' : pathname}`); }
+      catch (error) { if (error.status !== 404) throw error; document = await this.#json(oidcUrl); }
+    } else document = await this.#json(oidcUrl);
+    // RFC 8414 / OIDC Discovery: the document must name the configured issuer.
+    if (typeof document?.issuer !== 'string' || document.issuer.replace(/\/$/, '') !== this.issuer || typeof document.jwks_uri !== 'string') throw Error('OIDC discovery does not match the configured issuer');
+    for (const key of ['jwks_uri', 'authorization_endpoint', 'token_endpoint']) {
+      if (document[key] !== undefined && (typeof document[key] !== 'string' || !validIssuer(document[key]) ||
+        this.#oauth && this.issuer.startsWith('https:') && new URL(document[key]).protocol !== 'https:')) throw Error('OIDC endpoint must be https');
+    }
     this.#discovery = document; this.#discoveredAt = this.#now(); return document;
   }
   async #refreshKeys(force) {

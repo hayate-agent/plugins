@@ -139,7 +139,7 @@ export class OutboundAgentLink {
           void this.#owned(async () => {
             let response;
             try { response = { type: 'response', id: frame.id, ok: true, result: await workspaceRequest(this.workspace, this.config, 'operator', frame.capability, frame.input) }; }
-            catch (error) { response = { type: 'response', id: frame.id, ok: false, reason: ({ 400: 'invalid', 403: 'forbidden', 404: 'not-found', 409: 'conflict', 413: 'too-large' })[error?.status] ?? 'unavailable' }; }
+            catch (error) { response = { type: 'response', id: frame.id, ok: false, reason: error?.code === 'PRE_DELIVERY_REJECTED' ? 'not-delivered' : error?.code === 'SEND_OUTCOME_UNKNOWN' ? 'send-unknown' : (({ 400: 'invalid', 403: 'forbidden', 404: 'not-found', 409: 'conflict', 413: 'too-large' })[error?.status] ?? 'unavailable') }; }
             const serialized = JSON.stringify(response);
             if (Buffer.byteLength(serialized) > 250000 || socket.bufferedAmount > 500000) { socket.close(1009, 'Response limit'); return; }
             if (this.#socket === socket && socket.readyState === 1) socket.send(serialized, () => {});

@@ -4,7 +4,7 @@ import { createInterface } from 'node:readline';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { OpenBaoSession } from '../shared/openbao.mjs';
-import { validIssuer } from '../shared/oidc.mjs';
+import { OidcProvider, validIssuer } from '../shared/oidc.mjs';
 
 /**
  * Client-side credential bridge for the MCP gateway. Codex, Claude Code or Hermes start it as a
@@ -14,19 +14,32 @@ import { validIssuer } from '../shared/oidc.mjs';
  * the client host and rotation needs no restart.
  */
 export class GatewayClient {
-  #access; #accessExpiresAt = 0; #pending;
+  #access; #accessExpiresAt = 0; #pending; #provider;
   constructor({ gateway, clientId, secret, issuer, scope = 'hayate:orders', secrets, fetch: request = fetch, now = Date.now }) {
     let url; try { url = new URL(gateway); } catch { url = undefined; }
     if (!url || !(url.protocol === 'https:' || url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) || url.username || url.password) throw Error('Gateway must be https (or loopback http)');
     if (!validIssuer(issuer)) throw Error('Invalid issuer');
     if (typeof clientId !== 'string' || !clientId || typeof secret !== 'string' || !secret.startsWith('openbao:') || typeof secrets?.secret !== 'function') throw Error('clientId and an openbao: secret reference are required');
-    this.gateway = url.href; this.clientId = clientId; this.secret = secret; this.issuer = issuer.replace(/\/$/, ''); this.scope = scope; this.secrets = secrets; this.fetch = request; this.now = now;
+    this.gateway = url.href; this.clientId = clientId; this.secret = secret; this.scope = scope; this.secrets = secrets; this.fetch = request; this.now = now;
+    this.#provider = new OidcProvider({ issuer, fetch: request, now, oauth: true });
   }
   async #token() {
     if (this.#access && this.#accessExpiresAt - this.now() > 30000) return this.#access;
     this.#pending ??= (async () => {
-      const form = new URLSearchParams({ grant_type: 'client_credentials', client_id: this.clientId, client_secret: await this.secrets.secret(this.secret), scope: this.scope });
-      const response = await this.fetch(`${this.issuer}/protocol/openid-connect/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' }, body: form, redirect: 'error', signal: AbortSignal.timeout(15000) });
+      const { token_endpoint, token_endpoint_auth_methods_supported: methods = ['client_secret_basic'] } = await this.#provider.discovery();
+      if (!token_endpoint || !Array.isArray(methods)) throw Error('Issuer does not advertise a usable OAuth token endpoint');
+      const form = new URLSearchParams({ grant_type: 'client_credentials' });
+      if (this.scope) form.set('scope', this.scope);
+      const headers = { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' };
+      if (methods.includes('client_secret_basic')) {
+        const encode = value => new URLSearchParams({ v: value }).toString().slice(2);
+        const credentials = `${encode(this.clientId)}:${encode(await this.secrets.secret(this.secret))}`;
+        headers.authorization = 'Basic ' + Buffer.from(credentials).toString('base64');
+      } else if (methods.includes('client_secret_post')) {
+        form.set('client_id', this.clientId);
+        form.set('client_secret', await this.secrets.secret(this.secret));
+      } else throw Error('Issuer does not support OAuth client secret authentication');
+      const response = await this.fetch(token_endpoint, { method: 'POST', headers, body: form, redirect: 'error', signal: AbortSignal.timeout(15000) });
       if (!response.ok) { await response.body?.cancel?.(); throw Error(`Token request failed (${response.status})`); }
       const body = await response.json();
       if (typeof body.access_token !== 'string' || !Number.isFinite(body.expires_in)) throw Error('Token response without access token');

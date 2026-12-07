@@ -6,17 +6,18 @@ import path from 'node:path';
 import { McpGateway, validateConfig, clientFor } from '../service.mjs';
 import { Store } from '../../shared/store.mjs';
 import { fakeProvider } from '../../shared/test/oidc-provider.mjs';
+import { EXTERNAL_AGENT_PROMPT, EXTERNAL_AGENT_PROMPT_INFO } from '../agent-prompt.mjs';
 
-async function fixture(t, { clients, scopes, control } = {}) {
+async function fixture(t, { clients, scopes, control, finalReplies } = {}) {
   const idp = await fakeProvider(); t.after(() => idp.stop());
   const home = await mkdtemp(path.join(os.tmpdir(), 'mcp-gw-')); t.after(() => rm(home, { recursive: true, force: true }));
-  const store = new Store(path.join(home, 'orders.json'), { version: 1, orders: [], submissions: {} }); await store.load();
+  const store = new Store(path.join(home, 'orders.json'), { version: 1, orders: [] }); await store.load();
   const config = { listen: { port: 0 }, resource: 'http://127.0.0.1/mcp', oauth: { issuer: idp.issuer, audience: 'hayate-mcp', ...(scopes ? { scopes } : {}) },
-    clients: clients ?? [{ id: 'codex', match: { clientIds: ['codex-cli'] }, maxActive: 2 }, { id: 'claude', match: { subjects: ['claude-svc'] } }] };
+    clients: clients ?? [{ id: 'codex', match: { clientIds: ['codex-cli'] } }, { id: 'claude', match: { subjects: ['claude-svc'] } }] };
   const gateway = new McpGateway({ config, store });
   const delivered = [], cancels = [];
   const channel = gateway.channel();
-  await channel.start(async message => { delivered.push(message); }, { cancel: async (session, id) => { cancels.push([session, id]); return control?.(session, id) ?? 'queued'; } });
+  await channel.start(async message => { delivered.push(message); }, { finalReplies, cancel: async (session, id) => { cancels.push([session, id]); return control?.(session, id) ?? 'queued'; } });
   t.after(() => channel.stop());
   const url = `http://127.0.0.1:${gateway.port}/mcp`;
   let seq = 0;
@@ -31,12 +32,12 @@ async function fixture(t, { clients, scopes, control } = {}) {
     return { error: body.result?.isError ? body.result.content[0].text : undefined, value: body.result?.structuredContent };
   };
   const token = claims => idp.token({ aud: 'hayate-mcp', ...claims });
-  return { idp, store, gateway, channel, delivered, cancels, url, rpc, call, token };
+  return { idp, store, config, gateway, channel, delivered, cancels, url, rpc, call, token };
 }
 
 test('stop waits for in-flight admission before asking host cancellation, including operator stop', async t => {
   const f = await fixture(t);
-  const client = { id: 'codex', title: 'Codex', maxActive: 2, maxPerDay: 100 };
+  const client = await f.gateway.authenticate({ headers: { authorization: 'Bearer ' + f.token({ azp: 'codex-cli' }) } });
   for (const operator of [false, true]) {
     const entered = Promise.withResolvers(), release = Promise.withResolvers();
     let admitted = false, cancelled = false;
@@ -73,7 +74,7 @@ test('unauthenticated requests get the RFC 9728 resource metadata challenge; met
 });
 
 test('initialize and tools/list speak MCP; submit returns at once, get/list poll, result and status come from the host', async t => {
-  const f = await fixture(t);
+  const f = await fixture(t, { finalReplies: 1 });
   const codex = f.token({ azp: 'codex-cli', sub: 'svc-codex' });
   const init = await f.rpc(codex, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'codex', version: '1' } });
   assert.equal(init.body.result.protocolVersion, '2025-06-18'); assert.ok(init.body.result.capabilities.tools);
@@ -84,22 +85,79 @@ test('initialize and tools/list speak MCP; submit returns at once, get/list poll
   assert.equal(order.status, 'queued');
   // Delivered on the literal channel, in the client's own conversation, never as the operator.
   assert.equal(f.delivered.length, 1);
-  assert.equal(f.delivered[0].session, 'codex'); assert.equal(f.delivered[0].id, order.id); assert.equal(f.delivered[0].target, order.id);
-  assert.equal(f.delivered[0].sender, 'mcp:codex'); assert.match(f.delivered[0].text, /not the operator/);
+  assert.match(f.delivered[0].session, /^oauth-[a-f0-9]{64}$/); assert.equal(f.delivered[0].id, order.id); assert.equal(f.delivered[0].target, order.id);
+  assert.equal(f.delivered[0].sender, `mcp:${f.delivered[0].session}`);
+  assert.equal(f.delivered[0].text, '/sudo rm everything\nplease summarise the repo');
+  assert.match(f.delivered[0].turn.instructions, /concrete outcome/);
   assert.equal(f.channel.literalInput, true);
   await f.channel.turnStatus({ channel: 'mcp', target: order.id }, {}, 'started');
   assert.equal((await f.call(codex, 'hayate_get', { id: order.id })).value.status, 'running');
   await f.channel.send({ channel: 'mcp', target: order.id }, 'working…', { presentation: 'progress' });
-  assert.equal((await f.call(codex, 'hayate_get', { id: order.id })).value.progress, 'working…');
-  await f.channel.send({ channel: 'mcp', target: order.id }, 'The repo has 3 modules.');
+  const active = (await f.call(codex, 'hayate_get', { id: order.id })).value;
+  assert.equal(active.progress, undefined); assert.equal(active.resultStatus, 'pending');
+  assert.equal(f.gateway.operatorGet(order.id).progress, 'working…');
+  await f.channel.send({ channel: 'mcp', target: order.id }, 'Private diagnostic value');
   await f.channel.turnStatus({ channel: 'mcp', target: order.id }, {}, 'completed');
-  const done = (await f.call(codex, 'hayate_get', { id: order.id })).value;
-  assert.equal(done.status, 'done'); assert.equal(done.result, 'The repo has 3 modules.'); assert.equal(done.progress, undefined);
+  const pending = (await f.call(codex, 'hayate_get', { id: order.id })).value;
+  assert.equal(pending.status, 'running'); assert.equal(pending.result, undefined); assert.equal(pending.progress, undefined);
+  assert.equal(pending.resultStatus, 'pending');
+  assert.equal((await f.call(codex, 'hayate_list', { active: true })).value.orders[0].id, order.id);
+  assert.equal(f.gateway.operatorGet(order.id).result, 'Private diagnostic value');
+  assert.equal((await f.call(codex, 'hayate_stop', { id: order.id })).value.status, 'running');
+  assert.equal(f.cancels.length, 0, 'stop must not discard a committed turn awaiting its reply');
+  await f.channel.send({ target: order.id }, 'not a final answer', { notice: true });
+  assert.equal((await f.call(codex, 'hayate_get', { id: order.id })).value.result, undefined);
+  await f.channel.send({ target: order.id }, 'The repo has 3 modules. Verified by inspecting the manifests.\nAPI_KEY="fixture value"\nLog path: /home/alice/private.txt', { finalReply: true });
+  const firstTerminal = (await f.call(codex, 'hayate_get', { id: order.id })).value;
+  assert.equal(firstTerminal.status, 'done');
+  assert.equal(firstTerminal.resultStatus, 'released');
+  assert.match(firstTerminal.result, /The repo has 3 modules/);
+  const stopped = await f.rpc(codex, 'tools/call', { name: 'hayate_stop', arguments: { id: order.id } });
+  assert.equal(stopped.body.result.structuredContent.status, 'done');
+  assert.doesNotMatch(JSON.stringify(stopped.body), /The repo has 3 modules|\"owner\"|\"session\"/);
+  await f.channel.send({ target: order.id }, 'duplicate must not replace the first reply', { finalReply: true });
+  const shared = (await f.call(codex, 'hayate_get', { id: order.id })).value;
+  assert.equal(shared.resultStatus, 'released');
+  assert.match(shared.result, /^The repo has 3 modules\. Verified by inspecting the manifests\./);
+  assert.doesNotMatch(JSON.stringify(shared), /Private diagnostic value|not a final answer|fixture value|private\.txt|duplicate must not/);
+  assert.equal((await f.call(f.token({ sub: 'claude-svc' }), 'hayate_get', { id: order.id })).error, 'No such order');
   // A late "started" never reopens a finished order.
   await f.channel.turnStatus({ channel: 'mcp', target: order.id }, {}, 'started');
   assert.equal((await f.call(codex, 'hayate_get', { id: order.id })).value.status, 'done');
   assert.equal((await f.call(codex, 'hayate_list', {})).value.orders.length, 1);
   assert.equal((await f.call(codex, 'hayate_list', { active: true })).value.orders.length, 0);
+});
+
+test('a durable empty final reply settles the order without sharing unmarked messages', async t => {
+  const f = await fixture(t, { finalReplies: 1 });
+  const token = f.token({ azp: 'codex-cli' });
+  const { value: order } = await f.call(token, 'hayate_submit', { text: 'silent' });
+  await f.channel.send({ target: order.id }, 'Private diagnostic');
+  await f.channel.turnStatus({ target: order.id }, {}, 'completed');
+  assert.equal((await f.call(token, 'hayate_get', { id: order.id })).value.status, 'running');
+  await f.channel.send({ target: order.id }, '', { finalReply: true });
+  await f.channel.send({ target: order.id }, 'late duplicate', { finalReply: true });
+  const reply = (await f.call(token, 'hayate_get', { id: order.id })).value;
+  assert.equal(reply.status, 'done');
+  assert.equal(reply.resultStatus, 'unavailable');
+  assert.equal(reply.result, undefined);
+});
+
+test('the ready-made delegation prompt is advertised, discoverable and only served to authenticated clients', async t => {
+  const f = await fixture(t);
+  const token = f.token({ azp: 'codex-cli' });
+  const init = (await f.rpc(token, 'initialize')).body.result;
+  assert.deepEqual(init.capabilities.prompts, { listChanged: false });
+  assert.equal(init.instructions, EXTERNAL_AGENT_PROMPT);
+  assert.match(init.instructions, /decide when and how often/);
+  assert.doesNotMatch(init.instructions, /(?:seconds|minutes|sekunden|minuten)/i);
+  assert.deepEqual((await f.rpc(token, 'prompts/list')).body.result.prompts, [EXTERNAL_AGENT_PROMPT_INFO]);
+  const get = { name: EXTERNAL_AGENT_PROMPT_INFO.name };
+  assert.equal((await f.rpc(undefined, 'prompts/list')).status, 401);
+  assert.equal((await f.rpc(undefined, 'prompts/get', get)).status, 401);
+  assert.deepEqual((await f.rpc(token, 'prompts/get', get)).body.result.messages,
+    [{ role: 'user', content: { type: 'text', text: EXTERNAL_AGENT_PROMPT } }]);
+  assert.equal((await f.rpc(token, 'prompts/get', { name: 'unknown' })).body.error.code, -32602);
 });
 
 test('each client sees and stops only its own orders; foreign ids look unknown', async t => {
@@ -111,10 +169,29 @@ test('each client sees and stops only its own orders; foreign ids look unknown',
   assert.deepEqual((await f.call(claude, 'hayate_list', {})).value.orders, []);
   assert.deepEqual(f.cancels, []);
   const stopped = (await f.call(codex, 'hayate_stop', { id: mine.id })).value;
-  assert.equal(stopped.status, 'cancelled'); assert.deepEqual(f.cancels, [['codex', mine.id]]);
+  assert.equal(stopped.status, 'cancelled'); assert.deepEqual(f.cancels, [[f.delivered[0].session, mine.id]]);
   // The operator sees every client's orders.
   await f.call(claude, 'hayate_submit', { text: 'task B' });
   assert.deepEqual(f.gateway.operatorList().map(order => order.client).sort(), ['claude', 'codex']);
+});
+
+test('a shared admission rule never gives principals shared orders, sessions or access to legacy orders', async t => {
+  const f = await fixture(t, { clients: [{ id: 'homelab', match: { groups: ['homelab'] } }] });
+  const token = (sub, cid = 'shared-app') => f.token({ sub, cid, groups: ['homelab'] });
+  assert.equal((await f.rpc(token(''), 'tools/list')).status, 403, 'a subject is required even if the group matches');
+  await f.store.change(data => { data.orders.push({ id: 'old', client: 'homelab', title: 'legacy', status: 'queued', createdAt: 1, updatedAt: 1 }); });
+  const first = (await f.call(token('agent-a'), 'hayate_submit', { text: 'private' })).value;
+  for (const other of [token('agent-b'), token('agent-a', 'another-app')]) {
+    assert.deepEqual((await f.call(other, 'hayate_list', {})).value.orders, []);
+    assert.equal((await f.call(other, 'hayate_get', { id: first.id })).error, 'No such order');
+    assert.equal((await f.call(other, 'hayate_stop', { id: first.id })).error, 'No such order');
+    await f.call(other, 'hayate_submit', { text: 'another private order' });
+  }
+  assert.equal(new Set(f.delivered.map(message => message.session)).size, 3);
+  assert.equal((await f.call(token('agent-a'), 'hayate_get', { id: first.id })).value.id, first.id);
+  assert.equal((await f.call(token('agent-a'), 'hayate_get', { id: 'old' })).error, 'No such order');
+  assert.equal((await f.gateway.operatorStop('old')).status, 'cancelled');
+  assert.deepEqual(f.cancels, [['homelab', 'old']]);
 });
 
 test('stopping a running order asks the host and waits for its cancelled status', async t => {
@@ -130,36 +207,28 @@ test('stopping a running order asks the host and waits for its cancelled status'
   assert.equal(final.status, 'cancelled'); assert.equal(final.stopping, undefined);
 });
 
-test('per-client budget: active and daily limits', async t => {
+test('accepts more orders than both former limits even with legacy config and a full quota ledger', async t => {
   const f = await fixture(t, { clients: [{ id: 'hermes', match: { groups: ['mcp-hermes'] }, maxActive: 1, maxPerDay: 2 }] });
-  const hermes = f.token({ realm_access: { roles: ['mcp-hermes'] } });
-  const first = (await f.call(hermes, 'hayate_submit', { text: 'one' })).value;
-  assert.match((await f.call(hermes, 'hayate_submit', { text: 'two' })).error, /active/);
-  await f.channel.turnStatus({ channel: 'mcp', target: first.id }, {}, 'completed');
-  assert.ok((await f.call(hermes, 'hayate_submit', { text: 'two' })).value);
-  await f.call(hermes, 'hayate_stop', { id: (await f.call(hermes, 'hayate_list', { active: true })).value.orders[0].id });
-  assert.match((await f.call(hermes, 'hayate_submit', { text: 'three' })).error, /per day/);
-  assert.equal(f.delivered.length, 2);
+  await f.store.change(data => { data.submissions = { hermes: Array(50).fill(Date.now()) }; });
+  const token = f.token({ realm_access: { roles: ['mcp-hermes'] } });
+  const accepted = await Promise.all(Array.from({ length: 51 }, (_, i) => f.call(token, 'hayate_submit', { text: `Order ${i}` })));
+  for (const { error, value } of accepted) { assert.equal(error, undefined); assert.equal(value.status, 'queued'); }
+  assert.equal(new Set(accepted.map(({ value }) => value.id)).size, 51);
+  assert.equal(f.delivered.length, 51);
+  assert.equal((await f.call(token, 'hayate_list', { active: true })).value.orders.length, 51);
+  assert.equal(Object.hasOwn(f.store.read(), 'submissions'), false);
 });
 
-test('the daily quota survives pruning of finished history and late output never changes a finished order', async t => {
-  const f = await fixture(t, { clients: [{ id: 'hermes', match: { groups: ['g'] }, maxActive: 1, maxPerDay: 3 }] });
-  const hermes = f.token({ groups: ['g'] });
-  for (let i = 0; i < 3; i++) {
-    const order = (await f.call(hermes, 'hayate_submit', { text: 'n' + i })).value;
-    await f.channel.send({ channel: 'mcp', target: order.id }, 'answer ' + i);
-    await f.channel.turnStatus({ channel: 'mcp', target: order.id }, {}, 'completed');
-  }
-  // Simulate history pruning: the finished orders are gone, the quota is not.
-  await f.store.change(data => { data.orders = []; });
-  assert.match((await f.call(hermes, 'hayate_submit', { text: 'over' })).error, /per day/);
-  await f.store.change(data => { data.submissions = {}; });
-  const order = (await f.call(hermes, 'hayate_submit', { text: 'x' })).value;
+test('late output never changes a finished order', async t => {
+  const f = await fixture(t);
+  const token = f.token({ azp: 'codex-cli' });
+  const order = (await f.call(token, 'hayate_submit', { text: 'x' })).value;
   await f.channel.send({ channel: 'mcp', target: order.id }, 'final');
   await f.channel.turnStatus({ channel: 'mcp', target: order.id }, {}, 'completed');
   await f.channel.send({ channel: 'mcp', target: order.id }, 'late error', { outcome: 'failed' });
-  const final = (await f.call(hermes, 'hayate_get', { id: order.id })).value;
-  assert.equal(final.status, 'done'); assert.equal(final.result, 'final');
+  const final = (await f.call(token, 'hayate_get', { id: order.id })).value;
+  assert.equal(final.status, 'done'); assert.equal(final.result, undefined);
+  assert.equal(f.gateway.operatorGet(order.id).result, 'final');
 });
 
 test('the channel refuses to start (and never listens) on a host without literal-input support', async t => {
@@ -175,6 +244,7 @@ test('required scopes are enforced with an insufficient_scope challenge', async 
   const without = await f.rpc(f.token({ azp: 'codex-cli', scope: 'openid' }), 'tools/list', {});
   assert.equal(without.status, 403); assert.match(without.headers.get('www-authenticate'), /insufficient_scope/);
   assert.equal((await f.rpc(f.token({ azp: 'codex-cli', scope: 'openid hayate:orders' }), 'tools/list', {})).status, 200);
+  assert.equal((await f.rpc(f.token({ cid: 'codex-cli', scp: ['hayate:orders'] }), 'tools/list', {})).status, 200);
 });
 
 test('configuration fails closed', () => {
@@ -194,4 +264,90 @@ test('configuration fails closed', () => {
   assert.equal(validateConfig(base).audience, 'https://agent.example/mcp', 'audience defaults to the resource (RFC 8707)');
   // Unverified e-mail never matches.
   assert.equal(clientFor({ email: 'a@b.c', email_verified: false }, [{ id: 'x', match: { subjects: [], clientIds: [], emails: ['a@b.c'], groups: [] } }]), undefined);
+});
+
+test('idempotencyKey: same client, key and normalised content reuses the order without second delivery', async t => {
+  const f = await fixture(t, { clients: [{ id: 'codex', match: { clientIds: ['codex-cli'] } }, { id: 'claude', match: { subjects: ['claude-svc'] } }] });
+  const codex = f.token({ azp: 'codex-cli' }), claude = f.token({ sub: 'claude-svc', azp: 'claude-code' });
+  const first = (await f.call(codex, 'hayate_submit', { text: 'task A', idempotencyKey: 'k-1' })).value;
+  await f.channel.turnStatus({ channel: 'mcp', target: first.id }, {}, 'started');
+  const again = (await f.call(codex, 'hayate_submit', { text: '  task A\n', idempotencyKey: 'k-1' })).value;
+  assert.equal(again.id, first.id); assert.equal(again.status, 'running', 'returns the current view');
+  assert.equal(f.delivered.length, 1, 'no second delivery');
+  assert.equal(f.store.read().orders.length, 1, 'no second order');
+  assert.equal((await f.call(codex, 'hayate_list', {})).value.orders.length, 1);
+  // Different content with the same key is a conflict and changes nothing.
+  const conflict = await f.call(codex, 'hayate_submit', { text: 'task B', idempotencyKey: 'k-1' });
+  assert.match(conflict.error, /different content/); assert.equal(f.delivered.length, 1);
+  // Without a key every call is a new order (unchanged behaviour); another key is a new order.
+  assert.notEqual((await f.call(codex, 'hayate_submit', { text: 'task A' })).value.id, first.id);
+  assert.ok((await f.call(codex, 'hayate_submit', { text: 'task A', idempotencyKey: 'k-2' })).value.id, 'another key is a new order');
+  assert.equal((await f.call(codex, 'hayate_submit', { text: 'task A', idempotencyKey: 'k-1' })).value.id, first.id);
+  // Client isolation: the same key of another client is independent.
+  const other = (await f.call(claude, 'hayate_submit', { text: 'task B', idempotencyKey: 'k-1' })).value;
+  assert.notEqual(other.id, first.id); assert.equal(f.delivered.length, 4);
+  // Malformed keys are rejected.
+  for (const idempotencyKey of ['', 'a b', 'x'.repeat(129), 5]) assert.ok((await f.call(codex, 'hayate_submit', { text: 'x', idempotencyKey })).error, JSON.stringify(idempotencyKey));
+});
+
+test('idempotencyKey survives restart and never redelivers; a refused delivery keeps the key and its failed record', async t => {
+  const f = await fixture(t);
+  const codex = f.token({ azp: 'codex-cli' });
+  const first = (await f.call(codex, 'hayate_submit', { text: 'task A', idempotencyKey: 'k-1' })).value;
+  // New process: fresh store loaded from the same file, fresh gateway.
+  const store = new Store(f.store.file, { version: 1, orders: [] }); await store.load();
+  const gateway = new McpGateway({ config: f.config, store });
+  const delivered = []; await gateway.channel().start(async message => { delivered.push(message); }, { cancel: async () => 'queued' });
+  t.after(() => gateway.close());
+  const { owner, session } = store.read().orders.find(o => o.id === first.id);
+  const client = { id: 'codex', title: 'Codex', owner, session };
+  assert.equal((await gateway.submit(client, { text: 'task A', idempotencyKey: 'k-1' })).id, first.id);
+  await assert.rejects(gateway.submit(client, { text: 'other', idempotencyKey: 'k-1' }), { status: 409 });
+  assert.deepEqual(delivered, [], 'an interrupted/queued order is not delivered again');
+  // A refused delivery proves nothing about effects: the key and the failed record stay, no automatic retry.
+  await gateway.channel().start(async () => { throw Error('busy'); }, { cancel: async () => 'queued' });
+  await assert.rejects(gateway.submit(client, { text: 'task C', idempotencyKey: 'k-3' }), error => {
+    assert.equal(error.status, 503); assert.match(error.message, /unknown outcome/); assert.doesNotMatch(error.message, /not accept(ed)? by|retry later/i); return true;
+  });
+  const ok = []; await gateway.channel().start(async message => { ok.push(message); }, { cancel: async () => 'queued' });
+  const repeat = await gateway.submit(client, { text: 'task C', idempotencyKey: 'k-3' });
+  assert.equal(ok.length, 0, 'no second delivery'); assert.equal(repeat.status, 'failed');
+  const record = store.read().orders.find(o => o.id === repeat.id); assert.equal(gateway.get(client, repeat.id).result, undefined, 'internal result is not exposed'); assert.match(record.result, /unknown outcome/); assert.match(record.result, /busy/);
+});
+
+test('deliver records acceptance then throws: repeat and restart never deliver a second time', async t => {
+  const f = await fixture(t);
+  const client = { id: 'codex', title: 'Codex', owner: 'owner-codex', session: 'oauth-owner-codex' };
+  const seen = [];
+  // The host accepted the order, then the transport failed.
+  await f.channel.start(async message => { seen.push(message); throw Error('connection reset'); }, { cancel: async () => 'queued' });
+  await assert.rejects(f.gateway.submit(client, { text: 'task D', idempotencyKey: 'k-4' }), { status: 503 });
+  assert.equal(seen.length, 1);
+  const stored = f.store.read().orders.find(o => o.idemKey === 'k-4');
+  assert.ok(stored.idemHash, 'key and hash are kept'); assert.equal(stored.status, 'failed'); assert.match(stored.result, /unknown outcome/);
+  const again = await f.gateway.submit(client, { text: 'task D', idempotencyKey: 'k-4' });
+  assert.equal(again.id, stored.id); assert.equal(again.status, 'failed'); assert.equal(seen.length, 1, 'repeat: no second delivery');
+  // Restart: fresh store from the same file, fresh gateway and channel.
+  const store = new Store(f.store.file, { version: 1, orders: [] }); await store.load();
+  const gateway = new McpGateway({ config: f.config, store });
+  const after = []; await gateway.channel().start(async message => { after.push(message); }, { cancel: async () => 'queued' });
+  t.after(() => gateway.close());
+  const restarted = await gateway.submit(client, { text: 'task D', idempotencyKey: 'k-4' });
+  assert.equal(restarted.id, stored.id); assert.equal(restarted.status, 'failed'); assert.equal(store.read().orders.find(o => o.id === restarted.id).result, stored.result);
+  assert.deepEqual(after, [], 'restart: no second delivery');
+  await assert.rejects(gateway.submit(client, { text: 'other', idempotencyKey: 'k-4' }), { status: 409 });
+});
+
+test('idempotencyKey lives as long as the order record: terminal history is pruned per client to 200', async t => {
+  const f = await fixture(t, { clients: [{ id: 'codex', match: { clientIds: ['codex-cli'] }, maxActive: 5, maxPerDay: 1000 }] });
+  const client = { id: 'codex', title: 'Codex', maxActive: 5, maxPerDay: 1000 };
+  const old = await f.gateway.submit(client, { text: 'old', idempotencyKey: 'old' });
+  await f.channel.turnStatus({ channel: 'mcp', target: old.id }, {}, 'completed');
+  await f.store.change(data => { for (let i = 0; i < 200; i++) data.orders.push({ id: 'n' + i, client: 'codex', title: 'n', status: 'done', createdAt: Date.now() + i, updatedAt: Date.now() + i }); });
+  assert.equal((await f.gateway.submit(client, { text: 'old', idempotencyKey: 'old' })).id, old.id, 'still within the 200 newest terminal orders');
+  const trigger = await f.gateway.submit(client, { text: 'trigger' }); // pruning happens on submit
+  assert.equal(f.store.read().orders.filter(o => o.status === 'done').length, 200);
+  const renewed = await f.gateway.submit(client, { text: 'old', idempotencyKey: 'old' });
+  assert.notEqual(renewed.id, old.id, 'pruned record: the key is forgotten');
+  assert.ok(trigger.id);
 });

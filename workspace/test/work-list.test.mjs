@@ -144,6 +144,33 @@ test('the operator\'s orders of the chat appear as records with their todos, nex
   assert.equal(records[2].state, 'returned', 'a closed order is finished');
 });
 
+test('unresolved actions survive on the order record (also next to a run with the same text) without leaking payloads', async t => {
+  const { workspace, stream } = await chat(t);
+  const action = { turnId: 't1', id: 'a1', name: 'write', state: 'unknown', input: 'SECRET', result: 'SECRET' };
+  workspace.orders = { list: () => [{ id: 'o1', status: 'open', original: 'Fix this', at: 5, steps: [{ id: 's1', title: 'Fix', status: 'running' }], unresolvedActions: [action, null, { ...action, state: 'settled' }] }] };
+  let records = workspace.work('operator', stream.id).records;
+  assert.deepEqual(records[0].unresolvedActions, [{ turnId: 't1', id: 'a1', name: 'write', state: 'unknown' }]);
+  await workspace.submit('operator', stream.id, { id: 'abcdabcd-abcd-4abc-8abc-abcdabcdabcd', text: 'Fix this' });
+  records = workspace.work('operator', stream.id).records;
+  const order = records.find(record => record.kind === 'order');
+  assert.deepEqual(order.unresolvedActions, [{ turnId: 't1', id: 'a1', name: 'write', state: 'unknown' }]);
+  assert.doesNotMatch(JSON.stringify(records), /SECRET/);
+});
+
+test('an order with unresolved actions remains visible without steps or runtime', async t => {
+  const { workspace, stream } = await chat(t);
+  workspace.orders = { list: () => [
+    { id: 'held-order', status: 'open', original: 'Send the report', at: 5, steps: [], unresolvedActions: [{ turnId: 'turn-1', id: 'call-1', name: 'send_message', state: 'unknown' }] },
+    { id: 'empty-order', status: 'open', original: 'No work', at: 6, steps: [], unresolvedActions: [] },
+  ] };
+  const { records, total } = workspace.work('operator', stream.id);
+  assert.equal(total, 1);
+  assert.equal(records[0].id, 'order-held-order');
+  assert.deepEqual(records[0].tasks, []);
+  assert.equal(records[0].runtime, undefined);
+  assert.deepEqual(records[0].unresolvedActions, [{ turnId: 'turn-1', id: 'call-1', name: 'send_message', state: 'unknown' }]);
+});
+
 test('without the Core\'s orders view, or when it fails, the list is just the turn', async t => {
   const { workspace, stream } = await chat(t);
   await workspace.submit('operator', stream.id, { id: '55555555-5555-4555-8555-555555555555', text: 'Hi' });
@@ -359,40 +386,48 @@ test('orders of ALL chats: open ones only, with their chat, newest first (orders
   assert.doesNotThrow(() => validateAgentRead('streams', { action: 'orders' }), 'it is a read');
 });
 
-test('a message that is both a run and an order is ONE card, not two', async t => {
+test('runs and orders are separate kinds; a run names its order by ID and keeps its OWN state, never the state of a same-text order', async t => {
   const { workspace, stream, to } = await chat(t);
   await workspace.submit('operator', stream.id, { id: '13131313-1313-4313-8313-131313131313', text: '??? VIELLEICHT   machst du das  doch' });
   await workspace.channel.typing(to, true);
-  workspace.channel.turnEvent(to, tool('start', 'bash', { callId: 'c1', detail: JSON.stringify({ command: 'ls' }) }));
+  // The Core says this turn works on the OLDER order o-other (a continuation), although its text equals o-same.
+  workspace.channel.turnEvent(to, tool('start', 'bash', { callId: 'c1', detail: JSON.stringify({ command: 'ls' }) }), { taskRef: { id: 'o-other', generation: 1 } });
   workspace.orders = { list: key => key === `plugin:workspaces:${stream.id}` ? [
     { id: 'o-same', status: 'open', original: '??? vielleicht machst du das DOCH', at: 5, steps: [{ id: 'p1', title: 'Plan step', status: 'running' }], runtime: 'läuft', actions: ['stop'] },
     { id: 'o-other', status: 'open', original: 'Unlocked.', at: 4, steps: [], runtime: 'angehalten', actions: ['start'] },
   ] : [] };
   const { records, total } = workspace.work('operator', stream.id);
   assert.equal(total, records.length);
-  const same = records.filter(record => /vielleicht/i.test(record.goal ?? ''));
-  assert.equal(same.length, 1, 'one card for one task');
-  assert.equal(same[0].source, 'turn'); assert.equal(same[0].orderId, 'o-same', 'the card carries the order controls');
-  assert.deepEqual(same[0].actions, ['stop', 'done']); assert.equal(same[0].runtime, 'läuft');
-  assert.deepEqual(same[0].tasks.map(task => task.id), ['p1', 'c1'], 'planned steps first, then the tool calls');
-  assert.equal(records.filter(record => record.orderId === 'o-other').length, 1, 'an order without a matching run stays its own card');
-  assert.equal(records.filter(record => record.orderId === 'o-same').length, 1);
+  const runs = records.filter(record => record.kind === 'run'), orders = records.filter(record => record.kind === 'order');
+  assert.equal(runs.length, 1); assert.deepEqual(orders.map(order => order.orderId).sort(), ['o-other', 'o-same'], 'every order is its own record');
+  const [run] = runs;
+  assert.equal(run.state, 'active', 'the run shows its own state'); assert.equal(run.order, 'o-other', 'linked by the Core task ID, not by text');
+  assert.equal(run.runtime, undefined, 'no order runtime leaks into the run'); assert.equal(run.orderId, undefined, 'the run carries no order controls');
+  assert.deepEqual(run.tasks.map(task => task.id), ['c1'], 'only its own tool calls');
+  const same = orders.find(order => order.orderId === 'o-same');
+  assert.deepEqual(same.tasks.map(task => task.id), ['p1']); assert.equal(same.runtime, 'läuft');
+  // The link survives the end of the turn in the stored run.
+  await workspace.channel.send(to, 'done'); await saved(workspace);
+  const stored = workspace.work('operator', stream.id).records.find(record => record.kind === 'run');
+  assert.equal(stored.state, 'returned'); assert.equal(stored.order, 'o-other');
 });
 
-test('two orders with the same text merge into two different runs, never both into one', async t => {
+test('two orders with the same text stay two orders; runs link only by their stored order ID', async t => {
   const { workspace, stream } = await chat(t);
   // Two finished runs of the same request text, and two orders with that text.
   await workspace.store.change(data => { const target = data.streams.find(item => item.id === stream.id); target.runs = [
-    { id: 'r-old', goal: 'Mail it', at: 1, calls: [{ id: 'k1', name: 'bash', state: 'completed' }] }, { id: 'r-new', goal: 'Mail it', at: 2, calls: [{ id: 'k2', name: 'bash', state: 'completed' }] }]; });
+    { id: 'r-old', goal: 'Mail it', at: 1, orderId: 'a', calls: [{ id: 'k1', name: 'bash', state: 'completed' }] }, { id: 'r-new', goal: 'Mail it', at: 2, orderId: 'b', calls: [{ id: 'k2', name: 'bash', state: 'completed' }] },
+    { id: 'r-bad', goal: 'Mail it', at: 0, orderId: '<script>', calls: [] }]; });
   workspace.orders = { list: key => key === `plugin:workspaces:${stream.id}` ? [
     { id: 'a', status: 'open', original: 'Mail it', at: 3, steps: [], runtime: 'läuft', actions: ['stop'] },
     { id: 'b', status: 'open', original: 'Mail it', at: 4, steps: [], runtime: 'gestoppt', actions: ['start'] },
   ] : [] };
   const { records } = workspace.work('operator', stream.id);
-  const withOrder = records.filter(record => record.orderId);
-  assert.deepEqual(withOrder.map(record => record.orderId).sort(), ['a', 'b'], 'both orders are shown');
-  assert.equal(new Set(withOrder.map(record => record.id)).size, 2, 'on two different cards');
-  assert.equal(records.length, 2, 'two tasks, two cards');
+  const orders = records.filter(record => record.kind === 'order'), runs = records.filter(record => record.kind === 'run');
+  assert.deepEqual(orders.map(record => record.orderId).sort(), ['a', 'b'], 'both orders are shown, separately');
+  assert.deepEqual(Object.fromEntries(runs.map(run => [run.id, run.order ?? null])), { 'run-r-old': 'a', 'run-r-new': 'b', 'run-r-bad': null }, 'each run names exactly its own order; a hostile ID is dropped');
+  assert.ok(runs.every(run => run.state === 'returned' && run.runtime === undefined), 'runs keep their own state');
+  assert.equal(records.length, 5);
 });
 
 test('schedule of a chat (cron-list-v1): only what the host lists for THIS chat, re-cut and bounded, read-only', async t => {

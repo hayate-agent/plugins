@@ -9,7 +9,9 @@ const core = path.resolve(process.argv[2]); const load = file => import(pathToFi
 const { Harness } = await load('src/harness.ts'); const { FakeRuntime } = await load('test/fakes.ts'); const { PluginHost } = await load('src/plugins.ts');
 const home = await mkdtemp(path.join(os.tmpdir(), 'mcp-host-'));
 const idp = await fakeProvider();
-const runtime = new FakeRuntime();
+const runtime = new FakeRuntime(text => text === 'summarise the repo'
+  ? 'The repository has three modules; verified against the package manifests.\nAPI_KEY="fixture value"'
+  : text === 'silence' ? 'NO_REPLY' : `echo: ${text}`);
 const harness = new Harness({ runtime, tickMs: 60000, log: () => {}, admins: ['operator'] }); const plugins = new PluginHost();
 try {
   await writeFile(path.join(home, 'mcp-gateway.json'), JSON.stringify({ listen: { port: 0 }, resource: 'http://127.0.0.1/mcp', oauth: { issuer: idp.issuer, audience: 'hayate-mcp' },
@@ -31,30 +33,49 @@ try {
   // 1. Submit -> the agent works on it in the client's own conversation -> poll the result.
   const order = await call('codex-cli', 'hayate_submit', { text: 'summarise the repo' });
   assert.equal(order.status, 'queued');
-  await until(async () => (await call('codex-cli', 'hayate_get', { id: order.id })).status === 'done', 'order done');
-  const done = await call('codex-cli', 'hayate_get', { id: order.id });
-  assert.match(done.result, /summarise the repo/); assert.match(done.result, /^echo: /);
-  assert.ok(harness.state('plugin:mcp:codex'), 'own conversation per client');
+  // Compatibility runs on older Cores too. On a paired host, the first
+  // terminal poll must already be sufficient; do not wait for both fields.
+  const { readFile } = await import('node:fs/promises');
+  const types = await readFile(path.join(core, 'src/types.ts'), 'utf8');
+  const reliable = types.includes('finalReplies?: 1');
+  const marksFinal = types.includes('finalReply?: true');
+  let done;
+  await until(async () => (done = await call('codex-cli', 'hayate_get', { id: order.id })).status === 'done', 'first terminal poll');
+  const expected = 'The repository has three modules; verified against the package manifests.\n[redacted credential detail]';
+  if (reliable) {
+    assert.equal(done.resultStatus, 'released');
+    assert.equal(done.result, expected);
+  } else {
+    assert.ok(done.result === undefined || marksFinal && done.result === expected);
+  }
+  const silent = await call('codex-cli', 'hayate_submit', { text: 'silence' });
+  let empty;
+  await until(async () => (empty = await call('codex-cli', 'hayate_get', { id: silent.id })).status === 'done', 'empty reply settled');
+  assert.equal(empty.resultStatus, 'unavailable');
+  assert.equal(empty.result, undefined);
+  assert.equal((await call('claude-code', 'hayate_get', { id: order.id })).error, 'No such order');
+  const scope = [...runtime.sessions.keys()].find(id => /^plugin:mcp:oauth-[a-f0-9]{64}$/.test(id));
+  assert.ok(scope, 'own conversation per OAuth principal');
 
   // 2. A command is a literal text, never executed, and the client is never the operator.
   const command = await call('codex-cli', 'hayate_submit', { text: '/sudo' });
   await until(async () => (await call('codex-cli', 'hayate_get', { id: command.id })).status === 'done', 'literal done');
-  assert.match((await call('codex-cli', 'hayate_get', { id: command.id })).result, /^echo: .*\/sudo/s, 'reached the model as text, not as a command');
+  assert.match(service.get(command.id).result, /^echo: .*\/sudo/s, 'reached the model as text, not as a command');
 
   // 3. Stop: queued order removed before it runs; foreign client cannot touch it.
-  const release = runtime.sessions.get('plugin:mcp:codex').hold();
+  const release = runtime.sessions.get(scope).hold();
   const running = await call('codex-cli', 'hayate_submit', { text: 'long one' });
-  await until(() => harness.state('plugin:mcp:codex').running, 'running');
+  await until(() => harness.state(scope).running, 'running');
   const queued = await call('codex-cli', 'hayate_submit', { text: 'queued one' });
   assert.equal((await call('claude-code', 'hayate_stop', { id: queued.id })).error, 'No such order');
   assert.equal((await call('codex-cli', 'hayate_stop', { id: queued.id })).status, 'cancelled');
-  assert.equal(harness.state('plugin:mcp:codex').queue.length, 0, 'removed from the host queue');
+  assert.equal(harness.state(scope).queue.length, 0, 'removed from the host queue');
   // Running order: the host aborts it, the status follows.
   const stopping = await call('codex-cli', 'hayate_stop', { id: running.id });
   assert.equal(stopping.stopping, true);
   release();
   await until(async () => (await call('codex-cli', 'hayate_get', { id: running.id })).status === 'cancelled', 'running cancelled');
   assert.deepEqual((await call('claude-code', 'hayate_list', {})).orders, []);
-  assert.equal(service.list().length, 4, 'the operator sees every order');
+  assert.equal(service.list().length, 5, 'the operator sees every order');
   console.log('MCP gateway native host: literal channel, per-client conversation, poll result, scoped stop passed.');
 } finally { await harness.stop(0); await plugins.stop(); await idp.stop(); await rm(home, { recursive: true, force: true }); }

@@ -45,7 +45,7 @@ export class AgentLink {
     const cert = await readFile(this.config.certFile);
     const server = createServer({ key, cert, minVersion: 'TLSv1.2' }, (req, res) => {
       const work = this.foregroundWork(() => this.#handle(req, res)).catch(error => {
-        if (!res.headersSent && !res.destroyed) { res.writeHead(error.status ?? 503, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end('{"error":"Peer request refused; reconcile before retry"}'); }
+        if (!res.headersSent && !res.destroyed) { res.writeHead(error.status ?? 503, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(error?.code === 'PRE_DELIVERY_REJECTED' ? '{"error":"Input was not delivered.","reason":"not-delivered"}' : '{"error":"Peer request refused; reconcile before retry"}'); }
       });
       this.#pending.add(work); void work.finally(() => this.#pending.delete(work));
     });

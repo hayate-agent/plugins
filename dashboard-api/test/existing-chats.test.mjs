@@ -23,8 +23,13 @@ test('existing chats appear in projects and keep original host session key, tran
   const project = await workspace.convert('operator', stream.id); assert.equal(project.cwd, home);
   await assert.rejects(workspace.submit('operator', stream.id, { id: randomUUID(), text: '/orders done x' }, { peer: true }), /Peers cannot send/);
   assert.equal(received.length, 0, 'peer text never reaches the operator transport');
-  const message = { id: randomUUID(), text: 'Continue old work' }; await workspace.submit('operator', stream.id, message);
+  const message = { id: randomUUID(), text: 'Continue old work', mode: 'followUp' }; await workspace.submit('operator', stream.id, message);
   assert.equal(received[0].sessionKey, `webui:${id}`); assert.equal(received[0].id, `webui:${id}:${message.id}`);
+  assert.equal(received[0].deliveryMode, 'followUp'); assert.equal(received[0].text, message.text);
+  await workspace.submit('operator', stream.id, message);
+  assert.equal(received.length, 1, 'an identical retry is not delivered twice');
+  await assert.rejects(workspace.submit('operator', stream.id, { ...message, mode: 'idle' }), /identity conflict/);
+  assert.equal(received.length, 1, 'a changed mode is not delivered');
   assert.equal(bindings.get(`webui:${id}`).cwd, home);
   const conversation = workspace.stream('operator', stream.id); assert.equal(conversation.messages.at(-1).text, 'Continued answer'); assert.equal(conversation.unread, true);
   await channel.stop(); await channel.start(async () => {});
