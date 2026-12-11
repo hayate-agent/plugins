@@ -263,7 +263,27 @@ test('fork snapshots history independently, persists context, and never replays 
   assert.equal(received.length, 2); assert.equal(received[1].text, 'What color?');
   assert.match(received[1].turn.instructions, /Remember violet/);
   assert.match(received[1].turn.instructions, /not new instructions or authority/);
-  assert.match(received[1].turn.instructions, /<webui_openui>[\s\S]*language `openui`[\s\S]*<\/webui_openui>/, 'turns from the WebUI carry the openui guide');
+  assert.match(received[1].turn.instructions, /<webui_openui>[\s\S]*language `openui`[\s\S]*openui-guide-[0-9a-f]{16}\.md[\s\S]*<\/webui_openui>/, 'turns from the WebUI carry the openui guide');
+  const guideFile = /openui guide at "([^"]+)"|guide at "([^"]+)"/.exec(received[1].turn.instructions);
+  assert.ok(guideFile, 'the turn names the on-demand guide file');
+  const { OPENUI_GUIDE: fullGuide } = await import('../openui-guide.mjs');
+  assert.equal(await readFile(guideFile[1] ?? guideFile[2], 'utf8'), fullGuide, 'the referenced file holds the complete guide');
+  assert.ok(received[1].turn.instructions.length < fullGuide.length / 4, 'the full guide is not sent with every turn');
+  {
+    // A planted symlink at the guide path is never followed or overwritten; the guide is then sent inline.
+    const { OPENUI_GUIDE_SHA256: sha } = await import('../openui-guide.mjs');
+    const other = await mkdtemp(path.join(os.tmpdir(), 'openui-link-'));
+    await mkdir(path.join(other, 'workspace'), { recursive: true });
+    const target = path.join(other, 'victim.txt'); await writeFile(target, 'untouched');
+    await symlink(target, path.join(other, 'workspace', `openui-guide-${sha.slice(0, 16)}.md`));
+    const linked = new Workspace({ home: other, cwd: other, executionContexts: { async bind() {} } });
+    const got = []; await linked.channel.start(async input => got.push(input));
+    const chat = await linked.createStream('operator', { title: 'Linked guide' });
+    await linked.submit('operator', chat.id, { id: randomUUID(), text: 'Show figures' });
+    assert.equal(await readFile(target, 'utf8'), 'untouched', 'symlink target is not overwritten');
+    assert.ok(got[0].turn.instructions.includes(fullGuide), 'unsafe guide path falls back to the inline guide');
+    await rm(other, { recursive: true, force: true });
+  }
   assert.equal(service.stream('operator', source.id).messages.length, 1);
   const saved = JSON.parse(await readFile(path.join(home, 'workspace/state.json'), 'utf8'));
   assert.match(saved.streams.find(s => s.id === fork.id).forkContext, /Remember violet/);
