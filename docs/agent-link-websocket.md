@@ -84,6 +84,12 @@ Manual alternative: enable `credentials/index.mjs`, `workspace/index.mjs` and
 Local project mappings remain explicit. Empty mappings grant no access to local
 projects; `shareStandalone` independently permits chats without a project. The
 central invitation can reduce, but not expand, the target's capability list.
+
+To show recent AgentOS tasks in the operator's Orders view, set `agentOsTasks: true`
+in the agent's `workspace.json` and `shareAgentOsTasks: true` in its
+`agent-link-outbound.json`. The feed uses the existing `AGENTOS_URL` and
+`AGENTOS_AGENT_CREDENTIAL_FILE`. It is read-only, scoped by that AgentOS
+credential, and never shared with inbound peers.
 For private certificate authorities, an operator may configure a local `caFile`
 on a relay entry. Certificate verification and hostname checks remain enabled.
 `allowOperatorRelays:true` optionally permits operator-entered trusted HTTPS
@@ -147,7 +153,12 @@ in backend vaults; relay state stores only token hashes.
 - TLS must validate at both hops. Redirects, browser-cookie authentication and
   arbitrary proxy destinations are not supported.
 - Ping/pong detects stale sessions; reconnect has bounded exponential backoff.
-- An expired/revoked authorization stops reconnecting until operator action.
+- An invitation or an unapproved enrollment expires; neither can authorize work.
+- An approved outbound pairing stays valid across reconnects and restarts until
+  explicitly revoked, with the original identity and capability scope. The relay
+  ignores legacy 30-day deadlines on approved, non-revoked pairings. Upgrade legacy
+  connectors that still enforce a local deadline. An already locally revoked
+  pairing is not silently re-enabled; reconcile it with the operator and relay.
 - Reconnect creates a new connection generation. Pending requests on a lost
   connection fail with an explicit unknown-outcome error; they are never replayed.
 - Explicit message retry retains the original message UUID. Stream creation over

@@ -47,3 +47,51 @@ accepted work/history when removed.
 
 All mutations and connection checks participate in the host foreground-work and
 shutdown lifecycle. Backend state remains owner-scoped.
+
+## Optional model tool
+
+To let an existing dispatcher agent use registered participants, configure
+`modelToolPrincipals` in the host's `agent-hub.json` before plugin activation:
+
+```json
+{
+  "modelToolPrincipals": {
+    "<exact-host-session-key>": "<existing-hub-owner>"
+  }
+}
+```
+
+The placeholders must be replaced with the actual host session key and the owner
+of the intended hub registrations. This mapping is an explicit operator-managed
+identity binding, not a native host principal lookup. Do not infer identity from
+session-name prefixes or put credentials in this file. There is no default owner
+or automatic `operator` fallback. Omitting the mapping leaves the tool disabled;
+an empty mapping permits no session. Child/new sessions require their own exact
+binding. Invalid mappings fail plugin activation.
+
+After restarting the plugin host with this configuration (and permitting
+`plugin_agent_hub` if the host uses a tool allowlist), the bound session can call:
+
+```json
+{ "action": "list" }
+```
+
+Then use a returned participant ID and one of its existing capabilities:
+
+```json
+{
+  "action": "request",
+  "agentId": "<registered-participant-id>",
+  "capability": "messages",
+  "input": { "action": "changes" }
+}
+```
+
+The adapter defines supported input actions and capability permissions. The model
+cannot choose the owner. Requests forward cancellation and are never retried by
+the tool. A failed/interrupted call may already have taken effect: inspect the
+participant's persisted state before deciding whether another request is needed.
+This tool reuses the hub transport; it is not an MCP server, a new dispatcher,
+or a separate chat store. Actual Workspace reply delivery still uses the existing
+runtime channel. Registration tests do not establish live participant connectivity
+or end-to-end Workspace delivery.

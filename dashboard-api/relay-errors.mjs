@@ -1,3 +1,4 @@
+import { MCP_ACTIVE_ORDER_REASON, MCP_ACTIVE_ORDER_MESSAGE } from '../shared/mcp-delivery-refusal.mjs';
 // Operator-facing reasons for failures between the dashboard and a connected agent.
 // Only these fixed texts are ever shown; raw error messages never leave the server.
 const KNOWN = [
@@ -12,6 +13,7 @@ const KNOWN = [
 // Why an agent refused (it names the reason itself): only an agent that gives none is blamed on an older connector.
 const REFUSED = {
   'not-delivered': [409, 'Input was not delivered.'],
+  [MCP_ACTIVE_ORDER_REASON]: [409, MCP_ACTIVE_ORDER_MESSAGE],
   'send-unknown': [502, 'The message may or may not have been delivered. Check the chat before sending it again.'],
   'not-found': [404, 'The agent no longer has this item (a message, image or chat that was removed or never saved).'],
   'too-large': [413, 'The answer is too large to send through the relay.'],
@@ -22,6 +24,23 @@ const REFUSED = {
   timeout: [504, 'The agent took too long to read it; try again.'],
   unavailable: [502, 'The agent could not read it right now; try again in a moment.'],
 };
+// Reads do not submit input. In particular, do not tell browsers polling a
+// dashboard or opening history to reconcile a possibly delivered message.
+export function describeAgentReadFailure(error) {
+  const message = String(error?.message ?? '');
+  if (/^Target refused/.test(message) && Object.hasOwn(REFUSED, error?.reason) && !['not-delivered', MCP_ACTIVE_ORDER_REASON, 'send-unknown'].includes(error.reason)) {
+    return describeAgentFailure(error);
+  }
+  if (message === 'Agent/capability unavailable' || message === 'Agent removal is in progress or target authorization was revoked') {
+    return { status: 404, error: 'This agent or read capability is not available.' };
+  }
+  if (/^(Outbound agent disconnected|Agent disconnected)/.test(message)) return { status: 503, error: 'The agent is not connected. Try again when it reconnects.' };
+  if (/^(Agent response timed out|Peer request timed out)/.test(message)) return { status: 504, error: 'The agent did not answer the read request in time. Try again.' };
+  if (/^(Wait cancelled|Request cancelled)/.test(message)) return { status: 499, error: 'The read request was cancelled.' };
+  if (/^Target refused/.test(message)) return { status: 502, error: 'The agent refused the read request. Its connector may need an update.' };
+  return { status: 502, error: 'The WebUI could not read from the agent. Try again in a moment.' };
+}
+
 export function describeAgentFailure(error) {
   const message = String(error?.message ?? '');
   if (/^Target refused/.test(message) && Object.hasOwn(REFUSED, error?.reason)) { const [status, text] = REFUSED[error.reason]; return { status, error: text }; }

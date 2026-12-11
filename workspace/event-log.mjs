@@ -71,15 +71,15 @@ export function createTextCoalescer(log, { flushMs = 50, maxChars = 16000, timer
       let cut = Math.min(text.length, maxChars);
       while (cut > 1 && Buffer.byteLength(JSON.stringify(text.slice(0, cut))) > 48 * 1024) cut = Math.floor(cut / 2);
       if (cut < text.length && /[\uD800-\uDBFF]/.test(text[cut - 1])) cut--;
-      try { log.append(session, 'text.delta', { delta: text.slice(0, cut) }); } catch { /* clients repair from the durable entry */ }
+      try { log.append(session, 'text.delta', { delta: text.slice(0, cut), ...(pending.at === undefined ? {} : { at: pending.at }) }); } catch { /* clients repair from the durable entry */ }
       text = text.slice(Math.max(1, cut));
     }
   };
   return {
-    text(session, delta) {
+    text(session, delta, at) {
       if (typeof delta !== 'string' || !delta) return;
       let pending = buffers.get(session);
-      if (!pending) { pending = { text: '', timer: timers.setTimeout(() => flush(session), flushMs) }; pending.timer?.unref?.(); buffers.set(session, pending); }
+      if (!pending) { pending = { text: '', at, timer: timers.setTimeout(() => flush(session), flushMs) }; pending.timer?.unref?.(); buffers.set(session, pending); }
       pending.text += delta;
       if (pending.text.length >= maxChars) flush(session);
     },

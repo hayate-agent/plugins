@@ -15,12 +15,12 @@ export function pruneToolResults<T extends ProjectionMessage>(messages: T[], pol
   const protectedFrom = Math.max(0, results.length - policy.keepRecent);
   const seen = new Map<string, string>();
   const replacements = new Map<number, T>();
-  for (let i = 0; i < results.length; i++) {
+  for (let i = 0; i < protectedFrom; i++) {
     const { m, index, body } = results[i];
     if (body === undefined || m.isError || !m.toolCallId || body.length < policy.minResultChars) continue;
     const digest = createHash("sha256").update(JSON.stringify([m.toolName, m.content])).digest("hex");
     const previous = seen.get(digest);
-    // Protected results still establish the digest only after older candidates have been handled.
+    // The protected suffix cannot affect replacements of earlier results.
     if (i < protectedFrom) {
       const marker = `[Older tool result shortened for model context only; original remains in session history. toolCallId=${m.toolCallId}; sha256=${digest}; originalChars=${body.length}. Re-read the source or request the original if needed.]`;
       let projected: string;

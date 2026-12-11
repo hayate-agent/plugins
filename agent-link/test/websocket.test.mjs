@@ -13,15 +13,16 @@ import { writeFile } from 'node:fs/promises';
 import { describeAgentFailure } from '../../dashboard-api/relay-errors.mjs';
 
 async function wait(fn, timeout = 5000) { const until = Date.now() + timeout; while (!fn()) { if (Date.now() > until) throw Error('Condition did not become true'); await new Promise(resolve => setTimeout(resolve, 15)); } }
-async function fixture(t, options = {}, clientOptions = {}) {
+async function fixture(t, options = {}, clientOptions = {}, shareMcp = false) {
   const f = await setup(t); await f.server.stop(); // The target has NO listening HTTPS endpoint.
   const tls = { key: await readFile(f.config.keyFile), cert: await readFile(f.config.certFile) };
   let relay = new AgentRelay({ home: f.centralHome, origin: f.origin, host: '127.0.0.1', port: f.config.port, tls, heartbeatMs: 100, ...options }); await relay.open();
   f.central.registerAdapter('hayate-wss', { pair: args => relay.adapter.pair(args), request: args => relay.adapter.request(args), revoke: args => relay.adapter.revoke(args) });
-  const client = new OutboundAgentLink({ home: f.targetHome, agent: 'Outbound target', workspace: f.workspace, credentials: f.targetVault,
-    config: { projects: { 'central-project': f.project.id }, capabilities: CAPABILITIES, relays: [{ origin: f.origin, caFile: f.config.certFile }] }, reconnectMinMs: 50, reconnectMaxMs: 100, ...clientOptions }); await client.open();
+  const makeClient = () => new OutboundAgentLink({ home: f.targetHome, agent: 'Outbound target', workspace: f.workspace, credentials: f.targetVault,
+    config: { projects: { 'central-project': f.project.id }, capabilities: CAPABILITIES, relays: [{ origin: f.origin, caFile: f.config.certFile }], ...(shareMcp ? { shareStandalone: true, shareExternalMcpOrders: true } : {}) }, reconnectMinMs: 50, reconnectMaxMs: 100, ...clientOptions });
+  let client = makeClient(); await client.open();
   t.after(async () => { await client.stop(); await relay.stop(); });
-  return { ...f, tlsCert: tls.cert, client, get relay() { return relay; }, async restartRelay() { await relay.stop(); relay = new AgentRelay({ home: f.centralHome, origin: f.origin, host: '127.0.0.1', port: f.config.port, tls, heartbeatMs: 100, ...options }); await relay.open(); return relay; } };
+  return { ...f, tlsCert: tls.cert, get client() { return client; }, get relay() { return relay; }, async restartClient() { await client.stop(); client = makeClient(); await client.open(); }, async restartRelay() { await relay.stop(); relay = new AgentRelay({ home: f.centralHome, origin: f.origin, host: '127.0.0.1', port: f.config.port, tls, heartbeatMs: 100, ...options }); await relay.open(); return relay; } };
 }
 async function register(f) {
   const invite = await f.relay.invite('operator', { name: 'Remote over WSS' });
@@ -81,6 +82,14 @@ test('accepted message replay is idempotent and changed content remains a confli
   assert.equal(deliveries, 1);
 });
 
+test('operator input in an MCP order chat is delivered through the outbound relay while the order is active', async t => {
+  const f = await fixture(t, { heartbeatMs: 1000 }, {}, true); const { agent } = await register(f);
+  const id = randomUUID(), now = Date.now();
+  await f.workspace.projectMcpOrder({ id, title: 'MCP', createdAt: now, updatedAt: now, status: 'queued', request: 'original' });
+  const seen = []; await f.workspace.channel.start(async input => { seen.push(input); });
+  await f.central.request('operator', agent.id, 'messages', { action: 'send', streamId: id, id: randomUUID(), text: 'next' });
+  assert.deepEqual(seen.map(input => input.text), ['next']);
+});
 test('pre-delivery rejection remains definite through workspace and outbound relay', async t => {
   const f = await fixture(t, { heartbeatMs: 1000 }); const { agent } = await register(f);
   const stream = await f.central.request('operator', agent.id, 'streams', { action: 'create', projectId: f.project.id, title: 'Isolated', idempotencyKey: randomUUID() });
@@ -186,6 +195,31 @@ test('connection loss rejects uncertain work; reconnect never replays a producti
   const response = await f.central.request('operator', agent.id, 'streams', { action: 'list' });
   assert.equal(response.streams.length, 1); assert.equal(f.received.length, 1);
   await new Promise(resolve => setTimeout(resolve, 200)); assert.equal(f.received.length, 1);
+});
+
+test('legacy approved pairing still lists existing chats after its former deadline and restarts', async t => {
+  const f = await fixture(t); const { invite, connection, agent } = await register(f);
+  assert.ok(f.client.store.read().connection.expiresAt > invite.expiresAt + 31 * 86400000, 'v1 clients receive a durable pairing deadline');
+  assert.equal(f.relay.list('operator')[0].expiresAt, undefined);
+  const stream = await f.central.request('operator', agent.id, 'streams', { action: 'create', projectId: f.project.id, title: 'Retained chat', idempotencyKey: randomUUID() });
+  const past = Date.now() - 1000;
+  await f.relay.store.change(data => { data.agents.find(entry => entry.id === connection.id).expiresAt = past; });
+  await f.client.store.change(data => { data.connection.expiresAt = past; });
+  await f.client.stop(); await f.restartRelay(); await f.restartClient();
+  await wait(() => f.relay.list('operator')[0]?.connected);
+  const result = await f.central.request('operator', agent.id, 'streams', { action: 'list' });
+  assert.deepEqual(result.streams.map(item => item.id), [stream.id]);
+  assert.equal(f.client.status().revoked, false);
+});
+
+test('passing the approval deadline still blocks unapproved enrollments', async t => {
+  const f = await fixture(t);
+  const invite = await f.relay.invite('operator', { name: 'Pending' });
+  const { id } = await f.client.enroll(f.origin, invite.code);
+  assert.equal(f.relay.list('operator')[0].expiresAt, invite.expiresAt);
+  await f.relay.store.change(data => { data.agents[0].expiresAt = Date.now() - 1; });
+  await assert.rejects(f.relay.accept('operator', id, f.central), /refused/);
+  assert.equal(f.central.list('operator').length, 0);
 });
 
 test('removal revokes outbound authorization, closes the live socket and survives restart', async t => {

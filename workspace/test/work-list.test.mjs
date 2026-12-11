@@ -20,6 +20,69 @@ const tool = (phase, name, extra = {}) => ({ type: 'tool', phase, name, ...extra
 // Queue behind the actual durable write, not a 40ms guess that fails on CI disks.
 const saved = workspace => workspace.store.change(() => {});
 
+const workerEvent = (id, phase, execution, tool) => ({ type: 'activity', kind: 'progress', snapshot: { id, role: 'worker', phase, execution }, tool });
+
+test('dispatcher workers remain visible independently of main selection and lifetime without posting chat noise', async t => {
+  const { workspace, stream, to } = await chat(t);
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  t.after(() => t.mock.timers.reset());
+  const parent = { sessionKey: `plugin:workspaces:${stream.id}`, completionAnchor: { language: 'de' } };
+  const id = 'turn-111111111111', id2 = 'turn-222222222222', callId = 'aaaaaaaaaaaa';
+  workspace.channel.turnEvent(to, { type: 'usage', model: 'p/prior', thinking: 'minimal' });
+  await saved(workspace);
+  await workspace.channel.typing(to, true);
+  assert.equal(workspace.work('operator', stream.id).records[0].model, undefined, 'never borrow a previous run’s model');
+  workspace.channel.turnEvent(to, { type: 'execution', selection: { model: 'p/main', thinking: 'high' } });
+  workspace.channel.turnEvent(to, tool('start', 'plugin_dispatch', { callId }));
+  workspace.channel.taskActivity(to, workerEvent(id, 'tool', { model: 'p/worker-a', thinking: 'off' }, { callId, name: 'read_file', state: 'started' }), parent);
+  workspace.channel.taskActivity(to, workerEvent(id2, 'queued', { model: 'q/worker-b', thinking: 'low' }), parent);
+  assert.deepEqual(workspace.work('operator', stream.id).records.map(item => [item.source, item.state]), [
+    ['turn', 'active'], ['worker', 'active'], ['worker', 'queued'],
+  ]);
+  workspace.channel.taskActivity(to, workerEvent(id2, 'running', { model: 'q/worker-b', thinking: 'low' }), parent);
+  const other = await workspace.createStream('operator', { title: 'Other' });
+  workspace.channel.taskActivity({ target: other.id }, workerEvent(id, 'running'), parent);
+  assert.equal(workspace.work('operator', other.id).total, 0);
+  assert.deepEqual(workspace.work('operator', stream.id).records.map(item => [item.source, item.model, item.reasoning, item.tasks[0]?.label]), [
+    ['turn', 'p/main', 'high', 'plugin_dispatch'], ['worker', 'p/worker-a', 'off', 'read_file'], ['worker', 'q/worker-b', 'low', undefined],
+  ]);
+  await workspace.channel.send(to, 'Delegiert.');
+  t.mock.timers.tick(12 * 60_000); await saved(workspace);
+  assert.equal(workspace.work('operator', stream.id).records.filter(item => item.source === 'worker' && item.state === 'active').length, 2);
+  assert.deepEqual(workspace.stream('operator', stream.id).messages.map(item => item.text), ['Delegiert.']);
+  workspace.channel.taskActivity(to, workerEvent(id, 'completed', { model: 'p/worker-a', thinking: 'off' }, { callId, name: 'read_file', state: 'completed' }), parent);
+  workspace.channel.taskActivity(to, workerEvent(id2, 'cancelled'), parent);
+  await saved(workspace);
+  const byModel = Object.fromEntries(workspace.work('operator', stream.id).records.map(item => [item.model, item]));
+  assert.equal(byModel['p/worker-a'].tasks[0].state, 'completed');
+  assert.equal(byModel['p/worker-a'].state, 'returned');
+  assert.equal(byModel['q/worker-b'].state, 'interrupted');
+  assert.equal(byModel['p/main'].reasoning, 'high');
+  assert.equal(workspace.step('operator', stream.id, `run-${id}`, callId).label, 'read_file');
+  t.mock.timers.tick(120_000); await saved(workspace);
+  assert.deepEqual(workspace.stream('operator', stream.id).messages.map(item => item.text), ['Delegiert.']);
+});
+
+test('dispatcher and worker have a shared dispatch identity and distinct lifecycle records', async t => {
+  const { workspace, stream, to } = await chat(t);
+  const input = { sessionKey: `plugin:workspaces:${stream.id}` };
+  const dispatchId = 'c0ffee00-1111-2222-3333-444444444444';
+  const activity = (id, role, phase) => workspace.channel.taskActivity(to, { snapshot: { id, role, phase, parent: dispatchId } }, input);
+  await workspace.channel.typing(to, true);
+  activity('turn-111111111111', 'dispatcher-classifier', 'running');
+  assert.deepEqual(workspace.work('operator', stream.id).records.map(({ source, state }) => [source, state]), [['turn', 'active'], ['router', 'active']]);
+  activity('turn-111111111111', 'dispatcher-classifier', 'completed');
+  activity('turn-222222222222', 'worker', 'running');
+  await saved(workspace);
+  const runs = workspace.work('operator', stream.id).records;
+  assert.deepEqual(runs.slice(0, 3).map(({ source, state, dispatchId: id }) => [source, state, id]), [
+    ['turn', 'active', undefined], ['worker', 'active', dispatchId], ['router', 'returned', dispatchId],
+  ]);
+  await workspace.channel.send(to, 'Main settled');
+  await saved(workspace);
+  assert.ok(workspace.work('operator', stream.id).records.some(run => run.source === 'worker' && run.state === 'active'));
+});
+
 test('a running turn is one active record; its tool calls are steps with the right state and a short hint', async t => {
   const { workspace, stream, to } = await chat(t);
   assert.deepEqual(workspace.work('operator', stream.id), { records: [], total: 0 }, 'an idle chat has no work');
@@ -144,6 +207,35 @@ test('the operator\'s orders of the chat appear as records with their todos, nex
   assert.equal(records[2].state, 'returned', 'a closed order is finished');
 });
 
+test('background jobs expose scoped questions and history without legacy order controls', async t => {
+  const { workspace, stream } = await chat(t);
+  workspace.orders = { backgroundJobs: true, list: key => key === `plugin:workspaces:${stream.id}` ? [
+    { id: 'job-1', status: 'open', backgroundJob: true, runtime: 'wartet', steps: [], actions: ['start'], questions: [{ id: 'q-1', text: 'Which CI run?', answer: 'do not expose' }, { id: 'bad id', text: 'Invalid' }] },
+    { id: 'job-2', status: 'done', backgroundJob: true, steps: [] },
+  ] : [] };
+  const records = workspace.work('operator', stream.id).records;
+  assert.deepEqual(records.map(record => [record.orderId, record.backgroundJob, record.state]), [['job-1', true, 'open'], ['job-2', true, 'returned']]);
+  assert.deepEqual(records[0].questions, [{ id: 'q-1', text: 'Which CI run?' }]);
+  assert.equal(records[0].actions, undefined);
+  const listing = workspace.allOrders('operator').orders;
+  assert.equal(listing.length, 1);
+  assert.equal(listing[0].streamId, stream.id);
+  assert.equal(listing[0].orderId, 'job-1');
+  assert.equal(listing[0].backgroundJob, true);
+  assert.deepEqual(listing[0].questions, [{ id: 'q-1', text: 'Which CI run?' }]);
+});
+
+test('older open orders without a plan remain visible next to bounded closed history', async t => {
+  const { workspace, stream } = await chat(t);
+  workspace.orders = { list: () => [
+    { id: 'old-open', status: 'open', steps: [] },
+    ...Array.from({ length: 10 }, (_, i) => ({ id: `closed-${i}`, status: 'done', steps: [{ id: 'step', status: 'done' }] })),
+  ] };
+  const { records } = workspace.work('operator', stream.id);
+  assert.deepEqual(records.filter(record => record.state === 'open').map(record => record.orderId), ['old-open']);
+  assert.equal(records.filter(record => record.state === 'returned').length, 5);
+});
+
 test('unresolved actions survive on the order record (also next to a run with the same text) without leaking payloads', async t => {
   const { workspace, stream } = await chat(t);
   const action = { turnId: 't1', id: 'a1', name: 'write', state: 'unknown', input: 'SECRET', result: 'SECRET' };
@@ -164,8 +256,9 @@ test('an order with unresolved actions remains visible without steps or runtime'
     { id: 'empty-order', status: 'open', original: 'No work', at: 6, steps: [], unresolvedActions: [] },
   ] };
   const { records, total } = workspace.work('operator', stream.id);
-  assert.equal(total, 1);
+  assert.equal(total, 2);
   assert.equal(records[0].id, 'order-held-order');
+  assert.equal(records[1].id, 'order-empty-order');
   assert.deepEqual(records[0].tasks, []);
   assert.equal(records[0].runtime, undefined);
   assert.deepEqual(records[0].unresolvedActions, [{ turnId: 'turn-1', id: 'call-1', name: 'send_message', state: 'unknown' }]);

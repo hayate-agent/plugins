@@ -1,0 +1,33 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import os from 'node:os';
+import path from 'node:path';
+import { Workspace } from '../service.mjs';
+import { workspaceRequest } from '../../agent-link/workspace-protocol.mjs';
+
+test('native AgentOS entries appear in the operator chat list without changing MCP or existing titles', async t => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'native-agentos-chat-'));
+  const workspace = new Workspace({ home, cwd: home, executionContexts: { async bind() {} } });
+  await workspace.open();
+  await workspace.channel.start(async () => { assert.fail('Projection must not execute a second run'); });
+  t.after(async () => { await workspace.stop(); await rm(home, { recursive: true, force: true }); });
+  const mcpId = randomUUID();
+  await workspace.projectMcpOrder({ id: mcpId, title: 'Codex', status: 'queued', createdAt: 123, updatedAt: 123, request: 'MCP request' });
+  const runId = randomUUID();
+  await workspace.projectAgentOsRun({ runId, goal: 'Review the result\nwith context' });
+  await workspace.projectAgentOsRun({ runId, goal: 'Not a rename', result: 'Verified' });
+  await workspace.projectAgentOsRun({ runId, result: 'Duplicate' });
+  const config = { shareStandalone: true, shareExternalMcpOrders: true };
+  const list = (owner, settings = config) => workspaceRequest(workspace, settings, owner, 'streams', { action: 'list' });
+  const streams = (await list('operator')).streams;
+  const native = streams.filter(s => s.origin === 'agentos');
+  assert.equal(native.length, 1);
+  assert.equal(native[0].title, 'AgentOS · Review the result with context');
+  assert.equal(streams.find(s => s.id === mcpId).title, 'MCP · Codex');
+  assert.deepEqual(workspace.stream('operator', native[0].id).messages.map(m => m.text), ['Review the result\nwith context', 'Verified']);
+  assert.equal((await list('other')).streams.length, 0);
+  assert.equal((await list('operator', {})).streams.length, 0);
+  await assert.rejects(workspace.submit('operator', native[0].id, { id: randomUUID(), text: 'Not a native run' }), /Use AgentOS/);
+});

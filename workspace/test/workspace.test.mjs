@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Workspace } from '../service.mjs';
 import { Store } from '../../shared/store.mjs';
+import { workspaceRequest } from '../../agent-link/workspace-protocol.mjs';
 
 async function setup(t) {
   // macOS: tmpdir() is a symlink (/var -> /private/var); the service reports real paths.
@@ -17,6 +18,16 @@ async function setup(t) {
   await service.open(); t.after(async () => { await service.stop(); await rm(home, { recursive: true, force: true }); });
   return { service, home, a, b, bindings };
 }
+test('an active MCP order never blocks operator input in its chat', async t => {
+  const { service } = await setup(t);
+  const id = randomUUID(), now = Date.now();
+  await service.projectMcpOrder({ id, title: 'MCP', createdAt: now, updatedAt: now, status: 'queued', request: 'original' });
+  const delivered = []; await service.channel.start(async input => { delivered.push(input); });
+  for (const mode of [undefined, 'steer', 'followUp']) {
+    await service.submit('operator', id, { id: randomUUID(), text: 'next ' + (mode ?? 'default'), ...(mode ? { mode } : {}) }, { classifyDelivery: true });
+  }
+  assert.equal(delivered.length, 3);
+});
 test('changed payload after unknown delivery is an identity conflict, including concurrent retries', async t => {
  const { service } = await setup(t);
  const chat = await service.createStream('operator', { title: 'Unknown delivery' });

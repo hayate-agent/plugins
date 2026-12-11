@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { AgentHub } from './service.mjs';
+import { hubModelTool } from './model-tool.mjs';
 export { AgentHub };
 
 export default {
@@ -21,6 +22,7 @@ export default {
       hub.registerAdapter(name, adapter.implementation);
     }
     api.registerService('agent-hub', 1, hub);
+    if (config.modelToolPrincipals !== undefined) api.registerTool(hubModelTool(hub, config.modelToolPrincipals));
     api.registerCommand({ name: 'agent-hub', admin: true,
       help: 'Headless registry: list | pair [https://webui-origin] | connect <JSON> | check <id> | update <JSON> | request <JSON> | sync <project-id> | remove <id>. Never put tokens or passwords in commands.',
       async run(args) {

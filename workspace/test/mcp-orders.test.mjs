@@ -13,7 +13,7 @@ async function setup(t) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'ws-mcp-')); t.after(() => rm(home, { recursive: true, force: true }));
   const store = new Store(path.join(home, 'orders.json'), { version: 1, orders: [] }); await store.load();
   const gateway = new McpGateway({ config: { listen: { port: 0 }, resource: 'http://127.0.0.1/mcp', oauth: { issuer: idp.issuer, audience: 'a' }, clients: [{ id: 'codex', match: { clientIds: ['c'] } }] }, store });
-  const channel = gateway.channel(); await channel.start(async () => {}, { cancel: async () => 'queued' });
+  const channel = gateway.channel(); await channel.start(async () => {}, { mcpConversationSessions: 1, cancel: async () => 'queued' });
   t.after(() => channel.stop?.());
   const services = new Map(), stops = [];
   const api = { home, cwd: home, agent: 'Hayate', services, executionContexts: { async bind() {} }, onStop: fn => stops.push(fn),

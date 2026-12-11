@@ -73,10 +73,14 @@ export class CronReports {
     try { files = await readdir(this.directory); }
     catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; }
     const reports: CronReport[] = [];
-    for (const file of files.filter(name => /^[a-f0-9]{64}\.json$/.test(name))) {
-      const report = await this.get(file.slice(0, -5));
-      if (report?.audience === "user" && report.destination?.channel === destination.channel &&
-          report.destination.target === destination.target && report.destination.thread === destination.thread) reports.push(report);
+    const eligible = files.filter(name => /^[a-f0-9]{64}\.json$/.test(name));
+    for (let start = 0; start < eligible.length; start += 8) {
+      // Bound filesystem pressure; Promise.all retains directory order for ties.
+      const batch = await Promise.all(eligible.slice(start, start + 8).map(file => this.get(file.slice(0, -5))));
+      for (const report of batch) {
+        if (report?.audience === "user" && report.destination?.channel === destination.channel &&
+            report.destination.target === destination.target && report.destination.thread === destination.thread) reports.push(report);
+      }
     }
     return reports.sort((a, b) => b.createdAt - a.createdAt).slice(0, Math.min(20, Math.max(0, limit)));
   }

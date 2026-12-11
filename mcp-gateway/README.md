@@ -5,7 +5,7 @@ to this Hayate agent and **poll status and results**. The agent never calls them
 
 | Tool | Purpose |
 |---|---|
-| `hayate_submit {text, title?, idempotencyKey?}` | Creates an order and returns at once with its `id` (`queued`). |
+| `hayate_submit {text, title?, idempotencyKey?, conversationId?}` | Creates an order and returns its `id` and `conversationId`. Omit `conversationId` to start a chat; reuse it for a follow-up in the same chat. |
 | `hayate_get {id}` | Returns status (`queued`, `running`, `done`, `failed`, `cancelled`) and the ordinary final answer as `result` when available. `resultStatus` is `pending`, `unavailable`, or `released` (available automatically). With a Core that advertises `finalReplies`, successful orders stay `running` until the durable reply is stored; an empty reply settles with `unavailable`. Older hosts may return only the terminal status. |
 | `hayate_list {active?}` | Lists your own orders, newest first. |
 | `hayate_stop {id}` | Stops a queued or running order of your own. |
@@ -15,12 +15,12 @@ to this Hayate agent and **poll status and results**. The agent never calls them
   text says. Each order is its own turn and is never merged into or interrupting another.
 - **Per-principal identity and conversation.** Order ownership and conversation are scoped to
   the verified issuer, subject and OAuth client ID (when present), not to a gateway rule or group.
-  Foreign ids answer "No such order". Register each agent with its own OAuth identity and
+  Foreign and unknown order or conversation IDs are indistinguishable. Register each agent with its own OAuth identity and
   credentials; agents using the exact same credentials cannot be distinguished.
 - **Optional `idempotencyKey`** (1–128 printable ASCII characters) makes a retry safe: the same
-  principal, key and trimmed `text`/`title` return the existing order's current view, with no second
+  principal, key, `conversationId` and trimmed `text`/`title` return the existing order's current view, with no second
   delivery and no second order; the same key with different content fails with `409`. Keys are per
-  principal. The key is stored on the order record (content only as a hash), so it lives exactly as
+  principal. The key and its normalized-content hash are stored on the order record, so it lives exactly as
   long as that record: open orders always, finished orders until they fall out of the newest 200
   finished orders of the principal (pruned when a later order is submitted). After that the key is
   forgotten and the same key creates a new order. If the delivery throws, the order is marked
@@ -32,19 +32,86 @@ to this Hayate agent and **poll status and results**. The agent never calls them
 - **No active-order or daily submission quota.** The host still schedules turns; acceptance does
   not mean a turn has started. List and finished-history bounds do not restrict submission.
   The obsolete `maxActive` and `maxPerDay` fields are ignored and can be removed.
-- **Operator access:** `/mcp-clients list`, `/mcp-clients stop <id>`. The WebUI shows the MCP
-  conversations (`plugin:mcp:*`). Legacy orders recorded against a rule without a verifiable
-  owner stay available to the operator, not to an arbitrary new principal.
+- **Operator access:** `/mcp-clients list`, `/mcp-clients stop <id>`. The WebUI shows new MCP
+  orders as normal operator-owned chats in the sidebar. Legacy orders recorded against a rule without a
+  verifiable owner stay available to the operator, not to an arbitrary new principal.
+
+## Follow up in the same MCP chat
+
+Save `conversationId` from a submit, get or list response. It is the initial order ID
+for an existing order that pre-dates this feature. `done` settles a single order, not
+the conversation. Send a **new** order with the same `conversationId`:
+
+```json
+{ "conversationId": "<saved chat UUID>", "text": "Please explain the second finding.", "idempotencyKey": "clarify-second-finding-1" }
+```
+
+The returned `id` is new. Poll or stop that **order ID**; it does not change the
+old result. Both turns appear in the existing operator WebUI chat and use a
+model session scoped to that conversation and authenticated principal. New chats
+never share model history. Existing orders keep their IDs; the first continuation
+of a legacy chat bootstraps only from its own recent requests, not from answers
+produced in the old shared session or private WebUI messages. No workspace
+project mapping is needed. A chat must still have a retained order owned by the
+authenticated principal. An archived or deleted chat (or its project) must be
+restored by the operator. If continuation is unavailable, the gateway returns
+an error rather than opening a new chat.
+
+To steer a running turn, send `hayate_submit` with `mode: "steer"`, the same
+`conversationId` and a fresh `idempotencyKey`. Steering is delivered only to the
+specific running turn; an idle chat or a turn that no longer accepts steering
+is not silently restarted. Poll the returned steering order ID. The shared
+answer appears once in the chat. To stop the work, stop the original running
+order. The gateway requires a Core that applies OAuth tool policy to isolated
+conversation sessions before admitting new orders.
+
+## Optional: shared workspace chats
+
+Besides orders, a client can read and write a **persisted workspace chat** (the same chat the WebUI shows).
+This is off unless the private `mcp-gateway.json` maps a client explicitly; nothing is derived from the token and
+the client never becomes `operator`:
+
+```json
+"workspace": { "clients": [{ "client": "codex", "principal": "mcp-codex", "projects": ["<workspace project id>"] }] }
+```
+
+`client` is a rule `id` from `clients`; `principal` is the workspace owner of the chats (create the project and chats
+as that principal); `projects` are the only projects visible. Invalid or unknown entries fail the start. It needs the
+`workspace` plugin (service `workspaces`) in the same agent; without it the tools answer "not enabled".
+Mapped clients additionally get:
+
+| Tool | Purpose |
+|---|---|
+| `hayate_chat_list {}` | Chats of the mapped projects. |
+| `hayate_chat_read {streamId, before?}` | One page of messages (newest first), including the agent's replies. |
+| `hayate_chat_send {streamId, id, text, mode?}` | Hands the message to the agent; `{accepted:true,id}` means stored and handed over, not answered. The answer arrives in the same chat. |
+
+They call the workspace protocol (`workspaceRequest`, `messages.read/send`) as a non-operator, non-sharing caller, so
+authorization and `Workspace.submit` are unchanged: the same `id` (UUID v4) is never delivered twice, a different text
+under a used id gives `MESSAGE_IDENTITY_CONFLICT`, a rejected pre-delivery gives `PRE_DELIVERY_REJECTED`, and an unclear
+outcome gives `SEND_OUTCOME_UNKNOWN` – retry with the same `id`. Foreign chats answer "Peer request refused".
 
 ## Operator dashboard
 
-Open the agent’s sidebar menu and select **Orders…**. MCP submissions are in that list, marked **MCP**.
-Use the normal stop action, or open **Details** to inspect internal progress and output. Neither is sent
+New submissions appear in the ordinary chat sidebar with the initial title prefix **MCP ·**. The chat
+contains the request and agent reply. The original turn still runs as the OAuth identity, and an
+operator follow-up stays in the operator chat (it never goes to the MCP requester). **Orders…** still
+provides the overview and controls; open **Details** there for internal progress and output. Neither is sent
 to external clients. The owning client receives only the ordinary Core-marked final answer with known
 credential patterns redacted. There is no operator release step. On older Core builds lacking the final
 reply marker or for historical orders without such a reply, the result stays unavailable; raw output is
 never substituted. For an agent connected outward to an operator WebUI, set `"shareExternalMcpOrders": true` in its `agent-link-outbound.json` and grant the relay
-`streams` and `messages`. Inbound peers cannot use these operations, even when projects are shared.
+`streams` and `messages`. Inbound peers cannot read or control these chats, even when projects are shared.
+
+### Historical operator chats
+
+For previously finished orders whose ledger lacks the request, prepare a private, operator-owned
+`<agent home>/mcp-gateway/operator-chat-history.json` (`0600`) containing
+`{"version":1,"orders":[{"id":"<existing order UUID>","request":"<original request>","reply":"<actual reply>"}]}`.
+Use a verified order-to-turn binding, not a title or a similar request. Do not copy entire session
+files, tool output, prompts or other turns. On startup the plugin imports this bounded manifest without
+admitting input, changing status or OAuth ownership, or filling `hayate_get` with the internal reply.
+Keep the archive unchanged; the manifest can be removed after the expected chats have been verified.
 
 ## Tool access per external identity
 
@@ -81,8 +148,7 @@ without an enabled MCP identity gets `403`. Browser MCP requests with a foreign 
 
 No separate service or package is needed. The plugin serves a small OAuth 2 authorization server
 on the MCP listener. It supports `client_credentials`, using `client_secret_basic` or
-`client_secret_post`. It does not offer browser login, dynamic registration or refresh tokens.
-Use an external issuer if interactive login is needed.
+`client_secret_post`. Browser sign-in is opt-in. The bundled issuer does not offer dynamic registration or refresh tokens.
 
 Register one OAuth client per agent and generate a distinct random secret for each. Store the secret in the client credential
 store (e.g. OpenBao), and put only its SHA-256 digest in the private gateway config:
@@ -113,6 +179,30 @@ Tokens last five minutes and become invalid on restart (the signing key is not s
 The default scope is `hayate:orders`. When configuring the bridge below, use the bundled issuer URL
 and the same registered client ID and secret. Alternatively exchange the client credentials for
 an access token at the token endpoint, then pass only that access token to the MCP client.
+
+### Optional: browser sign-in with the bundled issuer
+
+In the private gateway config, `oauth.bundled.interactive.clients` registers public clients as
+`{ "id": "hayate-browser", "redirectUris": ["http://127.0.0.1:8080/callback"] }`. Configure the
+same client ID and a fixed callback URL on the MCP client. The callback must match exactly;
+it is not the LAN MCP URL. Client IDs must not overlap with confidential machine clients.
+
+For operator-managed setup, set `oauth.bundled.interactive.accountId` to a stable ID and
+`ownerSetupKeySha256` in the same `interactive` block to the lowercase SHA-256 digest of a
+separate random 32-byte base64url key (43 characters). Keep the key in the operator's password
+manager, separate from machine credentials. Grant MCP access by matching subject `user:<accountId>`.
+
+Run `/mcp account <name>` or open **MCP sign-in… → Set up account · <name>** in Hayate.
+Both open the gateway's form. Enter the owner key, username and new password in that form only.
+The gateway saves a salted password hash in its private `browser-account.json` and revokes existing
+user access tokens on change. Then use `/mcp login <name>` or **Sign in · <name>** to approve access.
+Alternatively, use an immutable `interactive.account` with `id`, `username`, `salt` (16-byte hex)
+and `hash` (32-byte hex, Node scrypt with the salt decoded to bytes), without managed setup.
+
+With an HTTPS proxy, route `/hayate-oauth/authorize` and (if managed setup is enabled)
+`/hayate-oauth/account`; do not log form bodies, OAuth query strings or cookies.
+Codes are one-use, expire in a minute and require S256 PKCE.
+Machine clients continue using `client_credentials` with no registration or secret changes.
 
 ### Replace the bundled issuer with Keycloak, Okta or another compatible provider
 

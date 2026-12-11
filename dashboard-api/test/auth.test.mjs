@@ -25,6 +25,32 @@ test('direct TLS authenticates every API, uses secure cookies and refuses CSRF, 
   assert.equal((await f.call('/api/state', { headers: { Cookie: Cookie + '; ' + Cookie } })).status, 401);
 });
 
+test('authenticated operator account setup returns an uncached response outside the command ledger', async t => {
+  const f = await tlsFixture(); t.after(() => f.stop());
+  const url = 'https://gateway.invalid/account?ticket=test-only';
+  let calls = 0;
+  f.workspace.mcpOAuth = { accountSetup: server => { assert.equal(server, 'hermes'); calls++; return { url }; } };
+  const route = '/api/workspace/agents/local/request';
+  const body = { capability: 'messages', input: { action: 'mcp-oauth', operation: 'account-setup', server: 'hermes' } };
+  const login = await f.call('/api/auth/login', { method: 'POST', body: { username: 'admin', password: f.password } });
+  const Cookie = login.headers['set-cookie'][0].split(';')[0];
+  const rejected = await f.call(route, { method: 'POST', headers: { Cookie }, body: { ...body, opId: 'account-setup-test-1' } });
+  assert.equal(rejected.status, 400);
+  assert.equal(calls, 0);
+  const response = await f.call(route, { method: 'POST', headers: { Cookie }, body });
+  assert.equal(response.status, 200);
+  assert.match(response.headers['cache-control'], /no-store/);
+  assert.deepEqual(JSON.parse(response.text), { url });
+  assert.equal(calls, 1);
+  const hermes = { capability: 'messages', input: { action: 'hermes-mcp-server', operation: 'setup' } };
+  const hermesRoute = '/api/workspace/agents/hermes-test/request';
+  const unauthenticated = await f.call(hermesRoute, { method: 'POST', body: hermes });
+  assert.equal(unauthenticated.status, 401);
+  const durable = await f.call(hermesRoute, { method: 'POST', headers: { Cookie }, body: { ...hermes, opId: 'hermes-account-test-1' } });
+  assert.equal(durable.status, 400);
+  assert.equal(JSON.parse(durable.text).executed, false);
+});
+
 test('logout revokes already-open legacy and workspace SSE connections', async t => {
   const f = await tlsFixture(); t.after(() => f.stop());
   const login = await f.call('/api/auth/login', { method: 'POST', body: { username: 'admin', password: f.password } });

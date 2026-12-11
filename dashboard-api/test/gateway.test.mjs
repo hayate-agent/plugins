@@ -54,7 +54,10 @@ test('ambiguous host acceptance returns error and permits same-ID retry', async 
   const { post, chat, get } = await setup(t, async () => { if (++attempts === 1) throw Error('secret internal error'); });
   const body = { id: randomUUID(), text: 'retry me' };
   const failed = await post(`/api/chats/${chat.id}/messages`, body);
-  assert.equal(failed.status, 500); assert.doesNotMatch(await failed.text(), /secret/);
+  assert.equal(failed.status, 500);
+  const { error } = await failed.json();
+  assert.match(error, /retry with the same message ID/);
+  assert.doesNotMatch(error, /secret/);
   assert.equal((await post(`/api/chats/${chat.id}/messages`, body)).status, 202);
   assert.equal((await get(`/api/chats/${chat.id}`)).messages.length, 1);
 });

@@ -17,6 +17,18 @@ test('a Hayate agent lists the MCP tools for dashboards and marks only declared 
   assert.deepEqual(await ask({ action: 'dashboard-tools', op: 'list' }), { tools: [{ name: 'mcp__ado__list_tickets', kind: 'read' }, { name: 'mcp__ado__close_ticket', kind: 'write' }] });
 });
 
+test('the Hayate dashboard catalog pages after policy filtering; a later write remains callable', async () => {
+  const write = { name: 'close_ticket', kind: 'write' };
+  const reads = Array.from({ length: 64 }, (_, i) => ({ name: `read_${i}`, kind: 'read' }));
+  const ws = { ...workspace, dashboardTools: { list: async () => [...reads, write], call: async name => name } };
+  assert.deepEqual(await ask({ action: 'dashboard-tools', op: 'list' }, ws), { tools: reads, nextOffset: 64 });
+  assert.deepEqual(await ask({ action: 'dashboard-tools', op: 'list', offset: 64 }, ws), { tools: [write] });
+  assert.deepEqual(await ask({ action: 'dashboard-tools', op: 'call', tool: write.name }, ws), { result: write.name });
+  const readOnly = { ...ws, dashboardToolsMode: 'read' };
+  assert.deepEqual(await ask({ action: 'dashboard-tools', op: 'list' }, readOnly), { tools: reads });
+  await assert.rejects(ask({ action: 'dashboard-tools', op: 'call', tool: write.name }, readOnly), { status: 403 });
+});
+
 test('an agent without MCP tools offers none (never "all")', async () => {
   assert.deepEqual(await ask({ action: 'dashboard-tools', op: 'list' }, { ...workspace, dashboardTools: undefined }), { tools: [] });
   await assert.rejects(ask({ action: 'dashboard-tools', op: 'call', tool: 'x', args: {} }, { ...workspace, dashboardTools: undefined }), { status: 403 });

@@ -1,6 +1,6 @@
 {
-  "contentDigest": "4e98172db53214ee7d7d652b3fad48c1ac63e73859510839999b13ccd358c577",
-  "coreSHA": "9f705f95cab79b9896879dcb63f0da07db80928b",
+  "contentDigest": "92498abf17717a94fa0a68a46def381b9535cb0abc4b7de9c301402d07040b82",
+  "coreSHA": "71c1c471e2b1c2b39848ca6e8250973209228da8",
   "files": [
     {
       "mode": "100644",
@@ -20,17 +20,22 @@
     {
       "mode": "100644",
       "path": "README.md",
-      "sha256": "ec1319f02c72b008c09c61fe821c9af545332adbf8ba40c683842e9a7a5c19cd"
+      "sha256": "8243478356f3a923e8641c97a1d0f5976cfbc4a9be9c4b1d7d4a902d044537c4"
     },
     {
       "mode": "100644",
       "path": "agent-hub/README.md",
-      "sha256": "fb33c69c5a4884438ecd7ddbb3ea57090a3b5b07f8fcad63824527bc6cf19440"
+      "sha256": "74e6388c99d8f4c483ab1c39211af7931daecf750efa8b8a3c88d45967547b05"
     },
     {
       "mode": "100644",
       "path": "agent-hub/index.mjs",
-      "sha256": "ee9dc19dff19f5eb4819066d7ab3477f5cf8c5f376770d2dfa91825598e774e0"
+      "sha256": "28e315aea6fcb9cbe727307c6f6192bb3855678e8c6c564fdb8848ade73b1645"
+    },
+    {
+      "mode": "100644",
+      "path": "agent-hub/model-tool.mjs",
+      "sha256": "36c4f1c49743f5bbc001f048cf25b4865a01b06a4577448a5fab22af747de29c"
     },
     {
       "mode": "100644",
@@ -46,6 +51,16 @@
       "mode": "100644",
       "path": "agent-hub/test/hub.test.mjs",
       "sha256": "e948cccc6201c61c1b4a664eb44dfe30228229350565dcc25bcbf219b20b6f92"
+    },
+    {
+      "mode": "100644",
+      "path": "agent-hub/test/model-tool-activation.test.mjs",
+      "sha256": "46d33b61ca7f8dddeeb9913bfd1b2fc604cee6fefc23050943739e951a502fad"
+    },
+    {
+      "mode": "100644",
+      "path": "agent-hub/test/model-tool.test.mjs",
+      "sha256": "8016aedbab76c5e16bf33b82c3161384f1b00b23b1e0b74627572f23137c7274"
     },
     {
       "mode": "100644",
@@ -120,12 +135,17 @@
     {
       "mode": "100644",
       "path": "agent-link/server.mjs",
-      "sha256": "9a5dcffad61bff0fa82a05bcbae2cce93bfe44a4a57b095527899acbe46cee13"
+      "sha256": "f91f7cd3016e848d8b77de859a78e6e467d3014eaf13e19c3249075ab50c9712"
+    },
+    {
+      "mode": "100644",
+      "path": "agent-link/test/agent-settings.test.mjs",
+      "sha256": "24a2140e697a4d1d4705278979b7ba5a244b33409476aacaa140ef16475c3275"
     },
     {
       "mode": "100644",
       "path": "agent-link/test/dashboard-tools.test.mjs",
-      "sha256": "1cad31d2b978cd5c0960a3e8160815cb1f97418301893ed00ccced5db9839ff6"
+      "sha256": "c1346b15102a64c202037ce92eb7ff2e1a57a751fbfba15536c6ebb5122b5c36"
     },
     {
       "mode": "100644",
@@ -144,33 +164,38 @@
     },
     {
       "mode": "100644",
+      "path": "agent-link/test/mcp-oauth.test.mjs",
+      "sha256": "a5cfc6d51ea25ccf61c1e465f5098765461eccf7e9353a9469ac733b15e52d46"
+    },
+    {
+      "mode": "100644",
       "path": "agent-link/test/websocket-host.test.mjs",
       "sha256": "c4eb876210985c5f52955dd628446026faaa9aedc02faf8d31139f862446b7bf"
     },
     {
       "mode": "100644",
       "path": "agent-link/test/websocket.test.mjs",
-      "sha256": "e6e433643f2e3560e97011dc85c55bc077c598cc5c85469c0d9e5b12197e7f06"
+      "sha256": "61b0debc5b88143a0e49a20639a8edf652907d9f8e93365ed5cd57ce455ac42a"
     },
     {
       "mode": "100644",
       "path": "agent-link/transport.mjs",
-      "sha256": "5ffc46d7ffaf162b5f0052c0fab2b748d2b4280c0b59f8034ce4086fcda840c3"
+      "sha256": "4ab73f8e0b207b6641379d78ed572d013656610ccc6d6dc589c6d645b3baf4ea"
     },
     {
       "mode": "100644",
       "path": "agent-link/websocket-client.mjs",
-      "sha256": "05652ba90f9472eaaf306f6272228ff5a701647aa91bc1db385ef533e7faecfe"
+      "sha256": "8a4be2c31218c2c1fa3d7451eb7cf8855ff01345d2b93fe34d422c9cf6b5496e"
     },
     {
       "mode": "100644",
       "path": "agent-link/websocket-relay.mjs",
-      "sha256": "d3372c2583cef1d9415b5d1240837e55234b14cf15c7b8baf1fb84e1294be6ec"
+      "sha256": "2b9eb3e4606604748fcb9977bf10d911d4d9e74fb1361efc0f90d13e7d47d8bc"
     },
     {
       "mode": "100644",
       "path": "agent-link/workspace-protocol.mjs",
-      "sha256": "4536f328095dd06f1070bc1555857158eb592c0802176f6cb1d0a143fbddedb4"
+      "sha256": "1de78637e27ca14ee337ec69d8bedaf6651a64fc9427a527f4deb1c04cf2ad75"
     },
     {
       "mode": "100644",
@@ -685,7 +710,7 @@
     {
       "mode": "100644",
       "path": "dashboard-api/index.mjs",
-      "sha256": "e72876691d91d9b4ca51825af3f96d7b5ccdbcb7fedd98c89b84fd1d3e97ca92"
+      "sha256": "ff5c0df6ece85e90a3fe049894a8bbbb34e963f6b94025ef4174aba642f8265b"
     },
     {
       "mode": "100644",
@@ -700,7 +725,7 @@
     {
       "mode": "100644",
       "path": "dashboard-api/relay-errors.mjs",
-      "sha256": "b84bad7b7a4170a40c6f75c21d41a912fef81b287777367af09f14d483533cd4"
+      "sha256": "bcefef889de8a6b2afdf195bffaf0c4b8a2463bf6763e505f373ce1bdca153f6"
     },
     {
       "mode": "100644",
@@ -715,12 +740,17 @@
     {
       "mode": "100644",
       "path": "dashboard-api/test/agent-parity.test.mjs",
-      "sha256": "012428edefc7c9c46542faf5fdafb348b879c4eef07368b43db0b966a74c8eca"
+      "sha256": "cf3d5c4fc3f6da2c8f0d4b34ae6afda8e4412254f4a9a3c7c8a20db4a004fa9d"
+    },
+    {
+      "mode": "100644",
+      "path": "dashboard-api/test/agent-read-errors.test.mjs",
+      "sha256": "677e844962b27a8c3453e159af9cc32143e61cbf2f061d77ebf600fa4259486c"
     },
     {
       "mode": "100644",
       "path": "dashboard-api/test/auth.test.mjs",
-      "sha256": "8eaafb0b73354a4baa385c11ccf875ee3080748b98988cdd92034c8e516bd4a2"
+      "sha256": "86df5389672a72f1dbab0eb7634a2c115619f27c199c2a9f95f2eb6d8d510cf3"
     },
     {
       "mode": "100644",
@@ -770,7 +800,7 @@
     {
       "mode": "100644",
       "path": "dashboard-api/test/gateway.test.mjs",
-      "sha256": "2568aa7a0938bdb9a81f3f9ce965b8e81f0f59d3d26b973fec053100b5e28f57"
+      "sha256": "f66ed75706bb929d6f98c1218f1f1843920b9ce3373a126e0998f1ab70bdd5ed"
     },
     {
       "mode": "100644",
@@ -880,7 +910,7 @@
     {
       "mode": "100644",
       "path": "dashboard-api/workspace-http.mjs",
-      "sha256": "9cc8e61f1a147780d967d082cb55c3ac4fead849ae310a40ee4a1c0059f4632b"
+      "sha256": "56f4e1c26dfcd6375ee4004ca923044c5a2df51da7c78cb0e91e186ab28be106"
     },
     {
       "mode": "100644",
@@ -890,7 +920,7 @@
     {
       "mode": "100644",
       "path": "docs/agent-link-websocket.md",
-      "sha256": "4c038f423dfe5fd86f145c0ab5915a40a8dab62053d694d07abf75e047942aad"
+      "sha256": "3f1c300ac3d9322e1a3c38aacd65f5d973025054822644ae09100db7f6ed02df"
     },
     {
       "mode": "100644",
@@ -931,6 +961,11 @@
       "mode": "100644",
       "path": "docs/memory-handoff.md",
       "sha256": "2782976cdfd8f378da914c010d56923c9bf367b1e7d254d50b925153e077af16"
+    },
+    {
+      "mode": "100644",
+      "path": "docs/overlay-release.md",
+      "sha256": "a16325db9b53abd07f35dcdd35b688d1a93a94ecc97f35d8d11904bbef73dcdb"
     },
     {
       "mode": "100644",
@@ -1124,6 +1159,51 @@
     },
     {
       "mode": "100644",
+      "path": "hermes-mcp-gateway/README.md",
+      "sha256": "02061cddf3f2335d1a48466a2c778274570aff8e1caa417d9074ec29ce36a96f"
+    },
+    {
+      "mode": "100644",
+      "path": "hermes-mcp-gateway/__init__.py",
+      "sha256": "e18d0d5ef155f700b39d3804f98b9f1fc466ffbd8831ec3a5d6b19d92c1b9845"
+    },
+    {
+      "mode": "100644",
+      "path": "hermes-mcp-gateway/control.mjs",
+      "sha256": "235b60a1e9d80be19b471cfc50081b75a126d26432abb8f0f44db551b508c212"
+    },
+    {
+      "mode": "100644",
+      "path": "hermes-mcp-gateway/gateway.test.mjs",
+      "sha256": "252b4f265b4135bd5611ebb591531317d6899930b6a508669944cba9e317e76a"
+    },
+    {
+      "mode": "100644",
+      "path": "hermes-mcp-gateway/machine-grants.mjs",
+      "sha256": "0d567e44a6eb31155b1b28e35fd5dcf01702f1babb45e20e107ecab90036cea0"
+    },
+    {
+      "mode": "100644",
+      "path": "hermes-mcp-gateway/machine-grants.test.mjs",
+      "sha256": "8916bceda1af881aa69b7fc8b209acbd512f72f5d9f08b9b752cd465a74d19eb"
+    },
+    {
+      "mode": "100644",
+      "path": "hermes-mcp-gateway/main.mjs",
+      "sha256": "ec20bb744719fdb8bc1e4d6ace1df50458d1377bb2d2535374c9ac94b653a60a"
+    },
+    {
+      "mode": "100644",
+      "path": "hermes-mcp-gateway/orders.mjs",
+      "sha256": "333c0284e53bed8a4c4358a6effdf2ffe3ad8256e954a8305db80334fd02548a"
+    },
+    {
+      "mode": "100644",
+      "path": "hermes-mcp-gateway/plugin.yaml",
+      "sha256": "580136241272597896f7aeccefc3a9198c7dd12b1e15c9043f4435fc8f85b926"
+    },
+    {
+      "mode": "100644",
       "path": "identity/index.mjs",
       "sha256": "19e5ec1f207c8fd8ec7a927b3c65654cc59321a53d25992adf2c20995663d480"
     },
@@ -1185,12 +1265,32 @@
     {
       "mode": "100644",
       "path": "mcp-gateway/README.md",
-      "sha256": "d01628597cab9e1fd417cee921b0a73d85f2a42080830bce0c9edf0bb4549c8b"
+      "sha256": "04870cc498357668356be693833c608fb74448a2fed9083599c7f9f751f661f3"
     },
     {
       "mode": "100644",
       "path": "mcp-gateway/agent-prompt.mjs",
-      "sha256": "2e7f99d4ab27a42cbf6820e9a03d03728935732ff0b9908e5c06b3d62d2c360b"
+      "sha256": "5d801c232f0c04019ac99cec3a8a931db2b0a86ac54c485246a3cd4dc62ed9d3"
+    },
+    {
+      "mode": "100644",
+      "path": "mcp-gateway/authorization-code.mjs",
+      "sha256": "672a26c10c4ea8be52ac5115c957aee101e9d229ac5cfe3fd740b721d8fe1397"
+    },
+    {
+      "mode": "100644",
+      "path": "mcp-gateway/browser-account-setup.mjs",
+      "sha256": "e80595788c9ed9703b33809196eed6e9a3c26996019f22a6f1bebc8a3b65023c"
+    },
+    {
+      "mode": "100644",
+      "path": "mcp-gateway/browser-account-store.mjs",
+      "sha256": "a52191e1b8fc8f1b571e8220dcca3dcdcbd2b9dfecf333f5c50d4abaedfc0a05"
+    },
+    {
+      "mode": "100644",
+      "path": "mcp-gateway/browser-sign-in.mjs",
+      "sha256": "350843143789c85b3324c7638a9b0be66739716b35a2c1d871b34f3a52e41410"
     },
     {
       "mode": "100644",
@@ -1200,12 +1300,17 @@
     {
       "mode": "100644",
       "path": "mcp-gateway/index.mjs",
-      "sha256": "f5346f8a930eec891ff8d08a2df2f61d940a77d1609ab35010ef815e74bbb2e4"
+      "sha256": "921fddf83c558ff5b4d9130c54e3ec91c83eeeac38b6fb7a019e7e2ab8eb19ba"
+    },
+    {
+      "mode": "100644",
+      "path": "mcp-gateway/interactive-oauth-design.md",
+      "sha256": "3477a61411f92d46e2160d7f0998d687d1fee32b39cc73bbf81e3e5ee680b9b1"
     },
     {
       "mode": "100644",
       "path": "mcp-gateway/oauth.mjs",
-      "sha256": "373bb7e702fda89e03d12d3cf5ffbef58024e816d752ab49b313e4542d2a0ee2"
+      "sha256": "a28e6a323a69d6f47ba65fb993eb2eb6902b9cfc4c4773e7e24896c226bc8d1b"
     },
     {
       "mode": "100644",
@@ -1215,27 +1320,42 @@
     {
       "mode": "100644",
       "path": "mcp-gateway/service.mjs",
-      "sha256": "6e9647036387509adca1cea1d197f4ad079ca5439b954f724e0823e8954d099f"
+      "sha256": "6a409d6ad51753f21707d239063f62ca8ff520da6e09d7692118fb9efa0cee2d"
+    },
+    {
+      "mode": "100644",
+      "path": "mcp-gateway/test/authorization-code.test.mjs",
+      "sha256": "e44d292d6c7376d6ebc87a59dce0c8afe089df210d8b35e2c48d46c23a2338fd"
+    },
+    {
+      "mode": "100644",
+      "path": "mcp-gateway/test/chat.test.mjs",
+      "sha256": "43c39f9278a2595b309f8f2ebe761d9c69531f1dc6ef9c33c96a2e29c1466713"
     },
     {
       "mode": "100644",
       "path": "mcp-gateway/test/client.test.mjs",
-      "sha256": "5c4573a0bba083a7bd6b2c51d33a20837242b8bee8295c39f9ca5f151d66489a"
+      "sha256": "2e4f14dc1baccbca5f01b057c395692a9ff86a595bbb8aeff6948b5cbbb5e4ba"
     },
     {
       "mode": "100644",
       "path": "mcp-gateway/test/gateway.test.mjs",
-      "sha256": "128ff315f494b0f2dfe17816854576c21518cb72ab40e0049ed22cd0837c97a4"
+      "sha256": "2753be58dc569ed34092478421e7fa75f759b0bae9113fedf41af13b5d6c2dd5"
+    },
+    {
+      "mode": "100644",
+      "path": "mcp-gateway/test/hermes-machine-grants.test.mjs",
+      "sha256": "19ff14ffbde9529eaa8fcc5bb5fff48006489a76c7c1a34c17b71e80212aa689"
     },
     {
       "mode": "100644",
       "path": "mcp-gateway/test/host.mjs",
-      "sha256": "8cbecd96febcf3dbce6cfe99888b884e7a2cfbe6bd749ed9c9e5c49d2a268c83"
+      "sha256": "3c7b1afa3aa6631c467a04a26e77dc3af90751a504dd6038dde7262b42661653"
     },
     {
       "mode": "100644",
       "path": "mcp-gateway/test/oauth.test.mjs",
-      "sha256": "d8963cf207d8b06ecdf5d4e01b5e7ebe5770190760dcdfe8906290fecb883d84"
+      "sha256": "33d63a418d691cb0e5bfa8993ebb1cb29f4929a880209bfd0ab9644678b42b23"
     },
     {
       "mode": "100644",
@@ -1264,6 +1384,21 @@
     },
     {
       "mode": "100644",
+      "path": "scripts/overlay_artifact.py",
+      "sha256": "68bdcbceb33631a307df3ad9e52369dfdbd8372f971d9b708d80bef52300f2be"
+    },
+    {
+      "mode": "100644",
+      "path": "scripts/test_overlay_artifact.py",
+      "sha256": "987e3829d11a978f06f8f739499a76ba993028d6465045b5b4041511c4555acd"
+    },
+    {
+      "mode": "100644",
+      "path": "shared/mcp-delivery-refusal.mjs",
+      "sha256": "7351305abb0056f5d3ce5122284ad9f673feaf5f51ab640be810cb92c4660664"
+    },
+    {
+      "mode": "100644",
       "path": "shared/oidc.mjs",
       "sha256": "e9bd112664cc7ca7408aa24b60794d2a4a36e8d9f489f39f8ae6a067915b0d3c"
     },
@@ -1280,7 +1415,7 @@
     {
       "mode": "100644",
       "path": "shared/test/oidc-provider.mjs",
-      "sha256": "97d1509779cbd213d4e9acd2f5a09197dc3801c88c33e8b5c4b24ef6b9f09927"
+      "sha256": "293fb998b66a0f3ff763fc0975569243b85f37d044f702e18d24638f1dea4c04"
     },
     {
       "mode": "100644",
@@ -1335,7 +1470,7 @@
     {
       "mode": "100644",
       "path": "src/cron-report-plugin.ts",
-      "sha256": "528d1f1e91ba62871dad23bbdea8a9b61185964bd54ba37f14e858dc4762cd21"
+      "sha256": "a1c09e878c3ba381f6600f7273df910b98af029419faaf4d96fd22fb8d1b1bf5"
     },
     {
       "mode": "100644",
@@ -1345,7 +1480,7 @@
     {
       "mode": "100644",
       "path": "src/cron-reports.ts",
-      "sha256": "259683d237e6322917e1f41df26a8221b7fbb20a85c505669bebc521e68f8b9f"
+      "sha256": "e89fa911968b20e35d351ca6c2d217434f35dd07a46ea70f6f27bdc5ed811d59"
     },
     {
       "mode": "100644",
@@ -1530,12 +1665,12 @@
     {
       "mode": "100644",
       "path": "src/session-query-plugin.ts",
-      "sha256": "dce91d90b0e75f015e19460419febfe71a43058a8dcc2fa9e16024576f8f2586"
+      "sha256": "d60bc504450deba89cca8ae52db6670f49cec705fff59108d54b5d07273a336d"
     },
     {
       "mode": "100644",
       "path": "src/session-query-worker.py",
-      "sha256": "c5b363256e089d7f3fd476a937c38b95ca04215c043693f89dc239fa54bd4e22"
+      "sha256": "fcc3a89d0804373a771c6c0703d99e66fa6abb3d912a1d8743ab14df9cb1cd74"
     },
     {
       "mode": "100644",
@@ -1565,7 +1700,7 @@
     {
       "mode": "100644",
       "path": "src/tool-result-projector.ts",
-      "sha256": "69658e2adef5d5327797762886199b87fd3bff94f20beab8a199280e0d517746"
+      "sha256": "330b5c3a536153222e879abda872c366c0fc09fa47db351395a5dae357edc890"
     },
     {
       "mode": "100644",
@@ -1600,7 +1735,7 @@
     {
       "mode": "100644",
       "path": "test/compatibility-workflow.test.mjs",
-      "sha256": "6702ac6c8752d2ceb56dcdd5c06529e4486e5252190f2a8f49c54e435bddc30e"
+      "sha256": "bacffa9143dc0c54b35be0c6e5ed148029e4c98636c460f04fc1eb31f8cb4ef6"
     },
     {
       "mode": "100644",
@@ -1626,6 +1761,16 @@
       "mode": "100644",
       "path": "test/continuation-plugin.test.mjs",
       "sha256": "7acea1141e98929f3d8390d85e11ce90057291ee9bc7a2addf61160105bb28a8"
+    },
+    {
+      "mode": "100644",
+      "path": "test/cron-report-context.test.mjs",
+      "sha256": "64f2b590a2c2bf991667e3569189cd31a9fee6cd88e56b27aa19df4211833548"
+    },
+    {
+      "mode": "100644",
+      "path": "test/cron-report-read-batches.test.mjs",
+      "sha256": "69325be7c475b01a34dd4de1864c1158aa5ee9f272fa822c149a66f15c09225c"
     },
     {
       "mode": "100644",
@@ -1664,13 +1809,18 @@
     },
     {
       "mode": "100644",
+      "path": "test/fixtures/tool-result-projector-baseline.ts",
+      "sha256": "69658e2adef5d5327797762886199b87fd3bff94f20beab8a199280e0d517746"
+    },
+    {
+      "mode": "100644",
       "path": "test/fixtures/typesafe-choice.json",
       "sha256": "dadf5633d0c5b67bbad2339e17463ff3b63ed466b5f6c36301bd299ca79178d3"
     },
     {
       "mode": "100644",
       "path": "test/git-workflows-native.test.mjs",
-      "sha256": "f7ed4976a3aab9eb33285cacc5a11a72a695e45ec4c2a82035849a20dcfe57e8"
+      "sha256": "21e80970433ed55b29b0b8a407d6ef67cfe12f4e2059a2db6083b76ebf49d31c"
     },
     {
       "mode": "100644",
@@ -1784,6 +1934,16 @@
     },
     {
       "mode": "100644",
+      "path": "test/session-query-finite.test.mjs",
+      "sha256": "239967ccf5882c67f5a8400888421837ab9cac971c485651ba736babc328050d"
+    },
+    {
+      "mode": "100644",
+      "path": "test/session-query-stop.test.mjs",
+      "sha256": "d73cf9793d24b4a4b9c094185491a2939fde4b18071432ccb199594e28031df3"
+    },
+    {
+      "mode": "100644",
       "path": "test/slack-conversation-policy.test.mjs",
       "sha256": "2096c95345fc5b0b4891960f26692ddcc0b85812acb4aabff84d260a3964bb73"
     },
@@ -1884,6 +2044,11 @@
     },
     {
       "mode": "100644",
+      "path": "test/tool-result-projector-protected.test.mjs",
+      "sha256": "53f1655f44cae324be8056414f1bffb091ed6a94cf7794f22bde76198e4c87de"
+    },
+    {
+      "mode": "100644",
       "path": "test/typesafe-api-plugin.test.mjs",
       "sha256": "a36aee7b056e3790ec39a361d52f4308c4e57e1209c087a58199e9af7fae9c78"
     },
@@ -1969,8 +2134,68 @@
     },
     {
       "mode": "100644",
+      "path": "work-items/README.md",
+      "sha256": "3e508ea3544ad485a268e1dd315b9291abe007ccdf7c64a50c3efc3176280f4c"
+    },
+    {
+      "mode": "100644",
+      "path": "work-items/assignments.mjs",
+      "sha256": "0e3c85e69b43d4329eb881fa86e08675c172185ee0babfbc1c2d00d044391bd5"
+    },
+    {
+      "mode": "100644",
+      "path": "work-items/contract.mjs",
+      "sha256": "dcddaa54b52d95a56e9ae13bcca40dbc037dcabc5e734a8e0269be4aec6e9aa9"
+    },
+    {
+      "mode": "100644",
+      "path": "work-items/http.mjs",
+      "sha256": "e078350a762388ada7a57dfd6bf5a63cbf6950b17a6de9c023ded5753b6cbab7"
+    },
+    {
+      "mode": "100644",
+      "path": "work-items/index.mjs",
+      "sha256": "0ba4a9f20603846ff9da6b5c76352172ed076f4075d1e836859bbbf31f432e92"
+    },
+    {
+      "mode": "100644",
+      "path": "work-items/internal.mjs",
+      "sha256": "9daf808cf564ef6cad95e40f9e87ffae7bac5b67a24739c54f93b974430f6cb0"
+    },
+    {
+      "mode": "100644",
+      "path": "work-items/jira.mjs",
+      "sha256": "64cedc299d367f850d320dc6fd45ca5c5734e417f89c66a0a2ce7b0d5ac8c14c"
+    },
+    {
+      "mode": "100644",
+      "path": "work-items/package.json",
+      "sha256": "83ad07efcd27d3ad8d4d38fbc8c110a957e32c03906ae4e61542301e7481e839"
+    },
+    {
+      "mode": "100644",
+      "path": "work-items/planner.mjs",
+      "sha256": "c8b812748e40550d1f4bf844f2c675b2b8ed01e5a8fe7cc5ca09fc51eaea487d"
+    },
+    {
+      "mode": "100644",
+      "path": "work-items/test/work-items.test.mjs",
+      "sha256": "0c5a58b9362f79863b7971ac41f4938915bd08ef85cfb0c6deae8d1e7890f200"
+    },
+    {
+      "mode": "100644",
+      "path": "work-items/todoist.mjs",
+      "sha256": "5fbe07ce5578b7149be40e2f4ca9489056d04d8f25962b65faad52fff06e16ab"
+    },
+    {
+      "mode": "100644",
       "path": "workspace/.npmrc",
       "sha256": "b962362ebe7560b534e834c2ede51186c2e3fceb94e12cc434a11180f22391f2"
+    },
+    {
+      "mode": "100644",
+      "path": "workspace/agentos-tasks.mjs",
+      "sha256": "f9fdebb17bf137d1904e111fb5c026f89f4269eecd26046d422045bd98550c6c"
     },
     {
       "mode": "100644",
@@ -1985,7 +2210,7 @@
     {
       "mode": "100644",
       "path": "workspace/event-log.mjs",
-      "sha256": "1ced5547676114f063fd09b24f67fd42394126799c3e08257c059b1563b4de31"
+      "sha256": "7f5aa95fd6e5f12d792c937ef39f3a9f601a1087c394ef1f6ee2e7980113a237"
     },
     {
       "mode": "100644",
@@ -1995,7 +2220,7 @@
     {
       "mode": "100644",
       "path": "workspace/index.mjs",
-      "sha256": "8e7c8775bed5c80c23d0375ec29d34a7df25339e8d09ff3dc40533917425be5b"
+      "sha256": "4c43c263ea19b82591c94e138044ebe1af179bdde45303590004d40e5a2f9021"
     },
     {
       "mode": "100644",
@@ -2025,7 +2250,12 @@
     {
       "mode": "100644",
       "path": "workspace/service.mjs",
-      "sha256": "1b6e9fe53a2bed0e8fb79b8dc0a41cb3345adb962fe98307e7249a86ac8443a4"
+      "sha256": "3869cefa37a0d3af52285e323388331bbb31055ab5fe20c0528d8fe482d1b96d"
+    },
+    {
+      "mode": "100644",
+      "path": "workspace/test/ack-timing.test.mjs",
+      "sha256": "08e87edd93d0bc8148a474ed501ca9f4b5b9768742439413bf71d3351abe4bd3"
     },
     {
       "mode": "100644",
@@ -2034,8 +2264,18 @@
     },
     {
       "mode": "100644",
+      "path": "workspace/test/agentos-projection.test.mjs",
+      "sha256": "b0daebb128c4682fb2df63070d64364c18be9dfa400be5742692cb7ccaaa27fd"
+    },
+    {
+      "mode": "100644",
+      "path": "workspace/test/agentos-tasks.test.mjs",
+      "sha256": "4224efcdd870533fc3cc2890f0f3ec7018e4ed33a2c4c02e77b7047bff98da98"
+    },
+    {
+      "mode": "100644",
       "path": "workspace/test/assistant-lifecycle.test.mjs",
-      "sha256": "21dd9988161eb82458894a9bc7d0d43ac95caed88d0ffbc355390c3a4644c6a4"
+      "sha256": "24cfbcf79fec5751e526b2e4cfe4fc0a4022c76acd625d1cd49792d46aea0e50"
     },
     {
       "mode": "100644",
@@ -2084,8 +2324,13 @@
     },
     {
       "mode": "100644",
+      "path": "workspace/test/mcp-chats.test.mjs",
+      "sha256": "2d5c61e45ee11a423f27f17c0aa2a61e69327809bbbc83d2ffa6e9907d134dbe"
+    },
+    {
+      "mode": "100644",
       "path": "workspace/test/mcp-orders.test.mjs",
-      "sha256": "6928bb09971d93991c9c5c64790c9c961c6205e6fc5dfec6e2a687de038bef07"
+      "sha256": "6f65c20f77c356e05a198f2e7c720c0bf09e2004d0b6a92973f53c3f2423c3b6"
     },
     {
       "mode": "100644",
@@ -2140,7 +2385,7 @@
     {
       "mode": "100644",
       "path": "workspace/test/session-model.test.mjs",
-      "sha256": "53f9d34c8a204d22b752a15c2fe6a2ab99fcab4d9f607c7d94126dde129af37a"
+      "sha256": "9ef91dff7b6dfd6577ae9e0086e9f013f7289cb68984925be9ddabcc14d74274"
     },
     {
       "mode": "100644",
@@ -2150,15 +2395,15 @@
     {
       "mode": "100644",
       "path": "workspace/test/work-list.test.mjs",
-      "sha256": "f014912b5fa13c0c94192970a7ba712b8f3efcb001c75375d0074896c87f06f9"
+      "sha256": "44aa0ae5fddd4fa0a278e9dbc70927917f2846174e8afc22a61acdfa7a1e3965"
     },
     {
       "mode": "100644",
       "path": "workspace/test/workspace.test.mjs",
-      "sha256": "97e7a0eb789e9f68b79ab8ad7609d2fa6ee2d60fa14390c3e09a580ca74a0974"
+      "sha256": "e983590d1ab8568a3666acee044245d80b03c3a4287f1a8d2ec519ac0a28b15a"
     }
   ],
   "historyPolicy": "fresh snapshot; no private source ancestry or author metadata",
   "schema": 1,
-  "sourceSHA": "1259b126056cc18240e2a30e03fef4c9ec52bc64"
+  "sourceSHA": "aa492a940e4a5f3e50615f73aead02d14ba7cfaa"
 }

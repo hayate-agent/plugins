@@ -109,7 +109,7 @@ def run(request):
         rows, truncated = [], False
         for row in cur:
             item = dict(zip(names, row))
-            if len(rows) >= 50 or len(json.dumps({"rows": [*rows, item]}, ensure_ascii=True).encode()) > MAX_OUTPUT - 2048:
+            if len(rows) >= 50 or len(json.dumps({"rows": [*rows, item]}, ensure_ascii=True, allow_nan=False).encode()) > MAX_OUTPUT - 2048:
                 truncated = True
                 break
             rows.append(item)

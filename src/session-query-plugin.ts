@@ -35,6 +35,8 @@ export function sessionQueryPlugin(source: SessionHistorySource): PluginModule {
           const signal = AbortSignal.any([...(context.signal ? [context.signal] : []), AbortSignal.timeout(10000)]);
           const snapshot = await source.snapshot(context.sessionKey, { sessionOffset: input.sessionOffset as number | undefined, sessionLimit: input.sessionLimit as number | undefined }, signal);
           signal.throwIfAborted();
+          // Shutdown may have completed while the history snapshot was pending.
+          if (closed) return JSON.stringify({ ok: false, error: "unavailable" });
           const payload = JSON.stringify({ snapshot, input });
           if (Buffer.byteLength(payload) > 24 * 1024 * 1024) return JSON.stringify({ ok: false, error: "snapshot_budget", coverage: snapshot.coverage });
           const result = await new Promise<Record<string, unknown>>(resolve => {

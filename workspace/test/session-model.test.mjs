@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Workspace } from '../service.mjs';
 import { workspaceRequest } from '../../agent-link/workspace-protocol.mjs';
-import { validateAgentRead } from '../../dashboard-api/workspace-http.mjs';
+import { validateAgentRead, WorkspaceHTTP } from '../../dashboard-api/workspace-http.mjs';
 
 // The chat header of the WebUI picks model and reasoning for ONE chat (neutral feature `session-model-v1`), for Hayate agents like for PI hosts.
 const MODELS = [{ ref: 'anthropic/claude-sonnet', reasoning: ['off', 'low', 'high'] }, { ref: 'openai/gpt-x', reasoning: ['off'] }, { ref: 'local/qwen', reasoning: ['off', 'medium', 'xhigh', 'max'] }];
@@ -20,6 +20,28 @@ async function chat(t, hostModels = { list: async () => MODELS }) {
   return { workspace, stream, delivered };
 }
 const ask = (workspace, streamId, input) => workspaceRequest(workspace, { shareStandalone: true }, 'operator', 'messages', { streamId, ...input });
+
+test('slash catalog is read-only, scoped, and excluded for literal peer chats', async t => {
+  const { workspace, stream, delivered } = await chat(t);
+  let entries = [{ name: 'first', kind: 'skill' }];
+  const calls = [];
+  workspace.hostSlashCommands = async (...args) => { calls.push(args); return entries; };
+  const req = (input, config = { shareStandalone: true }, options) => workspaceRequest(workspace, config, 'operator', 'streams', { action: 'slash-commands', ...input }, options);
+  assert.doesNotThrow(() => validateAgentRead('streams', { action: 'slash-commands' }));
+  assert.deepEqual(await req({ streamId: stream.id }), { commands: entries });
+  assert.deepEqual(calls, [['workspaces', 'operator', `plugin:workspaces:${stream.id}`]]);
+  entries = [{ name: 'second' }];
+  assert.deepEqual(await req({}), { commands: entries });
+  await assert.rejects(req({ streamId: stream.id }, { shareStandalone: false }));
+  await assert.rejects(req({ streamId: stream.id, projectId: 'other' }));
+  assert.deepEqual(await req({ streamId: stream.id }, { shareStandalone: true }, { inbound: true }), { commands: [] });
+  assert.equal(calls.length, 2);
+  const http = new WorkspaceHTTP(new Map([['workspaces', { version: 1, implementation: workspace }]]));
+  let response;
+  assert.equal(await http.handle({ req: { method: 'GET' }, url: new URL(`http://localhost/api/workspace/slash-commands?streamId=${stream.id}`), json: (_res, status, body) => { response = { status, body }; } }), true);
+  assert.deepEqual(response, { status: 200, body: { commands: entries } });
+  assert.equal(delivered.length, 0);
+});
 
 test('new chat model defaults are live, bounded, and do not require a stream', async t => {
   let defaults = { model: 'anthropic/claude-sonnet', thinking: 'high' };
@@ -113,4 +135,16 @@ test('the feature is announced only with a Core view, models is a read and model
   const none = await chat(t, null); assert.equal((await features(none.workspace)).includes('session-model-v1'), false);
   assert.doesNotThrow(() => validateAgentRead('messages', { action: 'models', streamId: stream.id }));
   assert.throws(() => validateAgentRead('messages', { action: 'model', streamId: stream.id, model: 'a/b' }), /Read-only/);
+});
+
+test('a choice the host reports as the operator selection is confirmed in the answer; otherwise it stays accepted-only', async t => {
+  let selection = {};
+  const { workspace, stream } = await chat(t, { list: async () => MODELS, selection: () => selection });
+  const choice = { action: 'model', model: 'anthropic/claude-sonnet', thinking: 'high' };
+  assert.deepEqual(await ask(workspace, stream.id, choice), { accepted: true }, 'nothing applied by the host: nothing is claimed');
+  selection = { model: 'anthropic/claude-sonnet', thinking: 'low' };
+  assert.deepEqual(await ask(workspace, stream.id, choice), { accepted: true }, 'a partly different selection is not a confirmation');
+  selection = { model: 'anthropic/claude-sonnet', thinking: 'high' };
+  assert.deepEqual(await ask(workspace, stream.id, choice), { accepted: true, current: { model: 'anthropic/claude-sonnet', thinking: 'high' } });
+  assert.deepEqual(await ask(workspace, stream.id, { action: 'model', thinking: 'high' }), { accepted: true, current: { model: 'anthropic/claude-sonnet', thinking: 'high' } });
 });
