@@ -13,7 +13,7 @@ import tempfile
 
 
 ROOTS = frozenset('''agent-hub agent-link browser-bridge credentials dashboard-api docs
-fritz-brain git-catalog identity mcp-gateway openbao shared workspace'''.split())
+fritz-brain git-catalog identity ledger-sqlite mcp-gateway openbao shared workspace'''.split())
 MAX_ASSET_BYTES = 4_000_000  # The SaaStaq installer reads at most this many bytes.
 MAX_EXTRACTED_BYTES = 64_000_000
 VENDOR = ('agent-link/vendor/websocket.mjs', 'agent-link/vendor/ws-LICENSE')

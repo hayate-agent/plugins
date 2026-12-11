@@ -42,3 +42,16 @@ Install a new Hayate plugin after Work Items. Use `api.services.get('work-items'
 Agent discovery starts with `plugin_work_items_list_providers` and `plugin_work_items_describe_capabilities`. Agent writes use the common tools; registered provider actions use `plugin_work_items_invoke_provider_action`. No provider skill or model-side authentication is needed.
 
 Verification: `npm test --prefix work-items`. The suite uses temporary state and mock vendor APIs; live account consent, workflow permissions and end-to-end notification delivery are separate deployment checks.
+
+## Due-task dispatch
+
+Assigned tasks that become due are handed to the agent (disabled by default). Configure via `due` in `work-items.json`, at runtime
+with `/work-items-due` (TUI menu when run without arguments), or `GET/PUT /api/workspace/work-items/due` (operator session only).
+Runtime changes are validated and stored in `work-items/due.json`; they override the file.
+
+- `time` (`HH:MM`) and `timezone`: a date-only due is due from that time of day.
+- `mode`: `invisible` (literal channel session `plugin:work-items:<task>`; last reply kept in `due.json`) or `visible` (a workspace chat per task; needs `principal`).
+- Authors are `<connection>:<provider user id>`. Order: `deny` > `allow` (full) > `groups[].authors` (`full`/`notify`/`ignore`) > `defaultGroup`.
+  `notify` tasks never run: the agent only reports them, always on the literal channel, never in an operator chat.
+- Each task keeps one session; a repeated or moved due date is delivered again into the same session.
+- Planner uses its own assignment list; Todoist/Jira need `self: { "<connection>": "<your user id>" }` (see limitation below).

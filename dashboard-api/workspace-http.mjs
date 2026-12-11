@@ -98,6 +98,19 @@ export class WorkspaceHTTP {
       else throw Object.assign(Error('Git catalog route not found'), { status: 404 });
       return true;
     }
+    if (route === '/work-items/due') {
+      // Operator-only: these settings decide which authors can make the agent execute work.
+      if (!operatorAuthenticated()) throw Object.assign(Error('Authenticated operator session required for due-task settings'), { status: 401 });
+      const settings = this.service('work-items').dueSettings;
+      if (!settings) throw Object.assign(Error('Update the work-items plugin to configure due tasks'), { status: 409 });
+      if (req.method === 'GET') json(res, 200, { settings: settings.get() });
+      else if (req.method === 'PUT') {
+        const input = await body(req);
+        try { json(res, 200, { settings: await settings.set(input) }); }
+        catch (error) { throw Object.assign(error, { status: 400 }); }
+      } else return false;
+      return true;
+    }
     if (route === '/agent-relay') {
       const relay = this.service('agent-link-relay');
       if (req.method === 'GET') json(res, 200, { agents: relay.list(principal), transport: 'hayate-wss', agentTypes: AGENT_TYPES });

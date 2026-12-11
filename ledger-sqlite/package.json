@@ -1,0 +1,7 @@
+{
+  "name": "@hayate-agent/ledger-sqlite",
+  "private": true,
+  "type": "module",
+  "description": "SQLite ledger storage connector for Hayate Core (storage.engine)",
+  "engines": { "node": ">=22.19.0" }
+}

@@ -19,7 +19,7 @@ export function internal(store, users) {
     list_assignable_users: ({ text }) => users.filter(u => !text || u.name.toLowerCase().includes(text.toLowerCase())),
     create_task: ({ project, assignees = [], title, description, due }) => store.change(data => {
       if (project) find(data.projects, project, 'Project'); checkUsers(assignees);
-      const task = status({ id: randomUUID(), project, assignees, title, description, due, comments: [] }, 'open'); data.tasks.push(task); return task;
+      const task = status({ id: randomUUID(), project, assignees, title, description, due, author: 'agent', comments: [] }, 'open'); data.tasks.push(task); return task;
     }),
     update_task: ({ task, ...a }) => edit(task, () => patch(a, { title: 'title', description: 'description', due: 'due' })),
     set_task_project: ({ task, project }) => edit(task, (_, data) => ({ project: find(data.projects, project, 'Project').id })),

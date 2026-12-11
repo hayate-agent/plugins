@@ -1,7 +1,7 @@
 import { action, field, schema as s } from './contract.mjs';
 import { collect, enc, fail, has, query, unsupported } from './http.mjs';
 
-const select = 'summary,description,duedate,project,status,assignee,issuetype';
+const select = 'summary,description,duedate,project,status,assignee,issuetype,creator';
 const done = status => status?.statusCategory?.key === 'done';
 const doc = text => ({ type: 'doc', version: 1, content: String(text).split('\n').map(line => ({ type: 'paragraph', content: line ? [{ type: 'text', text: line }] : [] })) });
 const flatten = node => typeof node === 'string' ? node : node?.text ?? (node?.content ?? []).map(flatten).join(node?.type === 'doc' ? '\n' : '');
@@ -36,7 +36,7 @@ export function jira(request, { site, defaultIssueTypeId } = {}) {
   const customValues = f => Object.fromEntries(Object.entries(f).filter(([id]) => isCustom(id)).map(([id, value]) => [`jira.${id}`, value]));
   const mapTask = t => {
     const f = t.fields ?? {};
-    return { id: t.id, title: f.summary, description: flatten(f.description), due: f.duedate, project: f.project?.id, completed: done(f.status), nativeStatus: f.status?.name, assignees: f.assignee?.accountId ? [f.assignee.accountId] : [], url: t.key ? `${site}/browse/${enc(t.key)}` : undefined, extra: customValues(f) };
+    return { id: t.id, title: f.summary, description: flatten(f.description), due: f.duedate, project: f.project?.id, completed: done(f.status), nativeStatus: f.status?.name, assignees: f.assignee?.accountId ? [f.assignee.accountId] : [], author: f.creator?.accountId, url: t.key ? `${site}/browse/${enc(t.key)}` : undefined, extra: customValues(f) };
   };
   const get = async a => mapTask(await getRaw(a));
   const mapProject = p => ({ id: p.id, title: p.name, url: p.key ? `${site}/browse/${enc(p.key)}` : undefined });

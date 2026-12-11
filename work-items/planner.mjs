@@ -3,7 +3,7 @@ import { collect, enc, fail, has, unsupported } from './http.mjs';
 
 const priority = { type: 'integer', minimum: 0, maximum: 10 };
 const progress = { type: 'integer', minimum: 0, maximum: 100 };
-const mapper = (t, details) => ({ id: t.id, title: t.title, description: details?.description, due: t.dueDateTime?.slice(0, 10), project: t.planId, completed: t.percentComplete === 100, nativeStatus: String(t.percentComplete), assignees: Object.keys(t.assignments ?? {}), url: `https://planner.cloud.microsoft/webui/plan/${enc(t.planId)}/view/board/task/${enc(t.id)}`, extra: { 'planner.priority': t.priority, 'planner.percent_complete': t.percentComplete, 'planner.bucket_id': t.bucketId } });
+const mapper = (t, details) => ({ id: t.id, title: t.title, description: details?.description, due: t.dueDateTime?.slice(0, 10), project: t.planId, completed: t.percentComplete === 100, nativeStatus: String(t.percentComplete), assignees: Object.keys(t.assignments ?? {}), author: t.createdBy?.user?.id, url: `https://planner.cloud.microsoft/webui/plan/${enc(t.planId)}/view/board/task/${enc(t.id)}`, extra: { 'planner.priority': t.priority, 'planner.percent_complete': t.percentComplete, 'planner.bucket_id': t.bucketId } });
 const profile = u => ({ id: u.id, name: u.displayName });
 function assignmentPatch(before, after) {
   return Object.fromEntries([...Object.keys(before ?? {}).filter(k => !after.includes(k)).map(k => [k, null]), ...after.filter(k => !has(before ?? {}, k)).map(k => [k, { '@odata.type': '#microsoft.graph.plannerAssignment', orderHint: ' !' }])]);
