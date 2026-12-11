@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { dashboardToolsSetting } from './dashboard-tools-setting.mjs';
 import path from 'node:path';
 import { Workspace } from './service.mjs';
+import { agentOsTasks } from './agentos-tasks.mjs';
 export { Workspace };
 
 /** Headless agent overlay. WebUI, TUI and messaging are consumers of the same service. */
@@ -17,6 +18,7 @@ export default {
     const workspace = new Workspace({ home: api.home, cwd: api.cwd, agent: api.agent, roots: config.roots, executionContexts: api.executionContexts });
     // Uploads need the Core attachment channel and the optional pixel decoder.
     workspace.imageUploads = api.channelAttachments === 1;
+    if (config.agentOsTasks === true) workspace.agentOsTasks = agentOsTasks({ url: process.env.AGENTOS_URL, credentialFile: process.env.AGENTOS_AGENT_CREDENTIAL_FILE });
     workspace.deliveryModes = api.channelDeliveryModes === 1;
     // Tools for generated dashboards (MCP servers of this agent); absent on a Core that does not offer them.
     // On for every agent by default; workspace.json "dashboardTools": "read" | "off" narrows it (see dashboard-tools-setting.mjs).
@@ -27,6 +29,7 @@ export default {
     workspace.cron = api.cron;
     // The usable models with their reasoning levels, read-only (model picker); absent on a Core that does not offer them.
     workspace.hostModels = api.models;
+    workspace.hostSlashCommands = api.slashCommands;
     const lifecycle = api.services.get('agent-lifecycle');
     if (lifecycle?.version === 1 && typeof lifecycle.implementation.snapshot === 'function') workspace.lifecycle = () => lifecycle.implementation.snapshot();
     // Resolve lazily: plugin activation order must not decide whether the same
@@ -36,6 +39,8 @@ export default {
     Object.defineProperty(workspace, 'agentHub', { get: () => api.services.get('agent-hub')?.implementation });
     workspace.dashboardTools = dashboard.host; workspace.dashboardToolsMode = dashboard.mode; workspace.dashboardToolsExplicit = dashboard.explicit;
     workspace.mcpOAuth = api.mcpOAuth;
+    // Operator agent settings (host-validated); version 1 = update idle wait.
+    workspace.agentSettings = api.agentSettings?.version === 1 ? api.agentSettings : undefined;
     Object.defineProperty(workspace, 'externalMcpOrders', { get: () => {
       const service = api.services.get('mcp-gateway');
       return service?.version === 1 ? service.implementation : undefined;

@@ -5,13 +5,19 @@ import { Store } from '../shared/store.mjs';
 import { canonicalOrigin } from './transport.mjs';
 import { CAPABILITIES } from './workspace-protocol.mjs';
 import { enrollmentPrompt, INVITATION_LIFETIME_MS, AGENT_TYPES } from './enroll-prompt.mjs';
-const REFUSAL_REASONS = new Set(['invalid', 'forbidden', 'not-found', 'conflict', 'too-large', 'timeout', 'unavailable', 'limit', 'not-delivered', 'send-unknown']);
+const REFUSAL_REASONS = new Set(['invalid', 'forbidden', 'not-found', 'conflict', 'too-large', 'timeout', 'unavailable', 'limit', 'not-delivered', 'mcp-active-order', 'send-unknown']);
 import { WebSocketServer } from './vendor/websocket.mjs';
 const digest = value => createHash('sha256').update(value).digest('hex');
 const secret = () => randomBytes(32).toString('base64url');
 const refused = () => Error('AgentLink relay authorization refused');
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const scope = values => Array.isArray(values) && values.length <= 4 && values.every(value => CAPABILITIES.includes(value));
+// Protocol v1 connectors require an integer expiresAt in the enrollment response.
+// This wire value represents a pairing that, once approved, is valid until revoked.
+const DURABLE_ENROLLMENT_EXPIRES_AT = 8_640_000_000_000_000; // Last representable JS date for older clients.
+const pendingUntil = agent => agent.expiresAt;
+const approved = agent => agent?.approved === true && agent.revoked === false;
+const pending = agent => agent?.approved === false && agent.revoked === false && pendingUntil(agent) > Date.now();
 
 /** Outbound WSS rendezvous. Idle sockets are not foreground work; RPC/changes are. */
 export class AgentRelay {
@@ -44,28 +50,32 @@ export class AgentRelay {
   }); }
   list(owner) {
     if (typeof owner !== 'string' || !owner) throw refused();
-    return this.store.read().agents.filter(agent => agent.owner === owner).map(({ clientDigest, hubDigest, approvalDigest, owner, ...agent }) => ({ ...agent, connected: this.#sessions.has(agent.id) }));
+    return this.store.read().agents.filter(agent => agent.owner === owner).map(entry => {
+      const { clientDigest, hubDigest, approvalDigest, owner, expiresAt, ...agent } = entry;
+      return { ...agent, ...(!agent.approved ? { expiresAt: pendingUntil(entry) } : {}), connected: this.#sessions.has(agent.id) };
+    });
   }
   #record(id) { return this.store.read().agents.find(agent => agent.id === id); }
-  #client(id, token) { const agent = this.#record(id); return agent && !agent.revoked && agent.expiresAt > Date.now() && typeof token === 'string' && digest(token) === agent.clientDigest ? agent : null; }
+  #client(id, token) { const agent = this.#record(id); return (approved(agent) || pending(agent)) && typeof token === 'string' && digest(token) === agent.clientDigest ? agent : null; }
   async #enroll({ code, agent, capabilities }) {
     if (typeof code !== 'string' || code.length > 1024 || typeof agent !== 'string' || !agent.trim() || agent.length > 160 || !scope(capabilities)) throw refused();
     const token = secret(), id = randomUUID();
     const created = await this.store.change(data => {
       const index = data.invitations.findIndex(invite => invite.digest === digest(code) && invite.expiresAt > Date.now()); if (index < 0) throw refused();
       const [invite] = data.invitations.splice(index, 1);
+      data.agents = data.agents.filter(agent => agent.approved || pending(agent));
       if (data.agents.length >= 256) throw Error('Relay registration limit reached');
-      const value = { id, owner: invite.owner, name: invite.name, color: invite.color, agentType: invite.agentType ?? 'hayate', remoteAgent: agent.trim(), capabilities: invite.capabilities.filter(value => capabilities.includes(value)), clientDigest: digest(token), createdAt: Date.now(), expiresAt: Date.now() + 30 * 86400000, approved: false, revoked: false };
-      data.agents.push(value); return { id, capabilities: value.capabilities, expiresAt: value.expiresAt };
+      const value = { id, owner: invite.owner, name: invite.name, color: invite.color, agentType: invite.agentType ?? 'hayate', remoteAgent: agent.trim(), capabilities: invite.capabilities.filter(value => capabilities.includes(value)), clientDigest: digest(token), createdAt: Date.now(), expiresAt: invite.expiresAt, approved: false, revoked: false };
+      data.agents.push(value); return { id, capabilities: value.capabilities, expiresAt: DURABLE_ENROLLMENT_EXPIRES_AT };
     });
     return { ...created, protocol: 1, token, endpoint: this.origin };
   }
   accept(owner, id, hub) { return this.#owned(async () => {
-    const record = this.#record(id); if (!record || record.owner !== owner || record.approved || record.revoked || record.expiresAt <= Date.now() || this.#accepting.has(id)) throw refused();
+    const record = this.#record(id); if (!pending(record) || record.owner !== owner || this.#accepting.has(id)) throw refused();
     this.#accepting.add(id);
     try {
     const code = secret();
-    await this.store.change(data => { const current = data.agents.find(agent => agent.id === id && agent.owner === owner); if (!current || current.approved || current.revoked) throw refused(); current.approvalDigest = digest(code); });
+    await this.store.change(data => { const current = data.agents.find(agent => agent.id === id && agent.owner === owner); if (!pending(current)) throw refused(); current.approvalDigest = digest(code); });
     return await hub.connect(owner, { adapter: 'hayate-wss', endpoint: this.origin + '/agents/' + id, code, name: record.name, color: record.color });
     } finally { this.#accepting.delete(id); }
   }); }
@@ -74,8 +84,10 @@ export class AgentRelay {
     if (typeof code !== 'string') throw refused();
     const record = await this.store.change(data => {
       const agent = data.agents.find(agent => agent.id === id);
-      if (!agent || agent.owner !== owner || agent.revoked || agent.approved || agent.expiresAt <= Date.now() || agent.approvalDigest !== digest(code)) throw refused();
-      agent.approved = true; agent.hubDigest = digest(token); delete agent.approvalDigest; return { agent: agent.remoteAgent, capabilities: agent.capabilities };
+      if (!pending(agent) || agent.owner !== owner || agent.approvalDigest !== digest(code)) throw refused();
+      // Retain a v1-compatible value on disk so an older relay can read a new grant.
+      agent.approved = true; agent.hubDigest = digest(token); agent.expiresAt = DURABLE_ENROLLMENT_EXPIRES_AT; delete agent.approvalDigest;
+      return { agent: agent.remoteAgent, capabilities: agent.capabilities };
     });
     return { ...record, endpoint, token };
   }
@@ -88,7 +100,7 @@ export class AgentRelay {
   }); }
   request({ endpoint, token, capability, input, signal }) { return this.#owned(async () => {
     const agent = this.#hub(endpoint, token);
-    if (!agent.approved || agent.revoked || agent.expiresAt <= Date.now() || !agent.capabilities.includes(capability)) throw refused();
+    if (!approved(agent) || !agent.capabilities.includes(capability)) throw refused();
     if (signal?.aborted) throw Error('Request cancelled before send');
     const session = this.#sessions.get(agent.id);
     if (!session || session.socket.readyState !== 1) throw Error('Outbound agent disconnected; no work sent');
@@ -171,10 +183,9 @@ export class AgentRelay {
             if (frame.type === 'event') {
               // The handler above already authenticated this socket for `id`.
               const agent = this.#record(id), envelope = frame.envelope;
-              // Same grant as a `messages` request (approved, not revoked or
-              // expired, capability in scope). Targets only emit their own
-              // readable sessions; workspace targets publish no events.
-              if (!agent?.approved || agent.revoked || agent.expiresAt <= Date.now() || !agent.capabilities?.includes('messages')) return;
+              // Same grant as a `messages` request (approved, not revoked,
+              // capability in scope). Targets only emit their own readable sessions.
+              if (!approved(agent) || !agent.capabilities?.includes('messages')) return;
               if (!envelope || typeof envelope !== 'object' || typeof envelope.session !== 'string' || envelope.session.length > 128 || !Number.isSafeInteger(envelope.seq) || typeof envelope.kind !== 'string' || envelope.kind.length > 64 || typeof envelope.epoch !== 'string' || envelope.epoch.length > 64 || bytes.length > 70000) throw refused();
               // Bounded fan-out; dropped events are repaired by clients via `changes`.
               const bucket = session.bucket ??= { at: Date.now(), n: 0 }; if (Date.now() - bucket.at >= 1000) { bucket.at = Date.now(); bucket.n = 0; }

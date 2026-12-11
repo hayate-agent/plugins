@@ -1,10 +1,13 @@
-import { describeAgentFailure } from './relay-errors.mjs';
+import { describeAgentFailure, describeAgentReadFailure } from './relay-errors.mjs';
 import { dashboardToolsRequest, workspaceRequest } from '../agent-link/workspace-protocol.mjs';
 import { AGENT_TYPES } from '../agent-link/enroll-prompt.mjs';
+
+const isAccountSetup = (capability, input) => capability === 'messages' && input?.action === 'mcp-oauth' && input.operation === 'account-setup';
+const isHermesMcpOwnerRequest = input => input?.action === 'hermes-mcp-server';
 /** HTTP projection only. Projects, files, secrets and agent registration belong
  * to independently installed backend plugins, never to the WebUI data store. */
 export function validateAgentRead(capability, input) {
-  const allowed = { projects: ['list', 'resolve'], streams: ['list', 'fork-eligibility', 'directories', 'orders', 'new-chat-models', 'external-mcp-orders', 'external-mcp-tools'], messages: ['read', 'submission-status', 'changes', 'image-read', 'outline', 'around', 'work', 'work-step', 'models', 'schedule'], activity: ['list'] };
+  const allowed = { projects: ['list', 'resolve'], streams: ['list', 'fork-eligibility', 'directories', 'orders', 'new-chat-models', 'slash-commands', 'external-mcp-orders', 'external-mcp-tools'], messages: ['read', 'submission-status', 'changes', 'image-read', 'outline', 'around', 'work', 'work-step', 'models', 'schedule'], activity: ['list'] };
   if (!input || typeof input !== 'object' || Array.isArray(input) || !allowed[capability]?.includes(input.action)) {
     // Dashboard polling: listing tools, or a call the browser declares read-only (the agent enforces that claim).
     const dashboardRead = capability === 'messages' && input?.action === 'dashboard-tools' && (input.op === 'list' || input.op === 'call' && input.readOnly === true);
@@ -63,6 +66,8 @@ export class WorkspaceHTTP {
     return workspaceRequest(this.service('workspaces'), { shareStandalone: true }, principal, capability, input, { operatorLocal: true });
   }
   command(principal, { opId, agentId, capability, input } = {}) {
+    if (isHermesMcpOwnerRequest(input)) return Promise.resolve({ ok: false, status: 400, executed: false, error: 'Hermes MCP owner controls require a non-durable authenticated request' });
+    if (isAccountSetup(capability, input)) return Promise.resolve({ ok: false, status: 400, executed: false, error: 'Account setup requires a non-durable authenticated request' });
     if (!OP_ID.test(opId ?? '') || !AGENT_ID.test(agentId ?? '') || typeof capability !== 'string' || capability.length > 64 || !input || typeof input !== 'object' || Array.isArray(input)) return Promise.resolve({ ok: false, status: 400, executed: false, error: 'Invalid agent command; nothing was executed' });
     return this.ledger.run(principal, opId, { agentId, capability, input }, () => this.agentRequest(principal, agentId, capability, input));
   }
@@ -74,14 +79,14 @@ export class WorkspaceHTTP {
   #localControls() {
     const impl = this.localAgent ? this.services?.get('workspaces')?.implementation : undefined;
     const has = (...names) => impl && names.every(name => typeof impl[name] === 'function') ? 1 : null;
-    return { 'local-mcp-oauth-v1': impl?.mcpOAuth ? 1 : null, 'local-delivery-mode-v1': has('submit') && impl.deliveryModes ? 1 : null, 'local-orders-v1': has('allOrders'), 'local-order-control-v1': has('controlOrder'), 'local-turn-control-v1': has('stopTurn'), 'local-model-v1': has('models', 'chooseModel') && impl.hostModels ? 1 : null, 'local-message-actions-v1': has('rewindStream'), 'local-reactions-v1': has('reactToMessage') };
+    return { 'local-mcp-oauth-v1': impl?.mcpOAuth ? 1 : null, 'local-delivery-mode-v1': has('submit') && impl.deliveryModes ? 1 : null, 'local-orders-v1': has('allOrders'), 'local-background-jobs-v1': impl?.orders?.backgroundJobs === true ? 1 : null, 'local-order-control-v1': has('controlOrder'), 'local-turn-control-v1': has('stopTurn'), 'local-model-v1': has('models', 'chooseModel') && impl.hostModels ? 1 : null, 'local-message-actions-v1': has('rewindStream'), 'local-reactions-v1': has('reactToMessage') };
   }
   service(name) {
     const value = this.services?.get(name);
     if (value?.version !== 1) throw Object.assign(Error(`Install backend plugin ${name} to use this feature`), { status: 409 });
     return value.implementation;
   }
-  async handle({ req, res, url, body, json, principal = 'operator', authorized = () => true }) {
+  async handle({ req, res, url, body, json, principal = 'operator', authorized = () => true, operatorAuthenticated = () => false }) {
     if (!url.pathname.startsWith('/api/workspace')) return false;
     const route = url.pathname.slice('/api/workspace'.length);
     if (req.method === 'GET' && route === '/capabilities') { json(res, 200, this.capabilities()); return true; }
@@ -133,6 +138,14 @@ export class WorkspaceHTTP {
       catch (error) { if (error?.status) throw error; const failure = describeAgentFailure(error); json(res, failure.status, { error: failure.error }); }
       return true;
     }
+    if (req.method === 'GET' && route === '/slash-commands') {
+      const input = { action: 'slash-commands' };
+      for (const key of ['projectId', 'streamId']) {
+        if (url.searchParams.has(key)) input[key] = url.searchParams.get(key);
+      }
+      json(res, 200, await this.agentRequest(principal, 'local', 'streams', input));
+      return true;
+    }
     if (req.method === 'GET' && route === '/files') {
       const service = this.service('workspaces');
       const directory = url.searchParams.get('path');
@@ -172,9 +185,18 @@ export class WorkspaceHTTP {
       validateAgentRead(capability, input);
       // `changes` is answered from the bounded cache when it holds the window;
       // otherwise (miss, other epoch, gap) the agent answers as before.
-      const value = agentRead[1] !== 'local' && capability === 'messages' && input.action === 'changes'
-        ? await this.changes(principal, agentRead[1], input)
-        : await this.agentRequest(principal, agentRead[1], capability, input);
+      let value;
+      try {
+        value = agentRead[1] !== 'local' && capability === 'messages' && input.action === 'changes'
+          ? await this.changes(principal, agentRead[1], input)
+          : await this.agentRequest(principal, agentRead[1], capability, input);
+      } catch (error) {
+        if (!authorized()) throw Object.assign(Error('Authentication required'), { status: 401 });
+        if (error?.status) throw error;
+        const failure = describeAgentReadFailure(error);
+        json(res, failure.status, { error: failure.error });
+        return true;
+      }
       if (!authorized()) throw Object.assign(Error('Authentication required'), { status: 401 });
       // HEAD currently performs the same authorized read. A push-maintained
       // revision will replace this computation, not hide periodic upstream work.
@@ -203,6 +225,12 @@ export class WorkspaceHTTP {
         if (outcome.ok) { res.setHeader('X-Hayate-Op-Duplicate', outcome.duplicate ? '1' : '0'); json(res, 200, outcome.result); }
         else json(res, outcome.status ?? 502, { error: outcome.error, ...(outcome.executed !== undefined ? { executed: outcome.executed } : {}) });
         return true;
+      }
+      if (isHermesMcpOwnerRequest(input.input) && !operatorAuthenticated()) {
+        throw Object.assign(Error('Authenticated operator session required for Hermes MCP owner controls'), { status: 401 });
+      }
+      if (isAccountSetup(input.capability, input.input) && !operatorAuthenticated()) {
+        throw Object.assign(Error('Authenticated operator session required for account setup'), { status: 401 });
       }
       try { json(res, 200, await this.agentRequest(principal, agentRequest[1], input.capability, input.input)); }
       catch (error) { if (error?.status) throw error; const failure = describeAgentFailure(error); json(res, failure.status, { error: failure.error }); }

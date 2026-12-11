@@ -17,7 +17,7 @@ async function fixture(t) {
   const gateway = new McpGateway({ config: { listen: { port: 0 }, resource: 'http://127.0.0.1/mcp', oauth: { issuer: idp.issuer, audience: 'hayate-mcp', scopes: ['hayate:orders'] },
     clients: [{ id: 'codex', match: { clientIds: ['hayate-mcp-codex'] } }] }, store });
   const channel = gateway.channel(); const delivered = [];
-  await channel.start(async message => { delivered.push(message); }, { cancel: async () => 'queued' });
+  await channel.start(async message => { delivered.push(message); }, { mcpConversationSessions: 1, cancel: async () => 'queued' });
   t.after(() => channel.stop());
   idp.discovery = { issuer: idp.issuer, jwks_uri: idp.issuer + '/certs', token_endpoint: idp.issuer + '/custom-token', token_endpoint_auth_methods_supported: ['client_secret_post'] };
   const state = { secret: 'first', grants: [], expiresIn: 300 };

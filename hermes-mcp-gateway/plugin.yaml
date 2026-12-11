@@ -1,0 +1,7 @@
+name: hermes-mcp-gateway
+label: Hermes MCP Gateway
+kind: standalone
+version: 0.1.0
+description: OAuth-authenticated MCP order tools backed by a running Hermes gateway profile.
+author: Hayate Agent
+license: Apache-2.0

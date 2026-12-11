@@ -1,3 +1,4 @@
+import { MCP_ACTIVE_ORDER_REASON, MCP_ACTIVE_ORDER_MESSAGE } from '../shared/mcp-delivery-refusal.mjs';
 import { createServer } from 'node:https';
 import { readFile, open, constants } from 'node:fs/promises';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -45,7 +46,7 @@ export class AgentLink {
     const cert = await readFile(this.config.certFile);
     const server = createServer({ key, cert, minVersion: 'TLSv1.2' }, (req, res) => {
       const work = this.foregroundWork(() => this.#handle(req, res)).catch(error => {
-        if (!res.headersSent && !res.destroyed) { res.writeHead(error.status ?? 503, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(error?.code === 'PRE_DELIVERY_REJECTED' ? '{"error":"Input was not delivered.","reason":"not-delivered"}' : '{"error":"Peer request refused; reconcile before retry"}'); }
+        if (!res.headersSent && !res.destroyed) { res.writeHead(error.status ?? 503, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(error?.code === 'PRE_DELIVERY_REJECTED' ? JSON.stringify(error.reason === MCP_ACTIVE_ORDER_REASON ? { error: MCP_ACTIVE_ORDER_MESSAGE, reason: MCP_ACTIVE_ORDER_REASON } : { error: 'Input was not delivered.', reason: 'not-delivered' }) : '{"error":"Peer request refused; reconcile before retry"}'); }
       });
       this.#pending.add(work); void work.finally(() => this.#pending.delete(work));
     });

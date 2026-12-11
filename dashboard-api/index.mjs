@@ -187,7 +187,7 @@ export class WebUIChannel {
     const handle = (req, res) => {
       const work = this.#handle(req, res).catch(error => {
         if (res.headersSent) { res.destroy(); return; }
-        this.#json(res, error.status ?? 500, { error: error.status ? error.message : 'WebUI operation failed; retry with the same message ID.' });
+        this.#json(res, error.status ?? 500, { error: error.status ? error.message : 'The WebUI could not complete this operation.' });
       });
       this.#requests.add(work);
       void work.then(() => this.#requests.delete(work), () => this.#requests.delete(work));
@@ -414,7 +414,8 @@ export class WebUIChannel {
       if (req.method === 'POST') { const patch = await this.#body(req); this.#json(res, 200, await this.#preferences.patch(patch)); return; }
       throw fail(405, 'Method not allowed');
     }
-    if (await this.#workspace.handle({ req, res, url, principal: session?.principal ?? 'operator', authorized,
+    const operatorAuthenticated = () => !!identity && identity.authenticate(sessionToken(req), this.#origin)?.principal === 'operator';
+    if (await this.#workspace.handle({ req, res, url, principal: session?.principal ?? 'operator', authorized, operatorAuthenticated,
       body: async request => { const value = await this.#body(request); if (!authorized()) throw fail(401, 'Authentication required'); return value; },
       json: (response, status, data) => this.#json(response, status, data) })) return;
     if (req.method === 'GET') {
@@ -452,7 +453,11 @@ export class WebUIChannel {
         await this.#transaction(data => { this.#chat(id, data).title = body.title.trim(); });
         this.#json(res, 200, { ok: true }); return;
       }
-      await this.#submitChat(id, body);
+      try { await this.#submitChat(id, body); }
+      catch (error) {
+        if (error?.status) throw error;
+        throw fail(500, 'Message submission could not be confirmed; retry with the same message ID.');
+      }
       this.#json(res, 202, { accepted: true, id: body.id }); return;
     }
     throw fail(404, 'Not found');

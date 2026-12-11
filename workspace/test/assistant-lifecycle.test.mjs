@@ -19,6 +19,22 @@ async function chat(t) {
 const text = delta => ({ type: 'text', delta });
 const tool = phase => ({ type: 'tool', phase, name: 'bash', callId: 'call-1' });
 
+test('final answer keeps the first-token order across newer durable user messages', async t => {
+ const { workspace, stream, to, events } = await chat(t);
+ await workspace.channel.typing(to, true);
+ workspace.channel.turnEvent(to, text('Earlier answer'));
+ const started = workspace.page('operator', stream.id).activity.textAt;
+ assert.ok(started > 0);
+ await workspace.submit('operator', stream.id, { id: randomUUID(), text: 'Newer input' });
+ await workspace.channel.typing(to, false);
+ await workspace.channel.send(to, 'Earlier answer');
+ const entry = workspace.page('operator', stream.id).messages.find(message => message.role === 'assistant');
+ assert.equal(entry.order, started);
+ assert.ok(entry.at >= started);
+ assert.equal(events.find(event => event.kind === 'text.delta').data.at, started);
+ assert.equal(events.find(event => event.data.message?.id === entry.id).data.message.order, started);
+});
+
 test('pre-tool assistant text becomes durable history before a later user input; final answer is not duplicated', async t => {
  const { workspace, stream, to, home, events } = await chat(t);
  await workspace.channel.typing(to, true);

@@ -1,3 +1,4 @@
+import { MCP_ACTIVE_ORDER_REASON } from '../shared/mcp-delivery-refusal.mjs';
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { Store } from '../shared/store.mjs';
@@ -40,7 +41,7 @@ export class OutboundAgentLink {
   #policy(origin) { const policy = this.policy.get(origin); if (!policy && this.config.allowOperatorRelays !== true) throw Error('Relay is not in the operator allowlist'); return policy ?? {}; }
   #transport(origin) { const policy = this.#policy(origin); return new HayateAdapter([{ origin, ...(policy.caFile ? { caFile: policy.caFile } : {}) }]); }
   async open() { await this.store.load(); if (this.store.read().connection && !this.store.read().connection.revoked && !this.store.read().connection.disconnectPending) this.#connect(); }
-  status() { const connection = this.store.read().connection; return connection ? { endpoint: connection.endpoint, id: connection.id, capabilities: connection.capabilities, expiresAt: connection.expiresAt, connected: this.#socket?.readyState === 1, revoked: !!connection.revoked, activeRequests: this.#active.size } : { connected: false, configured: false }; }
+  status() { const connection = this.store.read().connection; return connection ? { endpoint: connection.endpoint, id: connection.id, capabilities: connection.capabilities, connected: this.#socket?.readyState === 1, revoked: !!connection.revoked, activeRequests: this.#active.size } : { connected: false, configured: false }; }
   enroll(endpoint, code) { return this.#owned(async () => {
     if (this.#enrolling || this.store.read().connection) throw Error('An outbound connection is already configured or enrollment is in progress');
     this.#enrolling = true;
@@ -79,7 +80,9 @@ export class OutboundAgentLink {
   #connect() {
     if (this.#closing || this.#blocked || this.#connecting || this.#socket && this.#socket.readyState < 2) return;
     const connection = this.store.read().connection;
-    if (!connection || connection.revoked || connection.disconnectPending || connection.expiresAt <= Date.now()) return;
+    // A legacy deadline is not a local revocation; the authenticated relay owns
+    // approval and revocation. Preserve explicit disconnect and refusal state.
+    if (!connection || connection.revoked || connection.disconnectPending) return;
     // Opening an idle connection does not reserve host productive work. Stop
     // nevertheless awaits this bounded handshake setup and destroys its socket.
     const work = (async () => {
@@ -139,7 +142,7 @@ export class OutboundAgentLink {
           void this.#owned(async () => {
             let response;
             try { response = { type: 'response', id: frame.id, ok: true, result: await workspaceRequest(this.workspace, this.config, 'operator', frame.capability, frame.input) }; }
-            catch (error) { response = { type: 'response', id: frame.id, ok: false, reason: error?.code === 'PRE_DELIVERY_REJECTED' ? 'not-delivered' : error?.code === 'SEND_OUTCOME_UNKNOWN' ? 'send-unknown' : (({ 400: 'invalid', 403: 'forbidden', 404: 'not-found', 409: 'conflict', 413: 'too-large' })[error?.status] ?? 'unavailable') }; }
+            catch (error) { response = { type: 'response', id: frame.id, ok: false, reason: error?.code === 'PRE_DELIVERY_REJECTED' ? (error.reason === MCP_ACTIVE_ORDER_REASON ? MCP_ACTIVE_ORDER_REASON : 'not-delivered') : error?.code === 'SEND_OUTCOME_UNKNOWN' ? 'send-unknown' : (({ 400: 'invalid', 403: 'forbidden', 404: 'not-found', 409: 'conflict', 413: 'too-large' })[error?.status] ?? 'unavailable') }; }
             const serialized = JSON.stringify(response);
             if (Buffer.byteLength(serialized) > 250000 || socket.bufferedAmount > 500000) { socket.close(1009, 'Response limit'); return; }
             if (this.#socket === socket && socket.readyState === 1) socket.send(serialized, () => {});

@@ -35,6 +35,21 @@ async function fixture(t) {
   return { home, workspace, http, channel, request, privateProject, sharedProject, privateChat, sharedChat, delivered };
 }
 
+test('account setup requires authenticated HTTP and cannot use durable commands', async t => {
+  const f = await fixture(t);
+  let calls = 0;
+  f.workspace.mcpOAuth = { accountSetup: () => { calls++; return { url: 'https://gateway.invalid/account' }; } };
+  const input = { action: 'mcp-oauth', operation: 'account-setup', server: 'hermes' };
+  for (const agent of ['local', 'relay']) {
+    assert.equal((await f.request(agent, 'messages', input)).status, 401);
+    const outcome = await f.http.command('operator', { agentId: agent, opId: randomUUID(), capability: 'messages', input });
+    assert.equal(outcome.ok, false);
+    assert.equal(outcome.executed, false);
+  }
+  assert.equal(calls, 0);
+  assert.deepEqual(f.delivered, []);
+});
+
 test('own agent and operator relay use the exact same feature contract, without widening peer or principal access', async t => {
   const f = await fixture(t);
   const own = await f.http.agentRequest('operator', 'local', 'streams', { action: 'list' });

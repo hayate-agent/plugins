@@ -42,6 +42,7 @@ This switch is independent of the legacy `MATRIX_PROGRESS` setting.
 
 [Workspace architecture and setup](docs/workspace-architecture.md) describes the
 independent `workspace/`, `credentials/`, `git-catalog/`, `identity/` and `agent-hub/` packages.
+[Work Items](work-items/README.md) is an opt-in package with one toolset for internal tasks, Todoist, Planner Basic and Jira Cloud.
 They own backend state and integrations; the optional WebUI consumes their services.
 The WebUI project supplies a separate PI adapter; PI's runtime and history remain
 on its owning host. This overlay does not embed external agent runtimes.

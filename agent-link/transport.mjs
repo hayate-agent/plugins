@@ -1,3 +1,4 @@
+import { MCP_ACTIVE_ORDER_REASON, MCP_ACTIVE_ORDER_MESSAGE } from '../shared/mcp-delivery-refusal.mjs';
 import { request } from 'node:https';
 import { readFile } from 'node:fs/promises';
 export function canonicalOrigin(value) {
@@ -27,7 +28,8 @@ export class HayateAdapter {
         res.on('end', () => {
           if (res.statusCode !== 200) {
             let response; try { response = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch {}
-            if (res.statusCode === 409 && response?.reason === 'not-delivered') reject(Object.assign(Error('Input was not delivered.'), { status: 409, code: 'PRE_DELIVERY_REJECTED' }));
+            if (res.statusCode === 409 && response?.reason === MCP_ACTIVE_ORDER_REASON) reject(Object.assign(Error(MCP_ACTIVE_ORDER_MESSAGE), { status: 409, code: 'PRE_DELIVERY_REJECTED', reason: MCP_ACTIVE_ORDER_REASON }));
+            else if (res.statusCode === 409 && response?.reason === 'not-delivered') reject(Object.assign(Error('Input was not delivered.'), { status: 409, code: 'PRE_DELIVERY_REJECTED' }));
             else reject(Error('Peer request refused; reconcile before retry'));
             return;
           }

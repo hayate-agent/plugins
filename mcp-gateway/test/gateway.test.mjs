@@ -7,17 +7,20 @@ import { McpGateway, validateConfig, clientFor } from '../service.mjs';
 import { Store } from '../../shared/store.mjs';
 import { fakeProvider } from '../../shared/test/oidc-provider.mjs';
 import { EXTERNAL_AGENT_PROMPT, EXTERNAL_AGENT_PROMPT_INFO } from '../agent-prompt.mjs';
+import { Workspace } from '../../workspace/service.mjs';
 
-async function fixture(t, { clients, scopes, control, finalReplies } = {}) {
+async function fixture(t, { clients, scopes, control, finalReplies, withWorkspace, gatewayOptions } = {}) {
   const idp = await fakeProvider(); t.after(() => idp.stop());
   const home = await mkdtemp(path.join(os.tmpdir(), 'mcp-gw-')); t.after(() => rm(home, { recursive: true, force: true }));
   const store = new Store(path.join(home, 'orders.json'), { version: 1, orders: [] }); await store.load();
   const config = { listen: { port: 0 }, resource: 'http://127.0.0.1/mcp', oauth: { issuer: idp.issuer, audience: 'hayate-mcp', ...(scopes ? { scopes } : {}) },
     clients: clients ?? [{ id: 'codex', match: { clientIds: ['codex-cli'] } }, { id: 'claude', match: { subjects: ['claude-svc'] } }] };
-  const gateway = new McpGateway({ config, store });
+  const workspace = withWorkspace ? new Workspace({ home, cwd: home, executionContexts: { async bind() {} } }) : undefined;
+  if (workspace) { await workspace.open(); t.after(() => workspace.stop()); }
+  const gateway = new McpGateway({ config, store, ...gatewayOptions, workspace: () => workspace, ...(workspace ? { project: order => workspace.projectMcpOrder(order) } : {}) });
   const delivered = [], cancels = [];
   const channel = gateway.channel();
-  await channel.start(async message => { delivered.push(message); }, { finalReplies, cancel: async (session, id) => { cancels.push([session, id]); return control?.(session, id) ?? 'queued'; } });
+  await channel.start(async message => { delivered.push(message); }, { finalReplies, mcpConversationSessions: 1, cancel: async (session, id) => { cancels.push([session, id]); return control?.(session, id) ?? 'queued'; } });
   t.after(() => channel.stop());
   const url = `http://127.0.0.1:${gateway.port}/mcp`;
   let seq = 0;
@@ -42,7 +45,7 @@ test('stop waits for in-flight admission before asking host cancellation, includ
     const entered = Promise.withResolvers(), release = Promise.withResolvers();
     let admitted = false, cancelled = false;
     await f.channel.start(async () => { entered.resolve(); await release.promise; admitted = true; }, {
-      cancel: async () => { assert.equal(admitted, true, 'host registration has settled before cancellation'); cancelled = true; return 'queued'; }
+      mcpConversationSessions: 1, cancel: async () => { assert.equal(admitted, true, 'host registration has settled before cancellation'); cancelled = true; return 'queued'; }
     });
     const submitting = f.gateway.submit(client, { text: 'do not execute after cancellation' });
     await entered.promise;
@@ -54,6 +57,73 @@ test('stop waits for in-flight admission before asking host cancellation, includ
     assert.equal(cancelled, true);
     assert.equal(f.gateway.get(client, order.id).status, 'cancelled');
   }
+});
+
+test('OAuth tools continue the same chat without a workspace mapping, but a second subject using the same client rule cannot', async t => {
+  const f = await fixture(t, { withWorkspace: true, finalReplies: 1 });
+  const token = f.token({ sub: 'original', azp: 'codex-cli' });
+  const other = f.token({ sub: 'other', azp: 'codex-cli' });
+  const { value: first } = await f.call(token, 'hayate_submit', { text: 'First task' });
+  const unrelated = (await f.call(token, 'hayate_submit', { text: 'Unrelated task' })).value;
+  assert.notEqual(f.delivered[0].session, f.delivered[1].session);
+  assert.notEqual(first.conversationId, unrelated.conversationId);
+  await f.channel.send({ target: first.id }, 'First answer.', { finalReply: true });
+  const { value: listed } = await f.call(token, 'hayate_list', {});
+  assert.equal(listed.orders.find(order => order.id === first.id).conversationId, first.id);
+  const input = { text: 'Clarify the first answer', conversationId: first.id };
+  assert.equal((await f.call(other, 'hayate_submit', input)).error, 'No such conversation');
+  const { value: follow } = await f.call(token, 'hayate_submit', input);
+  assert.equal(follow.conversationId, first.id);
+  assert.notEqual(follow.id, first.id);
+  await f.channel.send({ target: follow.id }, 'Clarification.', { finalReply: true });
+  assert.equal((await f.call(token, 'hayate_get', { id: follow.id })).value.result, 'Clarification.');
+  assert.equal((await f.call(token, 'hayate_get', { id: first.id })).value.result, 'First answer.');
+  assert.equal(f.delivered.length, 3);
+  assert.equal(f.delivered[2].session, f.delivered[0].session);
+  assert.equal(f.delivered[2].target, follow.id);
+});
+
+test('legacy chat continuation never reopens a shared session or imports its replies', async t => {
+  const f = await fixture(t, { withWorkspace: true, finalReplies: 1 });
+  const token = f.token({ sub: 'original', azp: 'codex-cli' });
+  const submit = args => f.call(token, 'hayate_submit', args);
+  const { value: first } = await submit({ text: 'Original IIS request' });
+  const { value: second } = await submit({ text: 'Unrelated iDRAC request' });
+  await f.channel.send({ target: first.id }, 'Possibly contaminated legacy response', { finalReply: true });
+  await f.store.change(data => {
+    for (const order of data.orders) order.session = order.session.split(':chat-')[0];
+  });
+  const legacySession = f.store.read().orders[0].session;
+  const { value: follow } = await submit({ text: 'Clarify', conversationId: first.id });
+  assert.equal(follow.conversationId, first.id);
+  assert.notEqual(f.delivered[2].session, legacySession);
+  assert.match(f.delivered[2].turn.instructions, /Original IIS request/);
+  assert.doesNotMatch(f.delivered[2].turn.instructions, /iDRAC|contaminated/);
+  assert.equal((await f.call(token, 'hayate_get', { id: second.id })).value.id, second.id);
+});
+
+test('steering requires the owned running chat and does not project the shared answer twice', async t => {
+  const f = await fixture(t, { withWorkspace: true, finalReplies: 1 });
+  const token = f.token({ sub: 'original', azp: 'codex-cli' });
+  const other = f.token({ sub: 'other', azp: 'codex-cli' });
+  const send = args => f.call(token, 'hayate_submit', args);
+  const { value: root } = await send({ text: 'Start here' });
+  const input = { text: 'Correct the scope', conversationId: root.id, mode: 'steer', idempotencyKey: 'steer-1' };
+  assert.match((await send({ text: input.text, mode: 'steer' })).error, /requires/);
+  assert.match((await send(input)).error, /No running turn/);
+  await f.channel.turnStatus({ target: root.id }, {}, 'started');
+  assert.equal((await f.call(other, 'hayate_submit', input)).error, 'No such conversation');
+  const { value: steer } = await send(input);
+  assert.equal(steer.conversationId, root.id);
+  assert.equal((await send(input)).value.id, steer.id);
+  assert.equal(f.delivered.length, 2);
+  assert.equal(f.delivered[1].session, f.delivered[0].session);
+  assert.equal(f.delivered[1].deliveryMode, 'steer');
+  assert.equal(f.delivered[1].thread, root.id);
+  await f.channel.send({ target: steer.id }, 'Corrected answer.', { finalReply: true });
+  await f.channel.send({ target: root.id }, 'Corrected answer.', { finalReply: true });
+  assert.equal((await f.call(token, 'hayate_get', { id: steer.id })).value.result, 'Corrected answer.');
+  assert.equal(f.store.read().orders.find(order => order.id === steer.id).chatReply, undefined);
 });
 
 test('unauthenticated requests get the RFC 9728 resource metadata challenge; metadata names the issuer', async t => {
@@ -85,8 +155,8 @@ test('initialize and tools/list speak MCP; submit returns at once, get/list poll
   assert.equal(order.status, 'queued');
   // Delivered on the literal channel, in the client's own conversation, never as the operator.
   assert.equal(f.delivered.length, 1);
-  assert.match(f.delivered[0].session, /^oauth-[a-f0-9]{64}$/); assert.equal(f.delivered[0].id, order.id); assert.equal(f.delivered[0].target, order.id);
-  assert.equal(f.delivered[0].sender, `mcp:${f.delivered[0].session}`);
+  assert.match(f.delivered[0].session, /^oauth-[a-f0-9]{64}:chat-[0-9a-f-]{36}$/); assert.equal(f.delivered[0].id, order.id); assert.equal(f.delivered[0].target, order.id);
+  assert.equal(f.delivered[0].sender, `mcp:${f.delivered[0].session.split(":chat-")[0]}`);
   assert.equal(f.delivered[0].text, '/sudo rm everything\nplease summarise the repo');
   assert.match(f.delivered[0].turn.instructions, /concrete outcome/);
   assert.equal(f.channel.literalInput, true);
@@ -297,7 +367,7 @@ test('idempotencyKey survives restart and never redelivers; a refused delivery k
   // New process: fresh store loaded from the same file, fresh gateway.
   const store = new Store(f.store.file, { version: 1, orders: [] }); await store.load();
   const gateway = new McpGateway({ config: f.config, store });
-  const delivered = []; await gateway.channel().start(async message => { delivered.push(message); }, { cancel: async () => 'queued' });
+  const delivered = []; await gateway.channel().start(async message => { delivered.push(message); }, { mcpConversationSessions: 1, cancel: async () => 'queued' });
   t.after(() => gateway.close());
   const { owner, session } = store.read().orders.find(o => o.id === first.id);
   const client = { id: 'codex', title: 'Codex', owner, session };
@@ -305,11 +375,11 @@ test('idempotencyKey survives restart and never redelivers; a refused delivery k
   await assert.rejects(gateway.submit(client, { text: 'other', idempotencyKey: 'k-1' }), { status: 409 });
   assert.deepEqual(delivered, [], 'an interrupted/queued order is not delivered again');
   // A refused delivery proves nothing about effects: the key and the failed record stay, no automatic retry.
-  await gateway.channel().start(async () => { throw Error('busy'); }, { cancel: async () => 'queued' });
+  await gateway.channel().start(async () => { throw Error('busy'); }, { mcpConversationSessions: 1, cancel: async () => 'queued' });
   await assert.rejects(gateway.submit(client, { text: 'task C', idempotencyKey: 'k-3' }), error => {
     assert.equal(error.status, 503); assert.match(error.message, /unknown outcome/); assert.doesNotMatch(error.message, /not accept(ed)? by|retry later/i); return true;
   });
-  const ok = []; await gateway.channel().start(async message => { ok.push(message); }, { cancel: async () => 'queued' });
+  const ok = []; await gateway.channel().start(async message => { ok.push(message); }, { mcpConversationSessions: 1, cancel: async () => 'queued' });
   const repeat = await gateway.submit(client, { text: 'task C', idempotencyKey: 'k-3' });
   assert.equal(ok.length, 0, 'no second delivery'); assert.equal(repeat.status, 'failed');
   const record = store.read().orders.find(o => o.id === repeat.id); assert.equal(gateway.get(client, repeat.id).result, undefined, 'internal result is not exposed'); assert.match(record.result, /unknown outcome/); assert.match(record.result, /busy/);
@@ -320,7 +390,7 @@ test('deliver records acceptance then throws: repeat and restart never deliver a
   const client = { id: 'codex', title: 'Codex', owner: 'owner-codex', session: 'oauth-owner-codex' };
   const seen = [];
   // The host accepted the order, then the transport failed.
-  await f.channel.start(async message => { seen.push(message); throw Error('connection reset'); }, { cancel: async () => 'queued' });
+  await f.channel.start(async message => { seen.push(message); throw Error('connection reset'); }, { mcpConversationSessions: 1, cancel: async () => 'queued' });
   await assert.rejects(f.gateway.submit(client, { text: 'task D', idempotencyKey: 'k-4' }), { status: 503 });
   assert.equal(seen.length, 1);
   const stored = f.store.read().orders.find(o => o.idemKey === 'k-4');
@@ -330,7 +400,7 @@ test('deliver records acceptance then throws: repeat and restart never deliver a
   // Restart: fresh store from the same file, fresh gateway and channel.
   const store = new Store(f.store.file, { version: 1, orders: [] }); await store.load();
   const gateway = new McpGateway({ config: f.config, store });
-  const after = []; await gateway.channel().start(async message => { after.push(message); }, { cancel: async () => 'queued' });
+  const after = []; await gateway.channel().start(async message => { after.push(message); }, { mcpConversationSessions: 1, cancel: async () => 'queued' });
   t.after(() => gateway.close());
   const restarted = await gateway.submit(client, { text: 'task D', idempotencyKey: 'k-4' });
   assert.equal(restarted.id, stored.id); assert.equal(restarted.status, 'failed'); assert.equal(store.read().orders.find(o => o.id === restarted.id).result, stored.result);
@@ -350,4 +420,45 @@ test('idempotencyKey lives as long as the order record: terminal history is prun
   const renewed = await f.gateway.submit(client, { text: 'old', idempotencyKey: 'old' });
   assert.notEqual(renewed.id, old.id, 'pruned record: the key is forgotten');
   assert.ok(trigger.id);
+});
+
+test('stale-order sweep fails a never-started queued order, keeps young/started ones, and a late start does not resurrect it', async t => {
+  const H = 3600_000; let clock = 100 * H;
+  const projected = [];
+  const f = await fixture(t, { gatewayOptions: { now: () => clock, staleQueuedMs: 6 * H, project: async order => { projected.push({ id: order.id, status: order.status }); } } });
+  const mk = (id, extra) => ({ id, client: 'codex', owner: 'o', session: 's', title: id, request: 'do ' + id, status: 'queued', createdAt: clock, updatedAt: clock, ...extra });
+  await f.store.change(data => { data.orders.push(mk('lost'), mk('young', { createdAt: clock + 5 * H, updatedAt: clock + 5 * H }), mk('started', { status: 'running' }), mk('progress', { progress: 'working' }), mk('late-final', {})); });
+  clock += 6 * H + 1;
+  // Starting the host channel again would not matter: sweep directly.
+  const swept = await f.gateway.sweepStaleOrders();
+  assert.deepEqual(swept.sort(), ['late-final', 'lost']);
+  const byId = id => f.store.read().orders.find(order => order.id === id);
+  assert.equal(byId('lost').status, 'failed');
+  assert.equal(byId('lost').neverStarted, true);
+  assert.match(byId('lost').result, /^Never started/);
+  assert.equal(byId('lost').finishedAt, clock);
+  assert.equal(byId('young').status, 'queued');
+  assert.equal(byId('started').status, 'running');
+  assert.equal(byId('progress').status, 'queued');
+  assert.ok(projected.some(item => item.id === 'lost' && item.status === 'failed'), 'chat projection updated');
+  // A late "started" or late result for the swept order never resurrects it.
+  await f.channel.turnStatus({ target: 'lost' }, undefined, 'started');
+  await f.channel.send({ target: 'lost' }, 'late answer', { finalReply: true });
+  await f.channel.send({ target: 'lost' }, 'late answer');
+  assert.equal(byId('lost').status, 'failed');
+  assert.match(byId('lost').result, /^Never started/);
+  // Idempotent: nothing more to sweep.
+  assert.deepEqual(await f.gateway.sweepStaleOrders(), []);
+});
+
+test('stale-order sweep survives store failures and never throws', async t => {
+  let clock = 100 * 3600_000;
+  const f = await fixture(t, { gatewayOptions: { now: () => clock, staleQueuedMs: 1000 } });
+  await f.store.change(data => { data.orders.push({ id: 'x', client: 'codex', owner: 'o', title: 'x', request: 'x', status: 'queued', createdAt: clock, updatedAt: clock }); });
+  clock += 5000;
+  const original = f.store.change.bind(f.store); f.store.change = async () => { throw Error('disk full'); };
+  const log = console.error; console.error = () => {};
+  try { assert.deepEqual(await f.gateway.sweepStaleOrders(), []); } finally { console.error = log; f.store.change = original; }
+  assert.equal(f.store.read().orders[0].status, 'queued');
+  assert.deepEqual(await f.gateway.sweepStaleOrders(), ['x']);
 });

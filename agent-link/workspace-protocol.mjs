@@ -8,8 +8,14 @@ export async function dashboardToolsRequest(workspace, input, { inbound = false 
   // the default: only if workspace.json says "all" itself. Reading chats gives no authority over this agent's MCP servers.
   const host = workspace.dashboardTools, configured = workspace.dashboardToolsMode ?? (host ? 'all' : 'off');
   const mode = inbound && configured === 'all' && workspace.dashboardToolsExplicit !== true ? 'read' : configured;
-  const visible = async () => (await host.list()).slice(0, 64).map(({ name, kind }) => ({ name, kind: kind === 'read' ? 'read' : 'write' })).filter(tool => mode === 'all' || tool.kind === 'read');
-  if (input.op === 'list') return { tools: host && mode !== 'off' ? await visible() : [] };
+  const visible = async () => (await host.list()).map(({ name, kind }) => ({ name, kind: kind === 'read' ? 'read' : 'write' })).filter(tool => mode === 'all' || tool.kind === 'read');
+  if (input.op === 'list') {
+    const offset = input.offset ?? 0;
+    if (!Number.isSafeInteger(offset) || offset < 0) throw deny();
+    const catalog = host && mode !== 'off' ? await visible() : [];
+    const next = offset + 64;
+    return { tools: catalog.slice(offset, next), ...(next < catalog.length ? { nextOffset: next } : {}) };
+  }
   if (input.op === 'call' && typeof input.tool === 'string' && host && mode !== 'off') {
     const args = input.args ?? {};
     if (!args || typeof args !== 'object' || Array.isArray(args) || JSON.stringify(args).length > 65536) throw deny();
@@ -27,11 +33,29 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
   if (capability === 'messages' && input.action === 'mcp-oauth') {
     if (inbound || (!operatorLocal && config.shareStandalone !== true) || !workspace.mcpOAuth) throw deny();
     const oauth = workspace.mcpOAuth;
-    if (input.operation === 'list') return oauth.list();
+    if (input.operation === 'list') {
+      const servers = await oauth.list();
+      return typeof oauth.accountSetup === 'function' ? { ...servers, accountSetup: true } : servers;
+    }
+    if (input.operation === 'account-setup' && typeof input.server === 'string' && typeof oauth.accountSetup === 'function') return oauth.accountSetup(input.server);
     if (input.operation === 'start') return oauth.start(owner, input.server);
     if (input.operation === 'status') return oauth.status(owner, input.id);
     if (input.operation === 'submit') return oauth.submit(owner, input.id, input.redirectUrl);
     if (input.operation === 'cancel') return oauth.cancel(owner, input.id);
+    throw deny();
+  }
+  // Agent settings belong to the agent operator, exactly like credentials:
+  // never an inbound peer, a relay only with an explicit standalone opt-in.
+  if (capability === 'messages' && input.action === 'agent-settings') {
+    if (inbound || (!operatorLocal && config.shareStandalone !== true) || !workspace.agentSettings) throw deny();
+    const settings = workspace.agentSettings;
+    if (input.operation === 'get') return settings.get();
+    if (input.operation === 'set') {
+      const seconds = input.updateIdleWaitSeconds;
+      if (seconds !== null && (!Number.isInteger(seconds) || seconds < 0 || seconds > 3600)) throw deny();
+      await settings.setUpdateIdleWaitSeconds(seconds === null ? undefined : seconds);
+      return settings.get();
+    }
     throw deny();
   }
   // Inbound peers never see the order ledger. An approved operator relay also
@@ -39,6 +63,11 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
   const external = owner === 'operator' && !inbound && (operatorLocal || config.shareExternalMcpOrders === true) ? workspace.externalMcpOrders : undefined;
   const externalEnabled = external && ['list', 'get', 'stop'].every(key => typeof external[key] === 'function');
   const externalTools = external && ['identities', 'setTools'].every(key => typeof external[key] === 'function');
+  const agentOsTasks = owner === 'operator' && !inbound && (operatorLocal || config.shareAgentOsTasks === true) ? workspace.agentOsTasks : undefined;
+  if (capability === 'streams' && input.action === 'agentos-tasks') {
+    if (!agentOsTasks) throw deny();
+    return agentOsTasks();
+  }
   if (capability === 'streams' && input.action === 'external-mcp-tools') {
     if (!externalTools) throw deny();
     return external.identities();
@@ -67,8 +96,11 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
   if (operatorLocal && inbound) throw deny();
   if (operatorLocal) { allowed.add(null); for (const project of snapshot.projects) allowed.add(project.id); }
   if (!inbound) for (const project of snapshot.projects) if (project.shared === true) allowed.add(project.id);
-  const features = [...(externalEnabled ? ['external-mcp-orders-v1'] : []), ...(externalTools ? ['external-mcp-tools-v1'] : []), 'read-markers', 'idempotent-stream-create', 'organize-streams', 'rename-streams', 'stream-lifecycle-v1', 'fork-streams', 'fork-from-message-v1', 'fork-at-message-v1', ...(workspace.rewindStream ? ['rewind-from-message-v1'] : []), ...(workspace.reactToMessage ? ['reactions-v1'] : []), 'timeline-outline-v1', 'turn-control-v1', 'work-list-v1', 'work-step-v1', 'order-control-v1', 'orders-list-v1', ...(workspace.cron ? ['cron-list-v1'] : []), ...(!inbound && workspace.mcpOAuth ? ['mcp-oauth-v1'] : []), ...(workspace.hostModels ? ['session-model-v1'] : []), ...(allowed.size > 0 && typeof workspace.hostModels?.defaults === 'function' ? ['new-chat-model-v1'] : []), ...(config.shareStandalone === true ? ['standalone-chats', 'working-directory-v1', 'directory-create-v1', ...(typeof workspace.changeDirectory === 'function' && workspace.contexts?.change ? ['chat-directory-change-v1'] : []), ...(!inbound ? ['project-create-v1', 'project-manage-v1', 'stream-settings-v1', 'stream-convert-v1', 'workspace-settings-v1', ...(workspace.gitCatalog ? ['git-catalog-v1'] : []), ...(workspace.agentHub ? ['project-sync-v1'] : [])] : [])] : [])];
-  const stream = id => { const value = workspace.stream(owner, id); if (!allowed.has(value.projectId)) throw deny(); return value; };
+  const features = [...(agentOsTasks ? ['agentos-tasks-v1'] : []), ...(externalEnabled ? ['external-mcp-orders-v1'] : []), ...(externalTools ? ['external-mcp-tools-v1'] : []), 'read-markers', 'idempotent-stream-create', 'organize-streams', 'rename-streams', 'stream-lifecycle-v1', 'fork-streams', 'fork-from-message-v1', 'fork-at-message-v1', ...(workspace.rewindStream ? ['rewind-from-message-v1'] : []), ...(workspace.reactToMessage ? ['reactions-v1'] : []), 'timeline-outline-v1', 'turn-control-v1', 'work-list-v1', 'work-step-v1', 'order-control-v1', 'orders-list-v1', ...(!inbound && workspace.orders?.backgroundJobs === true ? ['background-jobs-v1'] : []), ...(workspace.cron ? ['cron-list-v1'] : []), ...(!inbound && workspace.mcpOAuth ? ['mcp-oauth-v1'] : []), ...(!inbound && workspace.agentSettings ? ['agent-settings-v1'] : []), ...(workspace.hostModels ? ['session-model-v1'] : []), ...(allowed.size > 0 && typeof workspace.hostModels?.defaults === 'function' ? ['new-chat-model-v1'] : []), ...(config.shareStandalone === true ? ['standalone-chats', 'working-directory-v1', 'directory-create-v1', ...(typeof workspace.changeDirectory === 'function' && workspace.contexts?.change ? ['chat-directory-change-v1'] : []), ...(!inbound ? ['project-create-v1', 'project-manage-v1', 'stream-settings-v1', 'stream-convert-v1', 'workspace-settings-v1', ...(workspace.gitCatalog ? ['git-catalog-v1'] : []), ...(workspace.agentHub ? ['project-sync-v1'] : [])] : [])] : [])];
+  const visibleStream = value => allowed.has(value.projectId) &&
+    (value.origin !== 'mcp' || (owner === 'operator' && !inbound && (operatorLocal || config.shareExternalMcpOrders === true))) &&
+    (value.origin !== 'agentos' || (owner === 'operator' && !inbound && (operatorLocal || config.shareStandalone === true)));
+  const stream = id => { const value = workspace.stream(owner, id); if (!visibleStream(value)) throw deny(); return value; };
   if (capability === 'projects') {
     if (input.action === 'sync' && !inbound && config.shareStandalone === true && workspace.agentHub) {
       const project = snapshot.projects.find(value => value.id === input.projectId);
@@ -118,9 +150,9 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
     }
   }
   if (capability === 'streams') {
-    if (input.action === 'list') return { features, ...(snapshot.lifecycle ? { lifecycle: snapshot.lifecycle } : {}), ...(!inbound && config.shareStandalone === true ? { settings: snapshot.settings } : {}), streams: snapshot.streams.filter(value => allowed.has(value.projectId) && (input.projectId === undefined || value.projectId === input.projectId)) };
+    if (input.action === 'list') return { features, ...(snapshot.lifecycle ? { lifecycle: snapshot.lifecycle } : {}), ...(!inbound && config.shareStandalone === true ? { settings: snapshot.settings } : {}), streams: snapshot.streams.filter(value => visibleStream(value) && (input.projectId === undefined || value.projectId === input.projectId)) };
     // The open orders of all chats (neutral feature `orders-list-v1`), read-only, same owner scope as the stream list.
-    if (input.action === 'orders') { if (!workspace.allOrders) throw deny(); const result = workspace.allOrders(owner); return { orders: result.orders.filter(item => allowed.has(snapshot.streams.find(value => value.id === item.streamId)?.projectId)), total: result.total }; }
+    if (input.action === 'orders') { if (!workspace.allOrders) throw deny(); const result = workspace.allOrders(owner); return { orders: result.orders.filter(item => snapshot.streams.some(value => value.id === item.streamId && visibleStream(value))), total: result.total }; }
     if (input.action === 'fork') {
       stream(input.streamId);
       return workspace.forkStream(owner, input.streamId, { idempotencyKey: input.idempotencyKey, title: input.title, ...(input.entryId !== undefined ? { entryId: input.entryId } : {}), ...(input.at !== undefined ? { at: input.at } : {}) });
@@ -158,6 +190,14 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
     if (input.action === 'move') {
       stream(input.streamId); if (!allowed.has(input.projectId)) throw deny();
       await workspace.update(owner, 'stream', input.streamId, { projectId: input.projectId }); return { moved: true };
+    }
+    if (input.action === 'slash-commands') {
+      if (input.streamId != null) {
+        if (typeof input.streamId !== 'string') throw deny();
+        const selected = stream(input.streamId);
+        if (input.projectId != null && selected.projectId !== input.projectId) throw deny();
+      } else if (!allowed.has(input.projectId ?? null)) throw deny();
+      return workspace.slashCommands ? workspace.slashCommands(owner, input, { peer: inbound }) : { commands: [] };
     }
     if (input.action === 'new-chat-models' && allowed.has(input.projectId ?? null) && typeof workspace.hostModels?.defaults === 'function') {
       if (input.cwd !== undefined && (typeof input.cwd !== 'string' || input.cwd.length > 1024 || (input.cwd && input.projectId != null))) throw deny();
@@ -252,6 +292,6 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
       }
     }
   }
-  if (capability === 'activity' && input.action === 'list') return { streams: snapshot.streams.filter(value => allowed.has(value.projectId)).map(({ id, projectId, activity, unread }) => ({ id, projectId, activity, unread })) };
+  if (capability === 'activity' && input.action === 'list') return { streams: snapshot.streams.filter(visibleStream).map(({ id, projectId, activity, unread }) => ({ id, projectId, activity, unread })) };
   throw deny();
 }
