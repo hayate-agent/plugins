@@ -3,7 +3,7 @@ import { collect, enc, fail, has, patch, query } from './http.mjs';
 
 const priority = { type: 'integer', minimum: 1, maximum: 4 };
 const labels = s.array(s.str);
-const mapTask = t => ({ id: t.id ?? t.task_id, title: t.content, description: t.description, project: t.project_id, due: t.due?.date?.slice(0, 10), completed: Boolean(t.checked || t.completed_at), assignees: t.responsible_uid ? [t.responsible_uid] : [], url: t.url ?? `https://app.todoist.com/app/task/${enc(t.id ?? t.task_id)}`, extra: { 'todoist.priority': t.priority, 'todoist.labels': t.labels } });
+const mapTask = t => ({ id: t.id ?? t.task_id, title: t.content, description: t.description, project: t.project_id, due: t.due?.date?.slice(0, 10), completed: Boolean(t.checked || t.completed_at), assignees: t.responsible_uid ? [t.responsible_uid] : [], author: t.added_by_uid, url: t.url ?? `https://app.todoist.com/app/task/${enc(t.id ?? t.task_id)}`, extra: { 'todoist.priority': t.priority, 'todoist.labels': t.labels } });
 const mapProject = p => ({ id: p.id, title: p.name, url: p.url });
 const bodyFor = a => ({ ...patch(a, { title: 'content', description: 'description', due: 'due_date', project: 'project_id' }), ...(has(a, 'due') && a.due === null ? { due_date: undefined, due_string: 'no date' } : {}), ...patch(a.extra ?? {}, { 'todoist.priority': 'priority', 'todoist.labels': 'labels' }) });
 const single = ids => { if (ids.length > 1) fail('invalid_input', 'Todoist supports one assignee per task'); return ids[0] ?? null; };

@@ -15,10 +15,10 @@ import { jira } from '../jira.mjs';
 async function directory(t) { const d = await mkdtemp(path.join(os.tmpdir(), 'work-items-')); t.after(() => rm(d, { recursive: true, force: true })); return d; }
 const context = { sessionKey: 'test' };
 async function host(t, home, entries = []) {
-  const tools = new Map(), services = new Map(entries); const stops = [];
-  await plugin.activate({ home, services, foregroundWork: f => f(), registerService: (n, version, implementation) => services.set(n, { version, implementation }), registerTool: t => tools.set(t.name, t), onStop: cb => stops.push(cb) });
+  const tools = new Map(), services = new Map(entries), channels = new Map(); const stops = [];
+  await plugin.activate({ home, services, foregroundWork: f => f(), registerService: (n, version, implementation) => services.set(n, { version, implementation }), registerTool: t => tools.set(t.name, t), registerChannel: c => channels.set(c.name, c), onStop: cb => stops.push(cb) });
   const stop = async () => { while (stops.length) await stops.pop()(); }; t.after(stop);
-  return { tools, services, stop, run: async (name, args = {}) => JSON.parse(await tools.get(`plugin_work_items_${name}`).execute(args, context)) };
+  return { tools, services, channels, stop, run: async (name, args = {}) => JSON.parse(await tools.get(`plugin_work_items_${name}`).execute(args, context)) };
 }
 
 test('loads in Hayate-shaped host; internal projects, assignees, extras and state survive restart', async t => {

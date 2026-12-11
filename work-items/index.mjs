@@ -8,6 +8,9 @@ import { internal } from './internal.mjs';
 import { todoist } from './todoist.mjs';
 import { planner } from './planner.mjs';
 import { jira } from './jira.mjs';
+import { DueDispatcher, normalizeDue } from './due.mjs';
+import { dueCommand } from './due-command.mjs';
+import { createHash } from 'node:crypto';
 
 const tokenUrl = tenant => `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/token`;
 function delegated(credentials, c) {
@@ -77,7 +80,48 @@ export default {
       if (c.enabled === false) continue;
       items.register({ id: c.id, provider: c.provider, label: c.label, adapter: external(c, credentials?.version === 1 ? credentials.implementation : undefined) });
     }
-    const stop = new AbortController(); let pending; let timer;
+    const uuid = text => { const h = createHash('sha256').update(text).digest('hex'); return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`; };
+    const dueState = new Store(path.join(api.home, 'work-items/due.json'), { version: 1, tasks: {}, replies: {}, settings: {} });
+    api.onStop(() => dueState.stop()); await dueState.load();
+    let ingress; // set by the channel start(): delivers literal input into plugin:work-items:<session>
+    api.registerChannel({
+      name: 'work-items', literalInput: true,
+      async start(deliver) { ingress = deliver; },
+      async stop() { ingress = undefined; },
+      // Invisible sessions have no reader; the last reply per task is kept for the operator and the agent.
+      async send(to, text) { await dueState.change(s => { s.replies[to.target] = { text: String(text).slice(0, 8000), at: new Date().toISOString() }; }); },
+    });
+    const deliverDue = async d => {
+      // Workspace input arrives under the operator sender, so only authors with full rights may use a visible chat;
+      // notify-only items always take the literal work-items channel (never an operator surface).
+      if (d.mode === 'visible' && d.permission === 'full') {
+        const workspace = api.services.get('workspaces')?.implementation; const principal = dueConfig.principal;
+        if (!workspace || !principal) throw Error('Visible due sessions need the workspaces service and due.principal');
+        let stream = dueState.read().tasks[d.ref]?.stream;
+        if (!stream) stream = (await workspace.createStream(principal, { title: d.title.slice(0, 120), idempotencyKey: uuid(`stream:${d.ref}`) })).id;
+        await workspace.submit(principal, stream, { id: uuid(d.id), text: d.text, mode: 'followUp' });
+        return { stream };
+      }
+      if (!ingress) throw Error('Work Items ingress is not running');
+      await ingress({ session: d.session, target: d.session, text: d.text, id: d.id });
+      return {};
+    };
+    const effective = () => normalizeDue({ ...(config.due ?? {}), ...dueState.read().settings });
+    let dueConfig = effective();
+    const due = new DueDispatcher({ store: dueState, items, config: dueConfig, deliver: deliverDue });
+    const applyDue = () => { dueConfig = effective(); due.setConfig(dueConfig); return dueConfig; };
+    // Single write path for TUI command, agent tool, Web UI and any other client: validated before it is stored.
+    const dueSettings = Object.freeze({
+      get: () => structuredClone(dueConfig),
+      async set(patch) {
+        if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw Error('Settings patch must be an object');
+        const next = { ...dueState.read().settings, ...patch };
+        normalizeDue({ ...(config.due ?? {}), ...next });
+        await dueState.change(s => { s.settings = next; });
+        return applyDue();
+      },
+    });
+    const stop = new AbortController(); let pending; let timer; let dueTimer;
     const poll = () => {
       if (stop.signal.aborted) return Promise.resolve([]);
       if (!api.foregroundWork) throw Error('Work Items polling requires host foreground-work admission');
@@ -87,8 +131,10 @@ export default {
     const interval = config.assignmentPollSeconds ?? 60;
     if (!Number.isSafeInteger(interval) || interval < 0 || (interval > 0 && interval < 60) || interval > 86400) throw Error('assignmentPollSeconds must be 0 or 60–86400');
     if (interval && !api.foregroundWork) throw Error('Work Items polling requires host foreground-work admission');
-    api.onStop(async () => { clearInterval(timer); stop.abort(); await pending?.catch(() => {}); });
-    api.registerService('work-items', 1, Object.freeze({ registerConnection: c => items.register(c), pollAssignments: poll }));
+    api.onStop(async () => { clearInterval(timer); clearInterval(dueTimer); stop.abort(); await pending?.catch(() => {}); });
+    const dueRun = () => api.foregroundWork ? api.foregroundWork(() => due.run(stop.signal)) : Promise.resolve({ delivered: [], skipped: [], failed: [] });
+    api.registerCommand?.(dueCommand(dueSettings, dueRun));
+    api.registerService('work-items', 1, Object.freeze({ registerConnection: c => items.register(c), pollAssignments: poll, dispatchDue: dueRun, dueSettings }));
     for (const [op, [description, parameters]] of Object.entries(ops)) api.registerTool({
       name: `plugin_work_items_${op}`, description, parameters,
       async execute(input, context) {
@@ -96,6 +142,8 @@ export default {
         catch (e) { return JSON.stringify({ ok: false, error: problem(e) }); }
       },
     });
+    let lastDue = 0;
+    dueTimer = setInterval(() => { if (dueConfig.enabled && Date.now() - lastDue >= dueConfig.pollSeconds * 1000) { lastDue = Date.now(); void dueRun().catch(() => {}); } }, 30_000); dueTimer.unref();
     if (interval) {
       const tick = () => {
         if (items.connections().some(c => typeof c.adapter.list_my_assignments === 'function')) void poll().catch(() => {});

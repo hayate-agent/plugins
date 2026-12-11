@@ -71,7 +71,7 @@ const user = (c, u) => ({ ref: address(c.id, 'user', u.id), name: u.name });
 export const task = (c, t) => ({
   ref: address(c.id, 'task', t.id), provider: c.provider, connection: c.id, title: t.title, description: t.description ?? null, due: t.due ?? null,
   completed: t.completed, nativeStatus: t.nativeStatus ?? null, project: t.project == null ? null : address(c.id, 'project', t.project),
-  assignees: (t.assignees ?? []).map(u => address(c.id, 'user', u)), url: t.url ?? null, extra: t.extra ?? {},
+  assignees: (t.assignees ?? []).map(u => address(c.id, 'user', u)), author: t.author == null ? null : String(t.author), url: t.url ?? null, extra: t.extra ?? {},
   ...(t.warnings?.length ? { warnings: t.warnings } : {}),
 });
 export function problem(error) {
