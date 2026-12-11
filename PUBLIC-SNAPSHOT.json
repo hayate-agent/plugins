@@ -1,5 +1,5 @@
 {
-  "contentDigest": "e8016970c97d269a37cd80b4a467a9478357b7b79112a595809bd286bb9711f6",
+  "contentDigest": "f706c1674ecf3e802bda0612ef05c9c2cda039bf6c34b3ef99fbd9bca297ea8c",
   "coreSHA": "71c1c471e2b1c2b39848ca6e8250973209228da8",
   "files": [
     {
@@ -1660,7 +1660,7 @@
     {
       "mode": "100644",
       "path": "src/review-plugin.ts",
-      "sha256": "f6c1773ffbd7044e7dd43916f98e3ad5495741eb8608d22ea9bc2d92b89c637d"
+      "sha256": "4dbee706c6092d250abfd37354c10e014e564b273abbc979b14440fbae14d232"
     },
     {
       "mode": "100644",
@@ -1760,7 +1760,7 @@
     {
       "mode": "100644",
       "path": "test/compatibility-workflow.test.mjs",
-      "sha256": "bacffa9143dc0c54b35be0c6e5ed148029e4c98636c460f04fc1eb31f8cb4ef6"
+      "sha256": "8c837b3388d0a40c3d5afff076e06ff413e74e52017f023e08dc7cd3bcaf29a6"
     },
     {
       "mode": "100644",
@@ -1955,7 +1955,7 @@
     {
       "mode": "100644",
       "path": "test/review-workspace-context.test.mjs",
-      "sha256": "03d0f362b893043ddac0219cc6c018c255a0b750c2a6dcdb04b14b97bf0bb286"
+      "sha256": "71d32a50755f5baed0ae21d0d89fee59a9af4e0d6b8916376bb47e3cdf6dd368"
     },
     {
       "mode": "100644",
@@ -2445,5 +2445,5 @@
   ],
   "historyPolicy": "fresh snapshot; no private source ancestry or author metadata",
   "schema": 1,
-  "sourceSHA": "5087549874c5035ffb6b60bdd32d5f014c5db3ca"
+  "sourceSHA": "85b20f57fadf451243542bf0040af1fb3c089a96"
 }

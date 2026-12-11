@@ -48,3 +48,27 @@ test('real formal review uses two independent Git changesets while the startup c
   await Promise.all(['a', 'b'].map(sessionKey => tool.execute({ action: 'run' }, { sessionKey })));
   for (const root of roots) { const state = await service.status(root); assert.equal(state.root, root); assert.equal(state.status, 'passed'); await service.assertAllowed(root, 'publish'); }
 });
+
+test('review tool and command can target a worktree inside the session workspace, never outside', async t => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'review-target-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const wt = path.join(home, '.worktrees', 'feature'); await mkdir(wt, { recursive: true });
+  const outside = await mkdtemp(path.join(os.tmpdir(), 'review-outside-'));
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  const { symlink } = await import('node:fs/promises');
+  await symlink(outside, path.join(home, 'escape'));
+  const { realpathSync } = await import('node:fs');
+  const calls = [];
+  const service = { summarize: v => v, status: async cwd => { calls.push(cwd); return cwd; }, run: async cwd => cwd, assess: async cwd => cwd, extendBudget: async cwd => cwd };
+  let tool, command;
+  reviewPlugin(service, home).activate({ registerTool(v) { tool = v; }, registerCommand(v) { command = v; } });
+  const real = realpathSync(wt);
+  assert.equal(await tool.execute({ action: 'status', path: '.worktrees/feature' }, { sessionKey: 'a' }), real);
+  assert.equal(await tool.execute({ action: 'status', path: wt }, { sessionKey: 'a' }), real);
+  assert.equal(await tool.execute({ action: 'status' }, { sessionKey: 'a' }), home);
+  assert.equal(await command.run('path=.worktrees/feature status', { sessionKey: 'a' }), real);
+  for (const bad of ['..', outside, 'escape', 'missing', '.worktrees/feature/../../..']) {
+    await assert.rejects(() => tool.execute({ action: 'status', path: bad }, { sessionKey: 'a' }), /Review path/, bad);
+  }
+  await assert.rejects(() => command.run(`path=${outside} status`, { sessionKey: 'a' }), /Review path/);
+});
