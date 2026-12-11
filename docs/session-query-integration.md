@@ -2,7 +2,7 @@
 
 `src/session-query-plugin.ts` is a dependency-injected bundled PluginModule, like
 `memory-plugin.ts` and `context-plugin.ts`; it is not a standalone default export.
-Core supplies a trusted read-only SessionHistorySource. The companion Core branch
+Core supplies a trusted read-only SessionHistorySource whose `catalog()` lists, without any window, every session JSONL, archive, stored tool-result artifact and provider session the caller may read. The plugin indexes them completely (all branches, thinking, custom/compaction entries, full texts) into a persistent incremental SQLite/FTS5 index at `<home>/session-index/index.sqlite`; calls are queued (never `busy`), the first build reports `index_building` until done, and `coverage.complete` is true only without gaps. The companion Core branch
 `pi/code-workflow/mx9hl8f6-session-query-tool` calls
 `await sessionQueryHost(new LocalSessionHistory(config.home, () => sessionProvider))`
 in `src/cli.ts`'s normal `plugins.load` composition. `sessionQueryHost` invokes this
