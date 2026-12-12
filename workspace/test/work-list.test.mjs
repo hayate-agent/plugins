@@ -101,6 +101,36 @@ test('dispatcher sub-task runs carry their complexity role and step for the chec
   assert.equal(done.state, 'returned'); assert.equal(done.role, 'simple'); assert.equal(done.step, 0);
 });
 
+test('dispatcher runs carry what each sub-task does and the whole plan travels once per dispatch', async t => {
+  const { workspace, stream, to } = await chat(t);
+  const input = { sessionKey: `plugin:workspaces:${stream.id}` };
+  const dispatchId = 'c0ffee00-1111-2222-3333-555555555555';
+  const plan = { title: 'Analysiere die Repos', mode: 'sequential', steps: [
+    { id: 0, index: 0, role: 'simple', title: 'Read\n the core repo', state: 'done' },
+    { id: 1, index: 1, role: 'high', title: 'Find the root cause', state: 'running' },
+    { id: 2, index: 2, role: 'medium', title: 'Fix it', state: 'pending' },
+    { id: 3, index: 3, role: 'root', title: 'bad', state: 'pending' }] };
+  const activity = (id, phase, dispatchStep, dispatchPlan) => workspace.channel.taskActivity(to, { snapshot: { id, role: 'worker', phase, parent: dispatchId, dispatchStep, dispatchPlan } }, input);
+  await workspace.channel.typing(to, true);
+  activity('turn-555555555555', 'completed', undefined);
+  activity('turn-555555555555', 'running', { id: 0, role: 'simple', index: 0, of: 3, title: 'Read the core repo' }, plan);
+  activity('turn-555555555555', 'completed', { id: 0, role: 'simple', index: 0, of: 3, title: 'Read the core repo' }, plan);
+  await saved(workspace);
+  activity('turn-666666666666', 'running', { id: 1, role: 'high', index: 1, of: 3, title: 'Find the\u001b root cause' }, plan);
+  const records = workspace.work('operator', stream.id).records.filter(run => run.dispatchId === dispatchId);
+  const running = records.find(run => run.id === 'run-turn-666666666666'), done = records.find(run => run.id === 'run-turn-555555555555');
+  assert.equal(running.stepTitle, 'Find the  root cause'.replace(/\s+/g, ' ')); assert.equal(running.stepIndex, 1); assert.equal(running.stepOf, 3);
+  assert.equal(done.stepTitle, 'Read the core repo'); assert.equal(done.state, 'returned');
+  const withPlan = records.filter(run => run.dispatchPlan);
+  assert.equal(withPlan.length, 1, 'the plan travels once per dispatch');
+  assert.deepEqual(withPlan[0].dispatchPlan, { title: 'Analysiere die Repos', mode: 'sequential', steps: [
+    { id: 0, index: 0, role: 'simple', title: 'Read the core repo', state: 'done' },
+    { id: 1, index: 1, role: 'high', title: 'Find the root cause', state: 'running' },
+    { id: 2, index: 2, role: 'medium', title: 'Fix it', state: 'pending' }] }, 'invalid steps are dropped, text is clipped and sanitized');
+  activity('turn-777777777777', 'running', { id: 1, role: 'simple', index: 1, of: 2, title: 'part B', parallel: true });
+  assert.equal(workspace.work('operator', stream.id).records.find(run => run.id === 'run-turn-777777777777').parallel, true);
+});
+
 test('a running turn is one active record; its tool calls are steps with the right state and a short hint', async t => {
   const { workspace, stream, to } = await chat(t);
   assert.deepEqual(workspace.work('operator', stream.id), { records: [], total: 0 }, 'an idle chat has no work');
