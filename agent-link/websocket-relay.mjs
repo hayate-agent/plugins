@@ -1,6 +1,7 @@
 import { createServer } from 'node:https';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import path from 'node:path';
+import { validInstanceId } from './instance-id.mjs';
 import { Store } from '../shared/store.mjs';
 import { canonicalOrigin } from './transport.mjs';
 import { CAPABILITIES } from './workspace-protocol.mjs';
@@ -35,7 +36,11 @@ export class AgentRelay {
     if (!Number.isInteger(port) || port < 1 || port > 65535 || !Number.isSafeInteger(requestTimeoutMs) || requestTimeoutMs < 100 || requestTimeoutMs > 60000 || !Number.isSafeInteger(heartbeatMs) || heartbeatMs < 50) throw Error('Invalid relay listener/limits');
     this.timeout = requestTimeoutMs; this.heartbeat = heartbeatMs;
     this.store = new Store(path.join(home, 'agent-link-relay/state.json'), { version: 1, invitations: [], agents: [] });
-    this.adapter = { pair: input => this.#owned(() => this.#pair(input)), request: input => this.request(input), revoke: input => this.#owned(() => this.#revoke(input)) };
+    this.adapter = { pair: input => this.#owned(() => this.#pair(input)), request: input => this.request(input), revoke: input => this.#owned(() => this.#revoke(input)), identify: ({ endpoint, token }) => this.#owned(async () => {
+      const record = this.#hub(endpoint, token);
+      if (!approved(record)) throw refused();
+      return { instanceId: this.#sessions.get(record.id)?.instanceId };
+    }) };
   }
   #owned(work) {
     if (this.#closing) return Promise.reject(Error('AgentLink relay stopping'));
@@ -55,23 +60,31 @@ export class AgentRelay {
       return { ...agent, ...(!agent.approved ? { expiresAt: pendingUntil(entry) } : {}), connected: this.#sessions.has(agent.id) };
     });
   }
+  rosterFeatures(owner, endpoint) {
+    let id; try { id = this.#id(endpoint); } catch { return []; }
+    const record = this.#record(id);
+    if (!approved(record) || record.owner !== owner || !record.capabilities.includes('messages')) return [];
+    return this.#sessions.get(record.id)?.workItems ? ['work-items-central-v1'] : [];
+  }
   #record(id) { return this.store.read().agents.find(agent => agent.id === id); }
   #client(id, token) { const agent = this.#record(id); return (approved(agent) || pending(agent)) && typeof token === 'string' && digest(token) === agent.clientDigest ? agent : null; }
-  async #enroll({ code, agent, capabilities }) {
+  async #enroll({ code, agent, capabilities, instanceId }) {
     if (typeof code !== 'string' || code.length > 1024 || typeof agent !== 'string' || !agent.trim() || agent.length > 160 || !scope(capabilities)) throw refused();
     const token = secret(), id = randomUUID();
     const created = await this.store.change(data => {
       const index = data.invitations.findIndex(invite => invite.digest === digest(code) && invite.expiresAt > Date.now()); if (index < 0) throw refused();
       const [invite] = data.invitations.splice(index, 1);
       data.agents = data.agents.filter(agent => agent.approved || pending(agent));
+      if (validInstanceId(instanceId) && data.agents.some(entry => entry.owner === invite.owner && entry.instanceId === instanceId && (approved(entry) || pending(entry)))) throw refused();
       if (data.agents.length >= 256) throw Error('Relay registration limit reached');
-      const value = { id, owner: invite.owner, name: invite.name, color: invite.color, agentType: invite.agentType ?? 'hayate', remoteAgent: agent.trim(), capabilities: invite.capabilities.filter(value => capabilities.includes(value)), clientDigest: digest(token), createdAt: Date.now(), expiresAt: invite.expiresAt, approved: false, revoked: false };
+      const value = { id, owner: invite.owner, name: invite.name, color: invite.color, agentType: invite.agentType ?? 'hayate', remoteAgent: agent.trim(), ...(validInstanceId(instanceId) ? { instanceId } : {}), capabilities: invite.capabilities.filter(value => capabilities.includes(value)), clientDigest: digest(token), createdAt: Date.now(), expiresAt: invite.expiresAt, approved: false, revoked: false };
       data.agents.push(value); return { id, capabilities: value.capabilities, expiresAt: DURABLE_ENROLLMENT_EXPIRES_AT };
     });
     return { ...created, protocol: 1, token, endpoint: this.origin };
   }
   accept(owner, id, hub) { return this.#owned(async () => {
     const record = this.#record(id); if (!pending(record) || record.owner !== owner || this.#accepting.has(id)) throw refused();
+    if (record.instanceId && this.#sessions.get(id)?.instanceId !== record.instanceId) throw Object.assign(Error('Wait until the incoming agent is connected before approving it.'), { status: 409 });
     this.#accepting.add(id);
     try {
     const code = secret();
@@ -85,9 +98,12 @@ export class AgentRelay {
     const record = await this.store.change(data => {
       const agent = data.agents.find(agent => agent.id === id);
       if (!pending(agent) || agent.owner !== owner || agent.approvalDigest !== digest(code)) throw refused();
+      const instanceId = this.#sessions.get(id)?.instanceId;
+      if (agent.instanceId && instanceId !== agent.instanceId) throw Object.assign(Error('Wait until the incoming agent is connected before approving it.'), { status: 409 });
+      if (instanceId) agent.instanceId = instanceId;
       // Retain a v1-compatible value on disk so an older relay can read a new grant.
       agent.approved = true; agent.hubDigest = digest(token); agent.expiresAt = DURABLE_ENROLLMENT_EXPIRES_AT; delete agent.approvalDigest;
-      return { agent: agent.remoteAgent, capabilities: agent.capabilities };
+      return { agent: agent.remoteAgent, capabilities: agent.capabilities, instanceId };
     });
     return { ...record, endpoint, token };
   }
@@ -161,10 +177,11 @@ export class AgentRelay {
       this.#wss.handleUpgrade(req, socket, head, ws => {
         if (!this.#client(id, token)) { ws.terminate(); return; }
         const previous = this.#sessions.get(id); if (previous) { this.#disconnect(id, previous); previous.socket.close(4001, 'Connection replaced'); }
-        const session = { socket: ws, token, alive: true }; this.#sessions.set(id, session);
+        const instance = req.headers['x-hayate-instance-id'];
+        const advertised = String(req.headers['x-hayate-agent-features'] ?? '').split(',').map(value => value.trim());
+        const session = { socket: ws, token, alive: true, instanceId: validInstanceId(instance) ? instance : undefined, workItems: advertised.includes('work-items-central-v1') }; this.#sessions.set(id, session);
         this.#changed(this.#record(id).owner);
         // Opt-in streaming deltas. Older targets never advertise and keep invalidations.
-        const advertised = String(req.headers['x-hayate-agent-features'] ?? '').split(',').map(value => value.trim());
         if (advertised.includes('stream-delta-v1')) ws.send(JSON.stringify({ type: 'features', features: ['stream-delta-v1'] }));
         ws.on('pong', () => { session.alive = true; }); ws.on('error', () => {});
         ws.on('close', () => this.#disconnect(id, session));

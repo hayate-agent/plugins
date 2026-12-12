@@ -42,9 +42,10 @@ export class BrowserBridge {
   #queues = new Map(); // tabHandle -> Promise (mutating serialization)
   #tabs = new Map(); // tabHandle -> { owner, deviceId, browserSessionId, closed }
   #sessions = new Map(); // browserSessionId -> { owner, deviceId, stopped }
-  #rates = new Map(); #timer; #closing = false;
-  /** @param {{ home: string, origin?: string, publicOrigin?: string, pairingLifetimeMs?: number, ticketLifetimeMs?: number, commandTimeoutMs?: number, heartbeatMs?: number, WebSocketServer?: any, now?: () => number }} options */
-  constructor({ home, origin, publicOrigin, pairingLifetimeMs = 600_000, ticketLifetimeMs = 30_000, commandTimeoutMs = 30_000, heartbeatMs = 20_000, WebSocketServer, now = () => Date.now() }) {
+  #rates = new Map(); #timer; #closing; #work = new Set();
+  /** @param {{ home: string, origin?: string, publicOrigin?: string, pairingLifetimeMs?: number, ticketLifetimeMs?: number, commandTimeoutMs?: number, heartbeatMs?: number, WebSocketServer?: any, now?: () => number, foregroundWork?: <T>(work: () => Promise<T>) => Promise<T> }} options */
+  constructor({ home, origin, publicOrigin, pairingLifetimeMs = 600_000, ticketLifetimeMs = 30_000, commandTimeoutMs = 30_000, heartbeatMs = 20_000, WebSocketServer, now = () => Date.now(), foregroundWork = work => work() }) {
+    this.foregroundWork = foregroundWork;
     this.origin = origin ? new URL(origin).origin : undefined;
     // Display-only address for operators (e.g. the proxied WebUI origin without port). Never used for Host/Origin checks.
     this.publicOrigin = publicOrigin ? publicHttpsOrigin(publicOrigin) : undefined;
@@ -78,15 +79,33 @@ export class BrowserBridge {
     this.#timer.unref?.();
   }
 
-  async stop() {
-    this.#closing = true; clearInterval(this.#timer);
-    for (const [deviceId, connection] of [...this.#devices]) { connection.socket.close(1001); this.#disconnect(deviceId, connection); }
-    this.wss?.close();
+  #owned(work) {
+    const unavailable = () => new BridgeError('UNAVAILABLE', 'Browser bridge unavailable during shutdown or update; retry later', 503);
+    if (this.#closing) return Promise.reject(unavailable());
+    let entered = false;
+    const task = this.foregroundWork(async () => { entered = true; return work(); }).catch(error => { throw entered ? error : unavailable(); });
+    this.#work.add(task);
+    void task.then(() => this.#work.delete(task), () => this.#work.delete(task));
+    return task;
+  }
+
+  stop() { return this.#closing ??= this.#stop(); }
+  async #stop() {
+    clearInterval(this.#timer);
+    // Unblock dispatched commands and persist their unknown outcome before closing the store.
+    for (const [deviceId, connection] of this.#devices) this.#disconnect(deviceId, connection);
+    if (this.wss) {
+      // Also terminate sockets that were replaced or revoked and are still closing.
+      for (const socket of this.wss.clients) socket.terminate();
+      await new Promise(resolve => this.wss.close(resolve));
+    }
+    await Promise.allSettled([...this.#work]);
     await this.store.stop();
   }
 
   // ---- Pairing (operator issues + approves, device claims) ----
-  async issuePairing(owner) {
+  issuePairing(owner) { return this.#owned(() => this.#issuePairing(owner)); }
+  async #issuePairing(owner) {
     const code = randomBytes(5).toString('hex').toUpperCase().replace(/(.{5})(.{5})/, '$1-$2');
     const pairing = { id: id('p'), owner, codeHash: digest(code), expiresAt: this.now() + this.pairingLifetimeMs, status: 'issued' };
     await this.store.change(data => { data.pairings = data.pairings.filter(p => p.expiresAt > this.now() || p.status === 'approved'); data.pairings.push(pairing); });
@@ -94,8 +113,11 @@ export class BrowserBridge {
   }
 
   /** Code possession only creates a pending request; it grants no control. */
-  async claim(input, address = 'unknown') {
+  claim(input, address = 'unknown') { return this.claimFrom(() => input, address); }
+  claimFrom(readInput, address) { return this.#owned(() => this.#claim(readInput, address)); }
+  async #claim(readInput, address) {
     this.#rate(address);
+    const input = await readInput();
     const code = typeof input?.code === 'string' ? input.code.trim().toUpperCase() : '';
     const device = input?.device ?? {};
     const name = short(device.name, 80), browser = short(device.browser, 40), version = short(device.version, 40);
@@ -111,7 +133,8 @@ export class BrowserBridge {
     return { pairingId, credential, status: 'pending-approval' };
   }
 
-  async approve(owner, pairingId) {
+  approve(owner, pairingId) { return this.#owned(() => this.#approve(owner, pairingId)); }
+  async #approve(owner, pairingId) {
     return this.store.change(data => {
       const pairing = data.pairings.find(p => p.id === pairingId && p.owner === owner);
       if (!pairing || pairing.status !== 'claimed' || pairing.expiresAt <= this.now()) throw new BridgeError('NOT_FOUND', 'No claimed pairing with this ID', 404);
@@ -122,7 +145,8 @@ export class BrowserBridge {
     });
   }
 
-  async reject(owner, pairingId) {
+  reject(owner, pairingId) { return this.#owned(() => this.#reject(owner, pairingId)); }
+  async #reject(owner, pairingId) {
     return this.store.change(data => {
       const before = data.pairings.length;
       data.pairings = data.pairings.filter(p => !(p.id === pairingId && p.owner === owner && p.status !== 'approved'));
@@ -138,7 +162,8 @@ export class BrowserBridge {
 
   devices(owner) { return this.store.read().devices.filter(d => d.owner === owner && !d.revokedAt).map(d => this.#publicDevice(d)); }
 
-  async revoke(owner, deviceId) {
+  revoke(owner, deviceId) { return this.#owned(() => this.#revoke(owner, deviceId)); }
+  async #revoke(owner, deviceId) {
     await this.store.change(data => {
       const device = data.devices.find(d => d.id === deviceId && d.owner === owner && !d.revokedAt);
       if (!device) throw new BridgeError('NOT_FOUND', 'Unknown device', 404);
@@ -158,7 +183,8 @@ export class BrowserBridge {
 
   // ---- Tickets + socket ----
   /** Device credential -> short-lived single-use socket ticket. */
-  ticket(credential, address = 'unknown') {
+  ticket(credential, address = 'unknown') { return this.#owned(() => this.#ticket(credential, address)); }
+  #ticket(credential, address) {
     this.#rate(address);
     const hash = typeof credential === 'string' && credential ? digest(credential) : '';
     const data = this.store.read();
@@ -181,9 +207,9 @@ export class BrowserBridge {
 
   /** Accepts only extension origins (or none for native clients). Ticket travels in the subprotocol list, never the URL. */
   handleUpgrade(req, socket, head) {
-    const refuse = () => { socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); };
-    try {
-      if (this.#closing || !this.wss) return refuse();
+    const refuse = (status = '403 Forbidden') => { socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`); };
+    void this.#owned(() => {
+      if (!this.wss) return refuse();
       if (this.origin && req.headers.host !== new URL(this.origin).host) return refuse();
       const origin = req.headers.origin;
       if (origin && !/^(chrome-extension|moz-extension):\/\/[a-z0-9-]+$/i.test(origin)) return refuse();
@@ -193,7 +219,7 @@ export class BrowserBridge {
       const deviceId = this.#redeem(ticket);
       if (!deviceId) return refuse();
       this.wss.handleUpgrade(req, socket, head, ws => this.#attach(deviceId, ws));
-    } catch { refuse(); }
+    }).catch(error => refuse(error.status === 503 ? '503 Service Unavailable' : undefined));
   }
 
   #attach(deviceId, ws) {
@@ -214,26 +240,34 @@ export class BrowserBridge {
 
   async #frame(deviceId, connection, frame) {
     if (frame.type === 'hello') {
-      if (frame.v !== PROTOCOL_VERSION) { connection.socket.close(4002, 'protocol'); return; }
-      connection.capabilities = Array.isArray(frame.capabilities) ? CAPABILITIES.filter(c => frame.capabilities.includes(c)) : ['dom'];
-      connection.ready = true;
-      // Reconcile browser-side receipts of earlier epochs: only unknown agent
-      // receipts may be resolved from device evidence. Nothing is re-sent.
-      const reported = Array.isArray(frame.receipts) ? frame.receipts.slice(0, 200) : [];
-      if (reported.length) await this.store.change(data => {
-        for (const entry of reported) {
-          const r = data.receipts.find(x => x.requestId === entry?.requestId && x.deviceId === deviceId);
-          if (r?.status === 'unknown' && ['completed', 'failed'].includes(entry.status)) Object.assign(r, { status: entry.status, reconciled: true, ...this.#compact(entry) });
-        }
-      });
-      connection.socket.send(JSON.stringify({ type: 'welcome', v: PROTOCOL_VERSION, deviceId, connectionEpoch: connection.epoch }));
+      if (connection.ready || connection.handshaking) return;
+      try { await this.#owned(() => this.#hello(deviceId, connection, frame)); }
+      catch { connection.socket.close(1013, 'retry later'); this.#disconnect(deviceId, connection); }
       return;
     }
+    // Results belong to work already admitted; never fence its completion.
     const pending = this.#pending.get(frame.requestId);
-    // Results count only on the socket/epoch the command was sent on.
     if (!pending || pending.deviceId !== deviceId || pending.epoch !== connection.epoch) return;
     if (frame.type === 'accepted') return pending.accept();
     if (frame.type === 'result' && ['completed', 'failed'].includes(frame.status)) pending.finish(frame.status, frame);
+  }
+
+  async #hello(deviceId, connection, frame) {
+    if (frame.v !== PROTOCOL_VERSION) { connection.socket.close(4002, 'protocol'); return; }
+    connection.handshaking = true;
+    connection.capabilities = Array.isArray(frame.capabilities) ? CAPABILITIES.filter(c => frame.capabilities.includes(c)) : ['dom'];
+    // Reconcile browser-side receipts of earlier epochs: only unknown agent
+    // receipts may be resolved from device evidence. Nothing is re-sent.
+    const reported = Array.isArray(frame.receipts) ? frame.receipts.slice(0, 200) : [];
+    if (reported.length) await this.store.change(data => {
+      for (const entry of reported) {
+        const r = data.receipts.find(x => x.requestId === entry?.requestId && x.deviceId === deviceId);
+        if (r?.status === 'unknown' && ['completed', 'failed'].includes(entry.status)) Object.assign(r, { status: entry.status, reconciled: true, ...this.#compact(entry) });
+      }
+    });
+    if (this.#devices.get(deviceId) !== connection) return;
+    connection.ready = true;
+    connection.socket.send(JSON.stringify({ type: 'welcome', v: PROTOCOL_VERSION, deviceId, connectionEpoch: connection.epoch }));
   }
 
   #disconnect(deviceId, connection) {
@@ -267,7 +301,8 @@ export class BrowserBridge {
 
   /** Creates a task-bound tab. The host session key is the binding, never model input. */
   /** @param {string} sessionKey @param {string} owner @param {{ url: string, deviceId?: string, requestId?: string, timeoutMs?: number, signal?: AbortSignal }} input */
-  async open(sessionKey, owner, { url, deviceId, requestId, timeoutMs, signal }) {
+  open(sessionKey, owner, input) { return this.#owned(() => this.#open(sessionKey, owner, input)); }
+  async #open(sessionKey, owner, { url, deviceId, requestId, timeoutMs, signal }) {
     let parsed; try { parsed = new URL(url); } catch { throw new BridgeError('INVALID', 'Invalid URL'); }
     if (!['http:', 'https:'].includes(parsed.protocol)) throw new BridgeError('INVALID', 'Only http(s) URLs');
     const device = this.#device(owner, deviceId);
@@ -281,7 +316,8 @@ export class BrowserBridge {
   }
 
   /** @param {string} sessionKey @param {{ tabHandle: string, operation: string, args?: object, requestId?: string, timeoutMs?: number, signal?: AbortSignal }} input */
-  async command(sessionKey, { tabHandle, operation, args = {}, requestId, timeoutMs, signal }) {
+  command(sessionKey, input) { return this.#owned(() => this.#command(sessionKey, input)); }
+  async #command(sessionKey, { tabHandle, operation, args = {}, requestId, timeoutMs, signal }) {
     if (!MUTATING.has(operation) && !READ_ONLY.has(operation)) throw new BridgeError('INVALID', 'Unsupported operation');
     if (operation === 'open' || operation === 'stop') throw new BridgeError('INVALID', 'Use open/stop');
     const tab = this.#tabs.get(tabHandle);
@@ -293,7 +329,8 @@ export class BrowserBridge {
   }
 
   /** Ends the binding: undispatched commands are dropped, tabs closed on the device. */
-  async stopSession(sessionKey, browserSessionId, signal) {
+  stopSession(sessionKey, browserSessionId, signal) { return this.#owned(() => this.#stopSession(sessionKey, browserSessionId, signal)); }
+  async #stopSession(sessionKey, browserSessionId, signal) {
     const session = this.#sessions.get(browserSessionId);
     if (!session || session.binding !== sessionKey) throw new BridgeError('NOT_FOUND', 'Unknown browser session for this task', 404);
     session.stopped = true;
@@ -312,7 +349,7 @@ export class BrowserBridge {
     } catch (error) { if (error.code !== 'ENOENT') throw error; }
   }
 
-  async archiveReceipt(receipt) {
+  async #archiveReceipt(receipt) {
     const file = path.join(this.receiptArchive, digest(receipt.requestId) + '.json');
     let handle;
     try {
@@ -412,7 +449,7 @@ export class BrowserBridge {
       while (data.receipts.length >= RECEIPT_LIMIT) {
         const index = data.receipts.findIndex(r => TERMINAL.has(r.status) && !this.#inflight.has(r.requestId));
         if (index < 0) throw new BridgeError('RECEIPT_CAPACITY', 'All receipt slots are active; not executed. Wait for in-flight work to settle', 409);
-        await this.archiveReceipt(data.receipts[index]);
+        await this.#archiveReceipt(data.receipts[index]);
         data.receipts.splice(index, 1);
       }
       data.receipts.push(receipt);

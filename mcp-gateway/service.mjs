@@ -145,12 +145,13 @@ const CHAT_TOOLS = [
 ];
 
 export class McpGateway {
-  #config; #store; #access; #identities = new Map(); #provider; #bundled; #server; #deliver; #control; #now; #closed = false; #pending = new Set();
+  #config; #store; #access; #identities = new Map(); #provider; #bundled; #server; #deliver; #control; #now; #closed; #pending = new Set(); #foregroundWork;
   #workspace; #project; #projectionErrors = new Set(); #orderBackend; #staleQueuedMs; #sweepTimer; #sweeping;
   #hermesTools = TOOLS.map(tool => ({ ...tool, name: tool.name.replace(/^hayate_/, 'hermes_'),
     description: tool.description.replaceAll('Hayate', 'Hermes').replaceAll('hayate_get', 'hermes_get') }));
   /** `workspace`: optional function returning the host's `workspaces` service (resolved lazily per call). */
-  constructor({ config, store, access, fetch: fetcher, now = Date.now, workspace, project, orderBackend, browserAccounts, machineGrant, staleQueuedMs = STALE_QUEUED_MS }) {
+  constructor({ config, store, access, fetch: fetcher, now = Date.now, workspace, project, orderBackend, browserAccounts, machineGrant, staleQueuedMs = STALE_QUEUED_MS, foregroundWork = work => work() }) {
+    this.#foregroundWork = foregroundWork;
     this.#orderBackend = orderBackend;
     this.#staleQueuedMs = Number.isFinite(staleQueuedMs) && staleQueuedMs > 0 ? staleQueuedMs : STALE_QUEUED_MS;
     this.#workspace = workspace;
@@ -168,10 +169,31 @@ export class McpGateway {
   }
   get config() { return this.#config; }
 
+  #track(work) {
+    this.#pending.add(work);
+    void work.then(() => this.#pending.delete(work), () => this.#pending.delete(work));
+    return work;
+  }
+  #owned(work) {
+    const unavailable = () => fail(503, 'MCP gateway unavailable during shutdown or update; retry later', { code: 'MCP_UPDATE_UNAVAILABLE' });
+    if (this.#closed) return Promise.reject(unavailable());
+    let entered = false;
+    return this.#track(this.#foregroundWork(async () => { entered = true; return work(); }).catch(error => { throw entered ? error : unavailable(); }));
+  }
+  #hostDelivery(work) {
+    // These callbacks settle already admitted turns/outbox entries. They must
+    // not lose status writes when maintenance fences new work.
+    if (this.#closed) return Promise.reject(fail(503, 'MCP gateway stopping'));
+    return this.#track(work());
+  }
+
   // ---- channel side (host) ----
   channel() {
     return {
       name: 'mcp', literalInput: true,
+      // Await status persistence before a turn releases its host reservation,
+      // without opting in to streamed/editable progress messages.
+      editableProgress: true, progressEnabled: () => false,
       start: async (deliver, control) => {
         // Literal input (never a command, never the operator) and scoped cancel arrived together in Core
         // (#1289); a host passes `control` only if it enforces both. Never expose the listener on an older host.
@@ -181,8 +203,8 @@ export class McpGateway {
         await this.listen();
         this.#startStaleSweep();
       },
-      send: (to, text, meta) => this.#result(to.target, text, meta),
-      turnStatus: (to, _input, status) => this.#status(to.target, status),
+      send: (to, text, meta) => this.#hostDelivery(() => this.#result(to.target, text, meta)),
+      turnStatus: (to, _input, status) => this.#hostDelivery(() => this.#status(to.target, status)),
       stop: () => this.close(),
     };
   }
@@ -198,9 +220,11 @@ export class McpGateway {
   async sweepStaleOrders() {
     if (this.#closed) return [];
     if (this.#sweeping) return this.#sweeping;
-    const work = this.#sweep().finally(() => { this.#sweeping = undefined; });
-    this.#sweeping = work; this.#pending.add(work); void work.finally(() => this.#pending.delete(work));
-    return work;
+    this.#sweeping = this.#owned(() => this.#sweep()).catch(error => {
+      if (error.code !== 'MCP_UPDATE_UNAVAILABLE') console.error('[mcp-gateway] Could not start stale-order sweep');
+      return [];
+    }).finally(() => { this.#sweeping = undefined; });
+    return this.#sweeping;
   }
   async #sweep() {
     const swept = [];
@@ -469,7 +493,8 @@ export class McpGateway {
     const safeLabel = value => String(value ?? '').replace(/[\p{Cc}\p{Cf}]/gu, '').slice(0, 100);
     return { identities: [...this.#identities].map(([id, identity]) => ({ id, client: safeLabel(identity.client), subject: safeLabel(identity.subject), oauthClientId: safeLabel(identity.oauthClientId), tools: identity.tools })) };
   }
-  async operatorSetTools(id, tools) {
+  operatorSetTools(id, tools) { return this.#owned(() => this.#operatorSetTools(id, tools)); }
+  async #operatorSetTools(id, tools) {
     if (!this.#access || typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id) ||
         !(tools === null || Array.isArray(tools) && tools.length <= 256 && tools.every(tool => typeof tool === 'string' && /^[a-zA-Z0-9_.:-]{1,160}$/.test(tool)))) throw fail(400, 'Invalid tool settings');
     const result = await this.#access.change(data => {
@@ -508,7 +533,8 @@ export class McpGateway {
     return { client: order.client, ...view, ...(order.result?.length > 24000 ? { resultTruncated: true } : {}),
       ...(result ? { releasedResult: result } : {}) };
   }
-  async operatorStop(id) {
+  operatorStop(id) { return this.#owned(() => this.#operatorStop(id)); }
+  async #operatorStop(id) {
     const order = this.#order(id); if (!order) throw fail(404, 'No such order');
     return this.#serializeClient(order.owner ? `oauth-${order.owner}` : order.session ?? order.client, () => this.#cancel(this.#order(id)));
   }
@@ -540,11 +566,22 @@ export class McpGateway {
   }
   async listen() {
     if (this.#server || this.#closed) return;
-    const handler = (req, res) => { const work = this.#handle(req, res).catch(() => { if (!res.headersSent) res.writeHead(500); res.end(); }); this.#pending.add(work); void work.finally(() => this.#pending.delete(work)); };
+    const handler = (req, res) => {
+      void this.#owned(() => this.#handle(req, res)).catch(error => {
+        if (error.code === 'MCP_UPDATE_UNAVAILABLE' && !res.headersSent) {
+          res.writeHead(503, { 'content-type': 'application/json', 'cache-control': 'no-store', connection: 'close' });
+          return res.end(JSON.stringify({ error: error.message }));
+        }
+        if (!res.headersSent) res.writeHead(500);
+        res.end();
+      });
+    };
     const { tls, host, port } = this.#config;
-    this.#server = tls ? createHttps({ key: await readFile(tls.keyFile), cert: await readFile(tls.certFile) }, handler) : createHttp(handler);
-    this.#server.headersTimeout = 15000; this.#server.requestTimeout = 30000;
-    await new Promise((resolve, reject) => { this.#server.once('error', reject); this.#server.listen(port, host, resolve); });
+    const credentials = tls ? { key: await readFile(tls.keyFile), cert: await readFile(tls.certFile) } : undefined;
+    if (this.#server || this.#closed) return;
+    const server = this.#server = credentials ? createHttps(credentials, handler) : createHttp(handler);
+    server.headersTimeout = 15000; server.requestTimeout = 30000;
+    await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, host, resolve); });
   }
   get port() { return this.#server?.address()?.port; }
   get hasAccountSetup() { return this.#bundled?.hasAccountSetup === true; }
@@ -616,11 +653,15 @@ export class McpGateway {
       default: return { error: { code: -32601, message: 'Method not found' } };
     }
   }
-  async close() {
-    this.#closed = true;
+  close() { return this.#closed ??= this.#close(); }
+  async #close() {
     clearInterval(this.#sweepTimer); this.#sweepTimer = undefined;
     const server = this.#server; this.#server = undefined;
-    if (server) { server.closeAllConnections?.(); await new Promise(resolve => server.close(resolve)); }
+    if (server) await new Promise(resolve => {
+      // Close ingress first, then interrupt idle/incomplete HTTP transport.
+      // Already-entered work still runs to settlement below (not replayed).
+      server.close(resolve); server.closeAllConnections?.();
+    });
     await Promise.allSettled([...this.#pending]);
   }
 }

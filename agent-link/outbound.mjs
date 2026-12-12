@@ -34,7 +34,7 @@ export default {
     const FILE = 'agent-link-outbound.json';
     const readConfig = async () => api.config ? await api.config.read(FILE) : JSON.parse(await readFile(path.join(api.home, FILE), 'utf8'));
     const config = await readConfig();
-    const client = new OutboundAgentLink({ home: api.home, agent: api.agent, workspace: workspace.implementation, credentials: credentials.implementation, config, foregroundWork: api.foregroundWork });
+    const client = new OutboundAgentLink({ home: api.home, agent: api.agent, workspace: workspace.implementation, credentials: credentials.implementation, connectWorkItems: () => api.services.get('work-items')?.implementation?.connectCentral, config, foregroundWork: api.foregroundWork });
     api.onStop(() => client.stop());
     if (api.config) {
       let applying = Promise.resolve();

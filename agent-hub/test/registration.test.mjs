@@ -26,6 +26,26 @@ test('concurrent/duplicate registration is rejected before consuming another cod
   assert.equal(paired, 1); assert.equal(f.hub.list('operator').length, 1);
 });
 
+test('one proven installation keeps its original registration across transports, but equal names do not merge', async t => {
+  const instanceId = 'c14accf9-f76d-4686-8a4c-9a9b207b503a';
+  const f = await setup(t, { async identify() { return { instanceId }; } });
+  const original = await f.hub.connect('operator', f.input); // old registration with no identity stored
+  const revoked = [];
+  f.hub.registerAdapter('outbound', {
+    async pair({ code }) { return { agent: 'Target', token: code, capabilities: ['activity'], instanceId: code === 'same' ? instanceId : 'f036cc89-eb26-469a-97e8-76c00781de95' }; },
+    async request() { return { streams: [] }; }, async revoke({ token }) { revoked.push(token); },
+  });
+  const input = { ...f.input, adapter: 'outbound', endpoint: 'https://dashboard.example/agents/first', code: 'same' };
+  await assert.rejects(f.hub.connect('operator', input), { status: 409 });
+  assert.deepEqual(revoked, ['same']);
+  assert.equal(f.hub.list('operator')[0].id, original.id);
+  assert.equal(f.hub.list('operator')[0].instanceId, instanceId);
+  assert.equal(f.vault.list('operator').length, 1);
+  const other = await f.hub.connect('operator', { ...input, code: 'distinct' });
+  assert.notEqual(other.id, original.id);
+  assert.equal(f.hub.list('operator').length, 2);
+});
+
 test('read-only connection check records sanitized evidence; names/colors are owner scoped', async t => {
   const f = await setup(t); const agent = await f.hub.connect('operator', f.input);
   const result = await f.hub.check('operator', agent.id); assert.equal(result.status, 'connected');

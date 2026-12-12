@@ -10,6 +10,8 @@ import { planner } from './planner.mjs';
 import { jira } from './jira.mjs';
 import { DueDispatcher, normalizeDue } from './due.mjs';
 import { dueCommand } from './due-command.mjs';
+import { centralConnections } from './central.mjs';
+import { centralLinkEnrollment } from './link-enrollment.mjs';
 import { createHash } from 'node:crypto';
 
 const tokenUrl = tenant => `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/token`;
@@ -80,6 +82,12 @@ export default {
       if (c.enabled === false) continue;
       items.register({ id: c.id, provider: c.provider, label: c.label, adapter: external(c, credentials?.version === 1 ? credentials.implementation : undefined) });
     }
+    const linkEnrollment = config.central !== false && credentials?.version === 1 && await centralLinkEnrollment({ home: api.home, items, credentials: credentials.implementation });
+    if (linkEnrollment) api.onStop(() => linkEnrollment.stop());
+    // Manually enrolled WebUIs are exposed as MCP servers (work-items-webui-<hash> with their own grants):
+    // registered as native connections, so assignment polling and due dispatch below cover them without a browser.
+    const central = centralConnections({ items, mcpTools: config.central === false ? undefined : api.mcpTools, ops: Object.keys(ops) });
+    api.onStop(() => central.stop());
     const uuid = text => { const h = createHash('sha256').update(text).digest('hex'); return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`; };
     const dueState = new Store(path.join(api.home, 'work-items/due.json'), { version: 1, tasks: {}, replies: {}, settings: {} });
     api.onStop(() => dueState.stop()); await dueState.load();
@@ -125,20 +133,20 @@ export default {
     const poll = () => {
       if (stop.signal.aborted) return Promise.resolve([]);
       if (!api.foregroundWork) throw Error('Work Items polling requires host foreground-work admission');
-      pending ??= Promise.resolve().then(() => api.foregroundWork(() => events.poll(items.connections(), stop.signal))).finally(() => { pending = undefined; });
+      pending ??= Promise.resolve().then(() => api.foregroundWork(async () => { await central.fresh(); return events.poll(items.connections(), stop.signal); })).finally(() => { pending = undefined; });
       return pending;
     };
     const interval = config.assignmentPollSeconds ?? 60;
     if (!Number.isSafeInteger(interval) || interval < 0 || (interval > 0 && interval < 60) || interval > 86400) throw Error('assignmentPollSeconds must be 0 or 60–86400');
     if (interval && !api.foregroundWork) throw Error('Work Items polling requires host foreground-work admission');
     api.onStop(async () => { clearInterval(timer); clearInterval(dueTimer); stop.abort(); await pending?.catch(() => {}); });
-    const dueRun = () => api.foregroundWork ? api.foregroundWork(() => due.run(stop.signal)) : Promise.resolve({ delivered: [], skipped: [], failed: [] });
+    const dueRun = () => api.foregroundWork ? api.foregroundWork(async () => { await central.fresh(); return due.run(stop.signal); }) : Promise.resolve({ delivered: [], skipped: [], failed: [] });
     api.registerCommand?.(dueCommand(dueSettings, dueRun));
-    api.registerService('work-items', 1, Object.freeze({ registerConnection: c => items.register(c), pollAssignments: poll, dispatchDue: dueRun, dueSettings }));
+    api.registerService('work-items', 1, Object.freeze({ registerConnection: c => items.register(c), pollAssignments: poll, dispatchDue: dueRun, dueSettings, refreshCentral: () => central.refresh(), ...(linkEnrollment ? { connectCentral: linkEnrollment.connect } : {}) }));
     for (const [op, [description, parameters]] of Object.entries(ops)) api.registerTool({
       name: `plugin_work_items_${op}`, description, parameters,
       async execute(input, context) {
-        try { return JSON.stringify({ ok: true, ...await items.run(op, input, context?.signal) }); }
+        try { await central.fresh(); return JSON.stringify({ ok: true, ...await items.run(op, input, context?.signal) }); }
         catch (e) { return JSON.stringify({ ok: false, error: problem(e) }); }
       },
     });
@@ -146,7 +154,7 @@ export default {
     dueTimer = setInterval(() => { if (dueConfig.enabled && Date.now() - lastDue >= dueConfig.pollSeconds * 1000) { lastDue = Date.now(); void dueRun().catch(() => {}); } }, 30_000); dueTimer.unref();
     if (interval) {
       const tick = () => {
-        if (items.connections().some(c => typeof c.adapter.list_my_assignments === 'function')) void poll().catch(() => {});
+        if (api.mcpTools && config.central !== false || items.connections().some(c => typeof c.adapter.list_my_assignments === 'function')) void poll().catch(() => {});
       };
       timer = setInterval(tick, interval * 1000); timer.unref();
     }

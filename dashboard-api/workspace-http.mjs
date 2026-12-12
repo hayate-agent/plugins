@@ -343,7 +343,12 @@ export class WorkspaceHTTP {
     if (route.startsWith('/credentials/') && req.method === 'DELETE') { await this.service('credentials').remove(principal, route.slice('/credentials/'.length)); json(res, 200, { ok: true }); return true; }
     if (route === '/agents') {
       const hub = this.service('agent-hub');
-      if (req.method === 'GET') json(res, 200, { agents: hub.list(principal), adapters: hub.adapters(), features: ['agent-presentation', 'connection-check'] });
+      if (req.method === 'GET') {
+        let relay; try { relay = this.service('agent-link-relay'); } catch { /* Optional transport. */ }
+        const agents = hub.list(principal).map(agent => agent.adapter === 'hayate-wss' && !agent.authorizationRevoked && relay?.rosterFeatures
+          ? { ...agent, features: relay.rosterFeatures(principal, agent.endpoint) } : agent);
+        json(res, 200, { agents, adapters: hub.adapters(), features: ['agent-presentation', 'connection-check'] });
+      }
       else if (req.method === 'POST') json(res, 201, await hub.connect(principal, await body(req)));
       else return false;
       return true;

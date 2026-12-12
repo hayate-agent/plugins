@@ -7,6 +7,7 @@ import { isIP } from 'node:net';
 import { Store } from '../shared/store.mjs';
 import { canonicalOrigin } from './transport.mjs';
 import { workspaceRequest } from './workspace-protocol.mjs';
+import { agentInstanceId } from './instance-id.mjs';
 const hash = value => createHash('sha256').update(value).digest('hex');
 const deny = () => Object.assign(Error('Peer request refused'), { status: 403 });
 
@@ -14,7 +15,7 @@ const deny = () => Object.assign(Error('Peer request refused'), { status: 403 })
 export class AgentLink {
   #server; #sockets = new Set(); #pending = new Set(); #closing = false; #pairing = 0; #stopping;
   constructor({ home, agent, hub, workspace, config, foregroundWork = work => work() }) {
-    this.agent = agent; this.hub = hub; this.workspace = workspace; this.config = config; this.foregroundWork = foregroundWork;
+    this.home = home; this.agent = agent; this.hub = hub; this.workspace = workspace; this.config = config; this.foregroundWork = foregroundWork;
     this.origin = canonicalOrigin(config.origin);
     this.tokenLifetimeMs = config.tokenLifetimeMs ?? 30 * 86400000;
     if (!Number.isSafeInteger(this.tokenLifetimeMs) || this.tokenLifetimeMs < 1000 || this.tokenLifetimeMs > 365 * 86400000) throw Error('Invalid peer token lifetime');
@@ -35,6 +36,7 @@ export class AgentLink {
       projects = this.workspace.snapshot('operator').projects;
     }
     if (Object.values(this.config.projects).some(id => !projects.some(project => project.id === id))) throw Error('Mapped target project does not exist');
+    this.instanceId = await agentInstanceId(this.home);
     await this.store.load();
     const fd = await open(this.config.keyFile, constants.O_RDONLY | constants.O_NOFOLLOW);
     let key;
@@ -79,11 +81,14 @@ export class AgentLink {
         if (scope.owner !== 'operator') throw deny();
         const token = randomBytes(32).toString('base64url'); const id = randomUUID();
         await this.store.change(data => { data.peers = data.peers.filter(peer => peer.expiresAt > Date.now()); if (data.peers.length >= 256) throw deny(); data.peers.push({ id, owner: scope.owner, capabilities: scope.capabilities, digest: hash(token), createdAt: Date.now(), expiresAt: Date.now() + this.tokenLifetimeMs }); });
-        result = { protocol: 1, agent: this.agent, endpoint: this.origin, token, capabilities: scope.capabilities };
+        result = { protocol: 1, agent: this.agent, instanceId: this.instanceId, endpoint: this.origin, token, capabilities: scope.capabilities };
       } else {
         const peer = findPeer(req.url === '/v1/revoke');
         if (req.url === '/v1/revoke') { if (peer) await this.revoke(peer.id); result = { revoked: true }; }
-        else { if (!peer || !peer.capabilities.includes(input.capability)) throw deny(); result = await this.#request(peer.owner, input.capability, input.input); }
+        else {
+          if (!peer || !peer.capabilities.includes(input.capability)) throw deny();
+          result = input.input?.action === 'agent-link-identity' ? { instanceId: this.instanceId } : await this.#request(peer.owner, input.capability, input.input);
+        }
       }
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); res.end(JSON.stringify(result));
     } finally { if (pairing) this.#pairing--; }

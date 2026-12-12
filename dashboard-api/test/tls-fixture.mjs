@@ -24,7 +24,9 @@ export async function tlsFixture({ extraServices = {}, oidc } = {}) {
     const channel = new WebUIChannel({ home, port, network, services });
     await channel.start(async () => {});
     const call = (route, { method = 'GET', headers = {}, body } = {}) => new Promise((resolve, reject) => {
-      const req = request(origin + route, { method, rejectUnauthorized: false, family: 4, headers: { ...(body ? { 'Content-Type': 'application/json', Origin: origin, 'X-Hayate-WebUI': '1' } : {}), ...headers } }, res => {
+      // A header given as undefined is omitted (e.g. a native client without Origin).
+      const merged = Object.fromEntries(Object.entries({ ...(body ? { 'Content-Type': 'application/json', Origin: origin, 'X-Hayate-WebUI': '1' } : {}), ...headers }).filter(([, value]) => value !== undefined));
+      const req = request(origin + route, { method, rejectUnauthorized: false, family: 4, headers: merged }, res => {
         const chunks = []; res.on('data', part => chunks.push(part)); res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, text: Buffer.concat(chunks).toString() }));
       }); req.on('error', reject); req.end(body ? JSON.stringify(body) : undefined);
     });
