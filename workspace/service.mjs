@@ -56,6 +56,16 @@ const stepText = text => String(text ?? '').replace(/[\u0000-\u0008\u000b\u000c\
 const ACKNOWLEDGING = new Set(['👍', '👍🏻', '👍🏼', '👍🏽', '👍🏾', '👍🏿', '✅', '✔️', '🙏', '👌', '❤️', '🎉', '💯', '👏', '🆗']);
 export const ACKNOWLEDGING_EMOJIS = [...ACKNOWLEDGING];
 const MAX_REACTIONS = 8;
+const planText = (value, n) => typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n) : '';
+/** Bounded copy of the Core's `dispatchPlan` (display only): title, sequential/parallel, every step with role, text and state. */
+function dispatchPlan(plan) {
+  if (!plan || typeof plan !== 'object' || !['sequential', 'parallel'].includes(plan.mode) || !Array.isArray(plan.steps)) return undefined;
+  const steps = plan.steps.filter(step => step && typeof step === 'object' && Number.isSafeInteger(step.id) && step.id >= 0 && step.id < 1e6 &&
+    Number.isSafeInteger(step.index) && step.index >= 0 && step.index < 1e6 && ['simple', 'medium', 'high'].includes(step.role) && ['done', 'running', 'pending', 'gap'].includes(step.state))
+    .slice(0, 20).map(step => ({ id: step.id, index: step.index, role: step.role, title: planText(step.title, 300), state: step.state }));
+  return steps.length ? { title: planText(plan.title, 160), mode: plan.mode, steps } : undefined;
+}
+
 export class Workspace {
   #dashboardToolNotes = createDashboardToolNotes();
   #workers = new Map();
@@ -168,7 +178,16 @@ export class Workspace {
     if (snapshot.execution) Object.assign(run, selection(snapshot.execution));
     // Dispatcher sub-task: host-derived step number and complexity role (simple/medium/high), display only.
     const step = snapshot.dispatchStep;
-    if (step && Number.isSafeInteger(step.id) && step.id >= 0 && step.id < 1e6 && ['simple', 'medium', 'high'].includes(step.role)) { run.role = step.role; run.step = step.id; }
+    if (step && Number.isSafeInteger(step.id) && step.id >= 0 && step.id < 1e6 && ['simple', 'medium', 'high'].includes(step.role)) {
+      run.role = step.role; run.step = step.id;
+      // What this sub-task does (the Dispatcher plan's own text), its position, and whether it runs in parallel.
+      const title = planText(step.title, 300); if (title) run.stepTitle = title;
+      if (Number.isSafeInteger(step.index) && step.index >= 0 && step.index < 1e6) run.stepIndex = step.index;
+      if (Number.isSafeInteger(step.of) && step.of > 0 && step.of < 1e6) run.stepOf = step.of;
+      if (step.parallel === true) run.parallel = true;
+    }
+    const plan = dispatchPlan(snapshot.dispatchPlan);
+    if (plan && run.dispatchId) run.plan = plan;
     if (!isTerminal) { run.at = Date.now(); run.phase = snapshot.phase === 'tool' ? 'running' : snapshot.phase; }
     const tool = event.tool;
     if (tool && /^[a-f0-9]{12}$/.test(tool.callId) && /^[a-zA-Z][a-zA-Z0-9_.:-]{0,63}$/.test(tool.name)) {
@@ -241,6 +260,9 @@ export class Workspace {
       return { id, source: ['worker', 'router'].includes(run.source) ? run.source : 'turn', state, goal: clip(goal, 300) || undefined, updatedAt: at, hiddenTasks: calls.length - shown.length,
         ...(typeof run.dispatchId === 'string' ? { dispatchId: run.dispatchId } : {}),
         ...(['simple', 'medium', 'high'].includes(run.role) ? { role: run.role } : {}), ...(Number.isSafeInteger(run.step) ? { step: run.step } : {}),
+        ...(typeof run.stepTitle === 'string' && run.stepTitle ? { stepTitle: clip(run.stepTitle, 300) } : {}),
+        ...(Number.isSafeInteger(run.stepIndex) ? { stepIndex: run.stepIndex } : {}), ...(Number.isSafeInteger(run.stepOf) ? { stepOf: run.stepOf } : {}),
+        ...(run.parallel === true ? { parallel: true } : {}),
         ...(typeof run.model === 'string' && run.model ? { model: run.model.slice(0, 80) } : {}), ...(typeof run.thinking === 'string' && run.thinking ? { reasoning: run.thinking.slice(0, 16) } : {}),
         tasks: shown.map(call => ({ id: String(call.id).slice(0, 80), label: clip(call.hint ? `${call.name}: ${call.hint}` : call.name, 300), state: call.state })) };
     };
@@ -252,6 +274,15 @@ export class Workspace {
     }
     for (const run of Array.isArray(runs) ? runs.filter(item => item && typeof item === 'object' && Array.isArray(item.calls)) : []) {
       { const item = record(`run-${String(run.id).slice(0, 40)}`, run.stopped === true ? 'interrupted' : run.failed === true ? 'failed' : 'returned', run.goal, Number.isFinite(run.at) ? run.at : 0, run.calls, run); if (typeof run.orderId === 'string' && /^[A-Za-z0-9-]{1,70}$/.test(run.orderId)) item.order = run.orderId; records.push(item); }
+    }
+    // The Dispatcher's whole plan (every sub-task with its role and what it does, also those not started yet) travels once per
+    // dispatch, on its newest record. Display only; the Core derives it from its own checkpoint, never from worker text.
+    const planned = new Set();
+    for (const item of [...records].sort((a, b) => b.updatedAt - a.updatedAt)) {
+      if (!item.dispatchId || planned.has(item.dispatchId)) continue;
+      const source = item.id.startsWith('run-') ? (this.#workers.get(streamId)?.get(item.id.slice(4)) ?? (Array.isArray(runs) ? runs.find(run => run && `run-${String(run.id).slice(0, 40)}` === item.id) : undefined)) : undefined;
+      const plan = dispatchPlan(source?.plan);
+      if (plan) { item.dispatchPlan = plan; planned.add(item.dispatchId); }
     }
     // A chat whose turns predate the kept runs still shows its last request (no steps known).
     if (!records.length) { const last = messages.findLast(message => message?.role === 'user'); if (last) records.push(record('turn', 'returned', last.text, last.at ?? 0, [], { model: usage?.model, thinking: usage?.thinkingLevel })); }
