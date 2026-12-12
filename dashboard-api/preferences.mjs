@@ -10,7 +10,11 @@ const MAX_HIDDEN = 2000, MAX_TITLE = 60, MAX_PINNED = 200;
 const KEY = /^(?:(?:project|chat):[^\s:]{1,200}:\S{1,200}|[^\s:]{1,200})$/;
 // Pinned chats: `chat:<agent>:<id>`, in the order the operator put them (first = top of the sidebar).
 const PIN = /^chat:[^\s:]{1,200}:\S{1,200}$/;
-export const defaults = Object.freeze({ theme: 'green', mode: 'system', pageTitle: '', headerTitle: '', hidden: [], pinned: [], revision: 0 });
+// Chat order of the sidebar, per agent: how the chats are sorted, the operator's own order (`custom`), and after how many hours without
+// activity a chat rests in the "dormant" area (a central default plus an override per agent; 0 = never).
+export const SORTS = Object.freeze(['activity', 'activity-oldest', 'newest', 'oldest', 'custom']);
+const MAX_AGENTS = 200, MAX_ORDER = 2000, MAX_DORMANT_HOURS = 24 * 365, AGENT = /^[^\s:]{1,200}$/;
+export const defaults = Object.freeze({ theme: 'green', mode: 'system', pageTitle: '', headerTitle: '', hidden: [], pinned: [], sort: {}, order: {}, dormant: { hours: 24, agents: {} }, revision: 0 });
 const bad = message => Object.assign(new Error(message), { status: 400 });
 
 function text(value, name) {
@@ -28,13 +32,26 @@ function keys(value, name) {
   return value;
 }
 
+function agent(value, name) {
+  if (typeof value !== 'string' || !AGENT.test(value) || ['__proto__', 'constructor', 'prototype'].includes(value)) throw bad(`${name} must be an agent id`);
+  return value;
+}
+function hours(value, name) {
+  if (!Number.isSafeInteger(value) || value < 0 || value > MAX_DORMANT_HOURS) throw bad(`${name} must be a whole number of hours between 0 and ${MAX_DORMANT_HOURS}`);
+  return value;
+}
+function plain(value, name, allowed) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !allowed.includes(key))) throw bad(`${name} must be {${allowed.join(', ')}}`);
+  return value;
+}
+
 /** Validates a client patch and applies it to `current`. Unknown fields are refused. `hide`/`show` change single items, so two
  *  browsers hiding different things never overwrite each other. */
 export function applyPatch(current, patch) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw bad('Preferences patch must be an object');
-  const allowed = new Set(['theme', 'mode', 'pageTitle', 'headerTitle', 'hide', 'show', 'pin', 'unpin', 'move']);
+  const allowed = new Set(['theme', 'mode', 'pageTitle', 'headerTitle', 'hide', 'show', 'pin', 'unpin', 'move', 'sort', 'order', 'dormant']);
   for (const key of Object.keys(patch)) if (!allowed.has(key)) throw bad(`Unknown preference: ${key}`);
-  const next = { ...current, hidden: [...current.hidden], pinned: [...(current.pinned ?? [])] };
+  const next = { ...current, hidden: [...current.hidden], pinned: [...(current.pinned ?? [])], sort: { ...(current.sort ?? {}) }, order: { ...(current.order ?? {}) }, dormant: { hours: current.dormant?.hours ?? defaults.dormant.hours, agents: { ...(current.dormant?.agents ?? {}) } } };
   if (patch.theme !== undefined) { if (!THEMES.includes(patch.theme)) throw bad('Unknown theme'); next.theme = patch.theme; }
   if (patch.mode !== undefined) { if (!MODES.includes(patch.mode)) throw bad('Unknown mode'); next.mode = patch.mode; }
   if (patch.pageTitle !== undefined) next.pageTitle = text(patch.pageTitle, 'pageTitle');
@@ -58,6 +75,32 @@ export function applyPatch(current, patch) {
   }
   if (pinned.length > MAX_PINNED) throw bad(`At most ${MAX_PINNED} pinned chats`);
   next.pinned = pinned;
+  // How the chats of ONE agent are sorted. The default (latest activity) is not stored.
+  if (patch.sort !== undefined) {
+    const sort = plain(patch.sort, 'sort', ['agent', 'mode']), id = agent(sort.agent, 'sort.agent');
+    if (!SORTS.includes(sort.mode)) throw bad('Unknown sort order');
+    if (sort.mode === 'activity') delete next.sort[id]; else next.sort[id] = sort.mode;
+    if (Object.keys(next.sort).length > MAX_AGENTS) throw bad(`At most ${MAX_AGENTS} agents`);
+  }
+  // The operator's own order of one agent's chats (the whole list, first = top). An empty list forgets it.
+  if (patch.order !== undefined) {
+    const order = plain(patch.order, 'order', ['agent', 'keys']), id = agent(order.agent, 'order.agent'), list = pins(order.keys, 'order.keys');
+    if (list.length > MAX_ORDER) throw bad(`At most ${MAX_ORDER} chats in a custom order`);
+    if (list.some(key => !key.startsWith(`chat:${id}:`))) throw bad('order.keys must be chats of order.agent');
+    if (new Set(list).size !== list.length) throw bad('order.keys contains a chat twice');
+    if (list.length) next.order[id] = list; else delete next.order[id];
+    if (Object.keys(next.order).length > MAX_AGENTS) throw bad(`At most ${MAX_AGENTS} agents`);
+  }
+  // Dormant chats: `agent: null` sets the central default, an agent id sets that agent's own interval (`hours: null` = back to the default).
+  if (patch.dormant !== undefined) {
+    const dormant = plain(patch.dormant, 'dormant', ['agent', 'hours']);
+    if (dormant.agent === null) next.dormant.hours = hours(dormant.hours, 'dormant.hours');
+    else {
+      const id = agent(dormant.agent, 'dormant.agent');
+      if (dormant.hours === null) delete next.dormant.agents[id]; else next.dormant.agents[id] = hours(dormant.hours, 'dormant.hours');
+      if (Object.keys(next.dormant.agents).length > MAX_AGENTS) throw bad(`At most ${MAX_AGENTS} agents`);
+    }
+  }
   return next;
 }
 
@@ -69,7 +112,14 @@ export class Preferences {
     try {
       const stored = JSON.parse(await readFile(this.#file, 'utf8'));
       const clean = applyPatch({ ...defaults }, { theme: stored.theme, mode: stored.mode, pageTitle: stored.pageTitle, headerTitle: stored.headerTitle, hide: stored.hidden, ...(Array.isArray(stored.pinned) ? { pin: stored.pinned.filter(key => typeof key === 'string' && PIN.test(key)).slice(0, MAX_PINNED) } : {}) });
-      this.#data = { ...clean, revision: Number.isSafeInteger(stored.revision) && stored.revision >= 0 ? stored.revision : 0 };
+      // Chat order fields are read one entry at a time: one damaged entry costs only itself, never the theme or the pins.
+      let data = clean; const take = patch => { try { data = applyPatch(data, patch); } catch { /* Skip the damaged entry. */ } };
+      const own = value => value && typeof value === 'object' && !Array.isArray(value) ? Object.entries(value) : [];
+      for (const [id, mode] of own(stored.sort)) take({ sort: { agent: id, mode } });
+      for (const [id, keys] of own(stored.order)) take({ order: { agent: id, keys } });
+      take({ dormant: { agent: null, hours: stored.dormant?.hours } });
+      for (const [id, value] of own(stored.dormant?.agents)) take({ dormant: { agent: id, hours: value } });
+      this.#data = { ...data, revision: Number.isSafeInteger(stored.revision) && stored.revision >= 0 ? stored.revision : 0 };
     } catch { /* Missing, damaged or hostile file: start from the defaults; the next change rewrites it. */ }
     return this.value;
   }
