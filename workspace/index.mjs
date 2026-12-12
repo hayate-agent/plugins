@@ -36,6 +36,8 @@ export default {
     // operator sees their configured repository catalog locally or over AgentLink.
     Object.defineProperty(workspace, 'gitCatalog', { get: () => api.services.get('git-catalog')?.implementation });
     Object.defineProperty(workspace, 'mcpGateway', { get: () => { const s = api.services.get('mcp-gateway'); return s?.version === 1 ? s.implementation : undefined; } });
+    // Resolved lazily like the services above: the work-items plugin may activate after this one. Absent while it is missing or too old.
+    Object.defineProperty(workspace, 'workItemsDue', { get: () => { const s = api.services.get('work-items'); return s?.version === 1 ? s.implementation?.dueSettings : undefined; } });
     Object.defineProperty(workspace, 'agentHub', { get: () => api.services.get('agent-hub')?.implementation });
     workspace.dashboardTools = dashboard.host; workspace.dashboardToolsMode = dashboard.mode; workspace.dashboardToolsExplicit = dashboard.explicit;
     workspace.mcpOAuth = api.mcpOAuth;

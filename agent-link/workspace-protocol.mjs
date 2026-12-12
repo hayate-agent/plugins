@@ -58,6 +58,18 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
     }
     throw deny();
   }
+  // Due-task settings of the Work Items plugin decide which task authors can make this agent act: the same operator-only
+  // gate as the agent settings above. The plugin runs on the agent, so a dashboard without it reaches the settings here.
+  if (capability === 'messages' && input.action === 'work-items-due') {
+    if (inbound || (!operatorLocal && config.shareStandalone !== true) || !workspace.workItemsDue) throw deny();
+    const settings = workspace.workItemsDue;
+    if (input.operation === 'get') return { settings: settings.get() };
+    if (input.operation === 'set') {
+      try { return { settings: await settings.set(input.patch) }; }
+      catch (error) { throw Object.assign(error, { status: 400 }); }
+    }
+    throw deny();
+  }
   // Inbound peers never see the order ledger. An approved operator relay also
   // needs a target-side opt-in; regular chat sharing is not enough.
   const external = owner === 'operator' && !inbound && (operatorLocal || config.shareExternalMcpOrders === true) ? workspace.externalMcpOrders : undefined;
@@ -96,7 +108,7 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
   if (operatorLocal && inbound) throw deny();
   if (operatorLocal) { allowed.add(null); for (const project of snapshot.projects) allowed.add(project.id); }
   if (!inbound) for (const project of snapshot.projects) if (project.shared === true) allowed.add(project.id);
-  const features = [...(agentOsTasks ? ['agentos-tasks-v1'] : []), ...(externalEnabled ? ['external-mcp-orders-v1'] : []), ...(externalTools ? ['external-mcp-tools-v1'] : []), 'read-markers', 'idempotent-stream-create', 'organize-streams', 'rename-streams', 'stream-lifecycle-v1', 'fork-streams', 'fork-from-message-v1', 'fork-at-message-v1', ...(workspace.rewindStream ? ['rewind-from-message-v1'] : []), ...(workspace.reactToMessage ? ['reactions-v1'] : []), 'timeline-outline-v1', 'turn-control-v1', 'work-list-v1', 'work-step-v1', 'order-control-v1', 'orders-list-v1', ...(!inbound && workspace.orders?.backgroundJobs === true ? ['background-jobs-v1'] : []), ...(workspace.cron ? ['cron-list-v1'] : []), ...(!inbound && workspace.mcpOAuth ? ['mcp-oauth-v1'] : []), ...(!inbound && workspace.agentSettings ? ['agent-settings-v1'] : []), ...(workspace.hostModels ? ['session-model-v1'] : []), ...(allowed.size > 0 && typeof workspace.hostModels?.defaults === 'function' ? ['new-chat-model-v1'] : []), ...(config.shareStandalone === true ? ['standalone-chats', 'working-directory-v1', 'directory-create-v1', ...(typeof workspace.changeDirectory === 'function' && workspace.contexts?.change ? ['chat-directory-change-v1'] : []), ...(!inbound ? ['project-create-v1', 'project-manage-v1', 'stream-settings-v1', 'stream-convert-v1', 'workspace-settings-v1', ...(workspace.gitCatalog ? ['git-catalog-v1'] : []), ...(workspace.agentHub ? ['project-sync-v1'] : [])] : [])] : [])];
+  const features = [...(agentOsTasks ? ['agentos-tasks-v1'] : []), ...(externalEnabled ? ['external-mcp-orders-v1'] : []), ...(externalTools ? ['external-mcp-tools-v1'] : []), 'read-markers', 'idempotent-stream-create', 'organize-streams', 'rename-streams', 'stream-lifecycle-v1', 'fork-streams', 'fork-from-message-v1', 'fork-at-message-v1', ...(workspace.rewindStream ? ['rewind-from-message-v1'] : []), ...(workspace.reactToMessage ? ['reactions-v1'] : []), 'timeline-outline-v1', 'turn-control-v1', 'work-list-v1', 'work-step-v1', 'order-control-v1', 'orders-list-v1', ...(!inbound && workspace.orders?.backgroundJobs === true ? ['background-jobs-v1'] : []), ...(workspace.cron ? ['cron-list-v1'] : []), ...(!inbound && workspace.mcpOAuth ? ['mcp-oauth-v1'] : []), ...(!inbound && workspace.agentSettings ? ['agent-settings-v1'] : []), ...(!inbound && workspace.workItemsDue ? ['work-items-due-v1'] : []), ...(workspace.hostModels ? ['session-model-v1'] : []), ...(allowed.size > 0 && typeof workspace.hostModels?.defaults === 'function' ? ['new-chat-model-v1'] : []), ...(config.shareStandalone === true ? ['standalone-chats', 'working-directory-v1', 'directory-create-v1', ...(typeof workspace.changeDirectory === 'function' && workspace.contexts?.change ? ['chat-directory-change-v1'] : []), ...(!inbound ? ['project-create-v1', 'project-manage-v1', 'stream-settings-v1', 'stream-convert-v1', 'workspace-settings-v1', ...(workspace.gitCatalog ? ['git-catalog-v1'] : []), ...(workspace.agentHub ? ['project-sync-v1'] : [])] : [])] : [])];
   const visibleStream = value => allowed.has(value.projectId) &&
     (value.origin !== 'mcp' || (owner === 'operator' && !inbound && (operatorLocal || config.shareExternalMcpOrders === true))) &&
     (value.origin !== 'agentos' || (owner === 'operator' && !inbound && (operatorLocal || config.shareStandalone === true)));
