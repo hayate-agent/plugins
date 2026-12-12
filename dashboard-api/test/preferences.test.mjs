@@ -24,7 +24,7 @@ test('defaults keep the existing look: green theme, system mode, empty titles, n
 test('a change is stored on the server, survives a restart and is the same for every client', async t => {
   const { home, channel } = await start(t);
   const saved = await (await post(channel, { theme: 'blue', mode: 'dark', pageTitle: 'Work', headerTitle: 'karsten', hide: ['akira', 'chat:akira:7'] })).json();
-  assert.deepEqual({ ...saved, revision: undefined }, { theme: 'blue', mode: 'dark', pageTitle: 'Work', headerTitle: 'karsten', hidden: ['akira', 'chat:akira:7'], pinned: [], revision: undefined });
+  assert.deepEqual({ ...saved, revision: undefined }, { theme: 'blue', mode: 'dark', pageTitle: 'Work', headerTitle: 'karsten', hidden: ['akira', 'chat:akira:7'], pinned: [], sort: {}, order: {}, dormant: { hours: 24, agents: {} }, revision: undefined });
   assert.equal(saved.revision, 1);
   const second = await (await fetch(channel.url + '/api/preferences')).json(); assert.deepEqual(second, saved);
   await channel.stop();
@@ -150,4 +150,40 @@ test('a stored file keeps only valid pinned chats', async t => {
     await writeFile(path.join(dir, 'webui', 'preferences.json'), JSON.stringify({ pinned: ['chat:a:1', 'project:a:2', 7, 'chat:b:2'], revision: 2 }));
   });
   assert.deepEqual((await (await fetch(channel.url + '/api/preferences')).json()).pinned, ['chat:a:1', 'chat:b:2']);
+});
+
+test('chat order: sort per agent, own order, dormant interval (central default + per agent) are validated and stored', async t => {
+  const { channel } = await start(t);
+  const saved = await (await post(channel, { sort: { agent: 'akira', mode: 'oldest' } })).json();
+  assert.deepEqual(saved.sort, { akira: 'oldest' }); assert.deepEqual(saved.dormant, { hours: 24, agents: {} });
+  assert.deepEqual((await (await post(channel, { sort: { agent: 'akira', mode: 'activity' } })).json()).sort, {}, 'the default is not stored');
+  const order = ['chat:akira:2', 'chat:akira:1'];
+  assert.deepEqual((await (await post(channel, { order: { agent: 'akira', keys: order } })).json()).order, { akira: order });
+  const dormant = await (await post(channel, { dormant: { agent: null, hours: 48 } })).json(); assert.equal(dormant.dormant.hours, 48);
+  assert.deepEqual((await (await post(channel, { dormant: { agent: 'akira', hours: 0 } })).json()).dormant, { hours: 48, agents: { akira: 0 } });
+  assert.deepEqual((await (await post(channel, { dormant: { agent: 'akira', hours: null } })).json()).dormant, { hours: 48, agents: {} }, 'null = back to the central default');
+  assert.deepEqual((await (await post(channel, { order: { agent: 'akira', keys: [] } })).json()).order, {});
+});
+
+test('chat order: refused shapes', async t => {
+  const { channel } = await start(t);
+  for (const patch of [
+    { sort: { agent: '__proto__', mode: 'oldest' } }, { dormant: { agent: 'constructor', hours: 1 } }, { order: { agent: '__proto__', keys: [] } },
+    { sort: { agent: 'akira', mode: 'random' } }, { sort: { agent: 'a:b', mode: 'oldest' } }, { sort: 'oldest' }, { sort: { agent: 'akira', mode: 'oldest', extra: 1 } },
+    { order: { agent: 'akira', keys: ['chat:other:1'] } }, { order: { agent: 'akira', keys: ['chat:akira:1', 'chat:akira:1'] } }, { order: { agent: 'akira', keys: ['project:akira:1'] } },
+    { dormant: { agent: null, hours: -1 } }, { dormant: { agent: null, hours: 1.5 } }, { dormant: { agent: null, hours: null } }, { dormant: { agent: 'akira', hours: 'x' } }, { dormant: { agent: 'akira', hours: 24 * 365 + 1 } },
+  ]) assert.equal((await post(channel, patch)).status, 400, JSON.stringify(patch));
+});
+
+test('chat order survives a restart; a damaged entry in the file costs only itself', async t => {
+  const { home, channel } = await start(t);
+  await post(channel, { theme: 'blue', sort: { agent: 'akira', mode: 'newest' }, order: { agent: 'akira', keys: ['chat:akira:1'] }, dormant: { agent: 'akira', hours: 6 } });
+  await channel.stop();
+  const file = path.join(home, 'webui', 'preferences.json'), stored = JSON.parse(await readFile(file, 'utf8'));
+  stored.sort.bad = 'sideways'; stored.order.other = ['chat:akira:9']; stored.dormant.agents.worse = -5;
+  await writeFile(file, JSON.stringify(stored));
+  const again = new WebUIChannel({ home, port: 0 }); await again.start(async () => {}); t.after(() => again.stop());
+  const value = await (await fetch(again.url + '/api/preferences')).json();
+  assert.equal(value.theme, 'blue');
+  assert.deepEqual(value.sort, { akira: 'newest' }); assert.deepEqual(value.order, { akira: ['chat:akira:1'] }); assert.deepEqual(value.dormant, { hours: 24, agents: { akira: 6 } });
 });
