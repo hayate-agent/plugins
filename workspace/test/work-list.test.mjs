@@ -83,6 +83,24 @@ test('dispatcher and worker have a shared dispatch identity and distinct lifecyc
   assert.ok(workspace.work('operator', stream.id).records.some(run => run.source === 'worker' && run.state === 'active'));
 });
 
+test('dispatcher sub-task runs carry their complexity role and step for the checklist', async t => {
+  const { workspace, stream, to } = await chat(t);
+  const input = { sessionKey: `plugin:workspaces:${stream.id}` };
+  const dispatchId = 'c0ffee00-1111-2222-3333-444444444444';
+  const activity = (id, phase, dispatchStep) => workspace.channel.taskActivity(to, { snapshot: { id, role: 'worker', phase, parent: dispatchId, execution: { model: 'anthropic/claude-haiku-5-5' }, dispatchStep } }, input);
+  await workspace.channel.typing(to, true);
+  activity('turn-333333333333', 'running', { id: 0, role: 'simple' });
+  activity('turn-444444444444', 'running', { id: 1, role: 'root' });
+  const records = workspace.work('operator', stream.id).records.filter(run => run.source === 'worker');
+  const step = records.find(run => run.id === 'run-turn-333333333333'), bad = records.find(run => run.id === 'run-turn-444444444444');
+  assert.equal(step.role, 'simple'); assert.equal(step.step, 0); assert.equal(step.model, 'anthropic/claude-haiku-5-5');
+  assert.equal(bad.role, undefined); assert.equal(bad.step, undefined);
+  activity('turn-333333333333', 'completed', { id: 0, role: 'simple' });
+  await saved(workspace);
+  const done = workspace.work('operator', stream.id).records.find(run => run.id === 'run-turn-333333333333');
+  assert.equal(done.state, 'returned'); assert.equal(done.role, 'simple'); assert.equal(done.step, 0);
+});
+
 test('a running turn is one active record; its tool calls are steps with the right state and a short hint', async t => {
   const { workspace, stream, to } = await chat(t);
   assert.deepEqual(workspace.work('operator', stream.id), { records: [], total: 0 }, 'an idle chat has no work');

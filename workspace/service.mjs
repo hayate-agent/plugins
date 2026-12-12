@@ -166,6 +166,9 @@ export class Workspace {
       workers.set(snapshot.id, run);
     }
     if (snapshot.execution) Object.assign(run, selection(snapshot.execution));
+    // Dispatcher sub-task: host-derived step number and complexity role (simple/medium/high), display only.
+    const step = snapshot.dispatchStep;
+    if (step && Number.isSafeInteger(step.id) && step.id >= 0 && step.id < 1e6 && ['simple', 'medium', 'high'].includes(step.role)) { run.role = step.role; run.step = step.id; }
     if (!isTerminal) { run.at = Date.now(); run.phase = snapshot.phase === 'tool' ? 'running' : snapshot.phase; }
     const tool = event.tool;
     if (tool && /^[a-f0-9]{12}$/.test(tool.callId) && /^[a-zA-Z][a-zA-Z0-9_.:-]{0,63}$/.test(tool.name)) {
@@ -237,6 +240,7 @@ export class Workspace {
       const shown = calls.slice(-30);
       return { id, source: ['worker', 'router'].includes(run.source) ? run.source : 'turn', state, goal: clip(goal, 300) || undefined, updatedAt: at, hiddenTasks: calls.length - shown.length,
         ...(typeof run.dispatchId === 'string' ? { dispatchId: run.dispatchId } : {}),
+        ...(['simple', 'medium', 'high'].includes(run.role) ? { role: run.role } : {}), ...(Number.isSafeInteger(run.step) ? { step: run.step } : {}),
         ...(typeof run.model === 'string' && run.model ? { model: run.model.slice(0, 80) } : {}), ...(typeof run.thinking === 'string' && run.thinking ? { reasoning: run.thinking.slice(0, 16) } : {}),
         tasks: shown.map(call => ({ id: String(call.id).slice(0, 80), label: clip(call.hint ? `${call.name}: ${call.hint}` : call.name, 300), state: call.state })) };
     };
