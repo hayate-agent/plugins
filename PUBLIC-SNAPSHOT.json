@@ -1,11 +1,16 @@
 {
-  "contentDigest": "6aa5d59bebfb3bc74898a907f17e7a6e2600953974fdc42c1123fd757728ba7d",
+  "contentDigest": "bd2a11e28ad26724a8b7b157856e555913cb539453b15b4937a6d426c3b90374",
   "coreSHA": "5a5b4b90557626d1737ca8fc69843cae2f582f32",
   "files": [
     {
       "mode": "100644",
       "path": ".dockerignore",
       "sha256": "70dc14b4b6761f24a31b5e7c853319b796cb0f5559799437747e21dd80a998f4"
+    },
+    {
+      "mode": "100644",
+      "path": ".gitattributes",
+      "sha256": "bb3ab8f2a0435cbc415200361cf950a7b3c8a87be18b570767da8a80729efb6a"
     },
     {
       "mode": "100644",
@@ -205,7 +210,7 @@
     {
       "mode": "100644",
       "path": "agent-link/workspace-protocol.mjs",
-      "sha256": "6a48cc4dbd54d95de2dd2fe24a8d12f3c93b013607b1e587d72cf82719e17eea"
+      "sha256": "ac14a620c7c247e0897ab8bf44e26ea6f7945e7462bd1975da99062db8ce8e59"
     },
     {
       "mode": "100644",
@@ -720,7 +725,7 @@
     {
       "mode": "100644",
       "path": "dashboard-api/index.mjs",
-      "sha256": "3ba35232e51e9bd5dbab66648a5b9aa844a44fd0a1c89bb83641f05eed42bc7a"
+      "sha256": "2ac18fda9e28b97d2b7106721b929b0de9553a3298074b615c316426f7f5153c"
     },
     {
       "mode": "100644",
@@ -739,6 +744,11 @@
     },
     {
       "mode": "100644",
+      "path": "dashboard-api/runtime-versions.mjs",
+      "sha256": "4bba02b02956ab79a95e926c2af25428faecb1a7817fea34c19529d0691801d4"
+    },
+    {
+      "mode": "100644",
       "path": "dashboard-api/standalone.mjs",
       "sha256": "6d5e89e90b3d8cc41491f37d6c9b85703aa298bb6b2f6e85b09e1469abacf0bf"
     },
@@ -750,7 +760,7 @@
     {
       "mode": "100644",
       "path": "dashboard-api/test/agent-parity.test.mjs",
-      "sha256": "cf3d5c4fc3f6da2c8f0d4b34ae6afda8e4412254f4a9a3c7c8a20db4a004fa9d"
+      "sha256": "227c7ec1f4d76c8d129344f87440dd0f713ff51cae78120213e0762eed26a92d"
     },
     {
       "mode": "100644",
@@ -879,6 +889,11 @@
     },
     {
       "mode": "100644",
+      "path": "dashboard-api/test/runtime-versions.test.mjs",
+      "sha256": "5e5d48fd7b68493c6cdedfeb1486656185c065ed5df9b12fefa49e622da53759"
+    },
+    {
+      "mode": "100644",
       "path": "dashboard-api/test/standalone.test.mjs",
       "sha256": "a0ab2b77c7cf077ff7594e921441d7f6dbe5937e3aa1123ab57bc81cfae07704"
     },
@@ -945,7 +960,7 @@
     {
       "mode": "100644",
       "path": "dashboard-api/workspace-http.mjs",
-      "sha256": "52e29095888d896b9b11bcff0b99fc9b72c9ad575bd918a318224791b421045e"
+      "sha256": "21cfc7546d75d50eb5d4cf749656c2e362a92bf5f6c43c5f8bd03be656259ab0"
     },
     {
       "mode": "100644",
@@ -1000,7 +1015,7 @@
     {
       "mode": "100644",
       "path": "docs/overlay-release.md",
-      "sha256": "a16325db9b53abd07f35dcdd35b688d1a93a94ecc97f35d8d11904bbef73dcdb"
+      "sha256": "19e8643e196f0b81bf327f8d3671bfadd5b6bc781303a72f47730536c54c6fcb"
     },
     {
       "mode": "100644",
@@ -1450,12 +1465,12 @@
     {
       "mode": "100644",
       "path": "scripts/overlay_artifact.py",
-      "sha256": "7ac33057f125b96a00ce581146534fe6fea17761dbc461e2c61c9c70f1256b8c"
+      "sha256": "3fa975c44a16f42911c96b5031e43f2b7913b181b750ab953fa48505f67df913"
     },
     {
       "mode": "100644",
       "path": "scripts/test_overlay_artifact.py",
-      "sha256": "987e3829d11a978f06f8f739499a76ba993028d6465045b5b4041511c4555acd"
+      "sha256": "60d58a4b700f8a8dea9de52b829670b141f9d4bbd276f80769392f8678a2696c"
     },
     {
       "mode": "100644",
@@ -1471,6 +1486,16 @@
       "mode": "100644",
       "path": "shared/openbao.mjs",
       "sha256": "757eb8a44e0c965312c262825a871c30f75a4094bf871f095014e2cd764bf03a"
+    },
+    {
+      "mode": "100644",
+      "path": "shared/plugin-source-revision.txt",
+      "sha256": "2070743a71dbdccd323f1848e8f9f1fd893081c4e779f9f5a3cebcee6b2e467d"
+    },
+    {
+      "mode": "100644",
+      "path": "shared/runtime-release-info.mjs",
+      "sha256": "ea474a602a6358487806502a05972c32e38404bf86674b57cbf5be1279f3bb8d"
     },
     {
       "mode": "100644",
@@ -2315,7 +2340,7 @@
     {
       "mode": "100644",
       "path": "workspace/index.mjs",
-      "sha256": "50a8306a2354251be56b786dd875c32f7709daf45932edb6ed93c80690d25cca"
+      "sha256": "c8950fc362ba972eac56934adaba73f7b4ccae56586fd3f78915dab5d158073a"
     },
     {
       "mode": "100644",
@@ -2510,5 +2535,5 @@
   ],
   "historyPolicy": "fresh snapshot; no private source ancestry or author metadata",
   "schema": 1,
-  "sourceSHA": "45dc618d4fbacbaa6214aa41a41555db320037d5"
+  "sourceSHA": "57796f738791b405f4a1a5e1f2cd1442cd20f89d"
 }
