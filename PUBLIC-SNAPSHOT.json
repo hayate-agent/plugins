@@ -1,5 +1,5 @@
 {
-  "contentDigest": "a9c9d27653e26290d19496ad89737d41a74dd01d25b619283ff7b30d0d39241c",
+  "contentDigest": "4842554bc8a841a122309e9243302da0234907be670b764da9f30d774425c6c4",
   "coreSHA": "5a5b4b90557626d1737ca8fc69843cae2f582f32",
   "files": [
     {
@@ -50,7 +50,7 @@
     {
       "mode": "100644",
       "path": "agent-hub/service.mjs",
-      "sha256": "4e4936689ad7f1c1a7214f56e78d4a14ab53fbe46db9b70b29cf92a86d602481"
+      "sha256": "3151bf2f95c733c66c152ec0a50ca41988eb9fe2e241978283e7905b3c16bcf6"
     },
     {
       "mode": "100644",
@@ -85,7 +85,7 @@
     {
       "mode": "100644",
       "path": "agent-hub/test/request-abort.test.mjs",
-      "sha256": "dae20188d5ddbd152e71ad3e3be72b490f5f21e00dff1b0c7f1f90d4228f3e65"
+      "sha256": "9c187c9d35b4a73a6c5553030d486343cf688208231c73b75b90cda1e3e83079"
     },
     {
       "mode": "100644",
@@ -154,6 +154,21 @@
     },
     {
       "mode": "100644",
+      "path": "agent-link/test/chat-outbox-host.test.mjs",
+      "sha256": "94f1ace73b8b6bf6f6ac6816aaea33113be9f2cd207d753e7c9545aa22b7f703"
+    },
+    {
+      "mode": "100644",
+      "path": "agent-link/test/chat-outbox-process.test.mjs",
+      "sha256": "a604f40ec199e3dcb859ffe09d194c8cc466608d4e911bfca5a6b0911464181d"
+    },
+    {
+      "mode": "100644",
+      "path": "agent-link/test/chat-outbox-stack.test.mjs",
+      "sha256": "87fe8a3b1fa95ce8bf36a38874031894cfe2d5a3226cdf1cd2e3a96a7cb0b8f1"
+    },
+    {
+      "mode": "100644",
       "path": "agent-link/test/dashboard-tools.test.mjs",
       "sha256": "c1346b15102a64c202037ce92eb7ff2e1a57a751fbfba15536c6ebb5122b5c36"
     },
@@ -185,7 +200,7 @@
     {
       "mode": "100644",
       "path": "agent-link/test/websocket.test.mjs",
-      "sha256": "8c4b5fe0f17f845e82e4496b4bc4df378fec3f556aaa4d98deae7f252b070b22"
+      "sha256": "c6bbbc5ff590bceeeaf098a20964d2cb21bc26df27f2cd2c3afadb6f862853c6"
     },
     {
       "mode": "100644",
@@ -200,12 +215,12 @@
     {
       "mode": "100644",
       "path": "agent-link/websocket-client.mjs",
-      "sha256": "53b367425c56f4d70f360ace826918c696fcbf1e791ab4e23f8939c4c12b4f9b"
+      "sha256": "c33fe8e849693383c123ac5d2bc51c5be2905624b6fe330911e5b92f4a1a228a"
     },
     {
       "mode": "100644",
       "path": "agent-link/websocket-relay.mjs",
-      "sha256": "dfc7b3b33ab1ba3569652728f88a84cd5ec36d3e336bcb6e734c77499895879c"
+      "sha256": "fa822ca18d3c92c329a7294014b69eb06212b3d33f1e933d96de4462040c2506"
     },
     {
       "mode": "100644",
@@ -719,13 +734,18 @@
     },
     {
       "mode": "100644",
+      "path": "dashboard-api/chat-outbox.mjs",
+      "sha256": "fa409bdd7de1c46192f5fd75b0c3c2d93214ae1f4f91ebdbbaa11d11f7d7e8c1"
+    },
+    {
+      "mode": "100644",
       "path": "dashboard-api/command-ledger.mjs",
       "sha256": "9d02ab0ab5080b066977d1f3e067b2a156417c220afc0647aa5f39420c1838dc"
     },
     {
       "mode": "100644",
       "path": "dashboard-api/index.mjs",
-      "sha256": "2ac18fda9e28b97d2b7106721b929b0de9553a3298074b615c316426f7f5153c"
+      "sha256": "080389a36b1d5f023e012f5cd6039d5e601fc86df4c2c763b7e80d871b2fddbc"
     },
     {
       "mode": "100644",
@@ -796,6 +816,16 @@
       "mode": "100644",
       "path": "dashboard-api/test/browser-live.test.mjs",
       "sha256": "59aeea15506a8ca9ccf44bbb9e1090ad0a06cbf471c76b29c22b4b50317549e2"
+    },
+    {
+      "mode": "100644",
+      "path": "dashboard-api/test/chat-outbox-local.test.mjs",
+      "sha256": "0373c4489180d24ba95774984f4070376cd1de0a66dfa81d40538ce5c5739d98"
+    },
+    {
+      "mode": "100644",
+      "path": "dashboard-api/test/chat-outbox.test.mjs",
+      "sha256": "1a7ab79a8443e7ff9cc18c556ed449f00a22812cc8266b06de9db29228750002"
     },
     {
       "mode": "100644",
@@ -960,7 +990,7 @@
     {
       "mode": "100644",
       "path": "dashboard-api/workspace-http.mjs",
-      "sha256": "3de3d8eb59f9f91f336d584de6423878f49ed7bc20fb289d169974a1c3ba90b1"
+      "sha256": "c57974061e4f7db47475a6353183c3d97ad728a4369792bfde3caac830f58880"
     },
     {
       "mode": "100644",
@@ -2535,5 +2565,5 @@
   ],
   "historyPolicy": "fresh snapshot; no private source ancestry or author metadata",
   "schema": 1,
-  "sourceSHA": "2881e1d0ff55519062c8ec8d724b977e9d503bb9"
+  "sourceSHA": "668347d145ac77e50d0992e65e804dbbec09b626"
 }

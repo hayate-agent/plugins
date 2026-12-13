@@ -68,7 +68,8 @@ test('native enrollment uses the connected dashboard, keeps the token in the vau
   enrollment = await centralLinkEnrollment({ home: f.targetHome, items, credentials: f.targetVault });
   t.after(() => enrollment.stop());
   const { agent } = await register(f);
-  assert.deepEqual(f.relay.rosterFeatures('operator', agent.endpoint), ['work-items-central-v1']);
+  // The fixture workspace has the durable `submit`, so the agent also advertises durable-chat-v1.
+  assert.deepEqual(f.relay.rosterFeatures('operator', agent.endpoint), ['work-items-central-v1', 'durable-chat-v1']);
   assert.deepEqual(f.relay.rosterFeatures('other', agent.endpoint), []);
   const connection = 'webui-aabbccddeeff1234', token = 'T'.repeat(43), code = 'C'.repeat(32);
   let redemptions = 0;
@@ -294,6 +295,9 @@ test('authenticated frames are bounded and malformed protocols are refused witho
   const oversized = await open(); oversized.on('error', () => {});
   const limited = new Promise(resolve => oversized.once('close', resolve)); oversized.send('x'.repeat(300000));
   assert.equal(await limited, 1009); assert.equal(f.received.length, 0);
+  // These raw connections do not advertise durable-chat-v1, so the relay records the
+  // downgrade; drain that store write before the fixture removes the home directory.
+  await f.relay.stop();
 });
 
 test('stop drains entered target work rather than releasing ownership on socket close', async t => {

@@ -28,3 +28,17 @@ test('live and absent signals preserve request result and signal identity', asyn
  assert.deepEqual(await hub.request('operator', 'a', 'messages', {}), { accepted: true });
  assert.deepEqual(seen, [controller.signal, undefined]);
 });
+
+test('the durable chat marker reaches only adapters that gate it; plain requests are unchanged', async () => {
+ const seen = [];
+ const hub = setup(async (_, __, fn) => fn('synthetic'), async args => { seen.push(args.durableChat); return { accepted: true }; });
+ await assert.rejects(hub.request('operator', 'a', 'messages', { action: 'send' }, undefined, { durableChat: true }), { code: 'DURABLE_CHAT_UNSUPPORTED' });
+ assert.deepEqual(seen, [], 'an adapter without durable gating never receives a durable attempt');
+ assert.deepEqual(await hub.request('operator', 'a', 'messages', { action: 'send' }), { accepted: true });
+ const gated = new AgentHub({ home: '/tmp/hub-abort', credentials: { put() {}, withSecret: async (_, __, fn) => fn('synthetic') } });
+ gated.store.read = () => ({ agents: [{ id: 'a', owner: 'operator', adapter: 'gated', endpoint: 'https://test.invalid', credential: 'c', capabilities: ['messages'] }], codes: [] });
+ gated.registerAdapter('gated', { durableChat: true, pair() {}, async request(args) { seen.push(args.durableChat); return { accepted: true }; } });
+ await gated.request('operator', 'a', 'messages', { action: 'send' }, undefined, { durableChat: true });
+ await gated.request('operator', 'a', 'messages', { action: 'send' });
+ assert.deepEqual(seen, [undefined, true, undefined]);
+});

@@ -83,7 +83,8 @@ export class WebUIChannel {
   constructor({ home, agent = 'Hayate', port = 3210, services, network, localAgent = true }) {
     this.#services = services; this.#networkConfig = network; this.#localAgent = localAgent;
     // Durable command journal: at-most-once execution survives restarts.
-    this.#workspace = new WorkspaceHTTP(services, { localAgent, ledgerFile: home ? path.join(home, 'webui', 'command-ledger.json') : undefined });
+    // Durable chat outbox: accepted chat messages are retried under their stable id.
+    this.#workspace = new WorkspaceHTTP(services, { localAgent, ledgerFile: home ? path.join(home, 'webui', 'command-ledger.json') : undefined, outboxFile: home ? path.join(home, 'webui', 'chat-outbox.json') : undefined });
     if (!Number.isInteger(port) || port < 0 || port > 65535) throw Error('Invalid WebUI port');
     this.port = port;
     this.home = home;
@@ -248,6 +249,9 @@ export class WebUIChannel {
               send({ type: 'event', agentId, envelope: event.envelope });
             };
             const unsubscribe = relay.implementation.subscribe(principal, deliver);
+            // Chat sends are REST only (POST /api/workspace/chat-outbox); this socket only
+            // reports their durable status. Roster changes arrive as `{ type: 'roster' }`.
+            const unwatchOutbox = this.#workspace.watchOutbox(principal, message => send({ type: 'chat-status', message }));
             const timer = setInterval(() => { if (!authorized()) ws.close(4003); else if (ws.readyState === 1) ws.ping(); }, 10000);
             // Commands (send, stop, media chunks): same opId ledger as the POST
             // fallback. Each is acknowledged on this socket; at most 8 in flight.
@@ -265,7 +269,7 @@ export class WebUIChannel {
               this.#requests.add(work); void work.finally(() => this.#requests.delete(work));
             });
             ws.on('error', () => {});
-            ws.once('close', () => { clearInterval(timer); unsubscribe(); });
+            ws.once('close', () => { clearInterval(timer); unsubscribe(); unwatchOutbox(); });
             send({ type: 'changed', revision: relay.implementation.revision(principal) });
           });
         } catch { socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); }
@@ -301,6 +305,8 @@ export class WebUIChannel {
     this.#origin = this.#access.origin ?? `http://127.0.0.1:${server.address().port}`;
     // A native Hayate gateway is part of the agent's loaded overlay, not a second installation.
     if (!this.#localAgent) await this.#versions.activate().catch(() => console.error('[versions] dashboard gateway metadata unavailable'));
+    // Resume chat messages accepted before a restart (same ids; the agent deduplicates).
+    await this.#workspace.outbox.start();
     if (key) process.send({ type: 'hayate-desktop', origin: this.#origin, key });
     this.#timer = setInterval(() => {
       this.#workspace.prune();
@@ -686,6 +692,7 @@ export class WebUIChannel {
       this.#server = undefined;
     }
     await Promise.allSettled([...this.#requests]);
+    await this.#workspace.outbox.close();
     await this.#workspace.ledger.close();
     await this.#refreshWork;
     await this.#serial;

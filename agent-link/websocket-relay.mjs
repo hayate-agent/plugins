@@ -36,7 +36,8 @@ export class AgentRelay {
     if (!Number.isInteger(port) || port < 1 || port > 65535 || !Number.isSafeInteger(requestTimeoutMs) || requestTimeoutMs < 100 || requestTimeoutMs > 60000 || !Number.isSafeInteger(heartbeatMs) || heartbeatMs < 50) throw Error('Invalid relay listener/limits');
     this.timeout = requestTimeoutMs; this.heartbeat = heartbeatMs;
     this.store = new Store(path.join(home, 'agent-link-relay/state.json'), { version: 1, invitations: [], agents: [] });
-    this.adapter = { pair: input => this.#owned(() => this.#pair(input)), request: input => this.request(input), revoke: input => this.#owned(() => this.#revoke(input)), identify: ({ endpoint, token }) => this.#owned(async () => {
+    // durableChat: this adapter gates durable chat attempts against the live session (see request).
+    this.adapter = { durableChat: true, pair: input => this.#owned(() => this.#pair(input)), request: input => this.request(input), revoke: input => this.#owned(() => this.#revoke(input)), identify: ({ endpoint, token }) => this.#owned(async () => {
       const record = this.#hub(endpoint, token);
       if (!approved(record)) throw refused();
       return { instanceId: this.#sessions.get(record.id)?.instanceId };
@@ -64,7 +65,20 @@ export class AgentRelay {
     let id; try { id = this.#id(endpoint); } catch { return []; }
     const record = this.#record(id);
     if (!approved(record) || record.owner !== owner || !record.capabilities.includes('messages')) return [];
-    return this.#sessions.get(record.id)?.workItems ? ['work-items-central-v1'] : [];
+    // durable-chat-v1: the live session's own advertisement wins (an online downgrade
+    // ends eligibility at once, even before the stored flag is rewritten); the stored
+    // flag only keeps an offline agent eligible for queued chats.
+    const session = this.#sessions.get(record.id);
+    const durable = session ? session.durableChat === true : record.durableChat === true;
+    return [...(session?.workItems ? ['work-items-central-v1'] : []), ...(durable ? ['durable-chat-v1'] : [])];
+  }
+  /** Roster projection of one hub entry, read only from relay state (never contacts
+   * the agent): `connected` only for an approved record of this owner and endpoint. */
+  rosterStatus(owner, endpoint) {
+    let id; try { id = this.#id(endpoint); } catch { return undefined; }
+    const record = this.#record(id);
+    if (!approved(record) || record.owner !== owner) return undefined;
+    return { connected: this.#sessions.get(record.id)?.socket.readyState === 1, features: this.rosterFeatures(owner, endpoint) };
   }
   #record(id) { return this.store.read().agents.find(agent => agent.id === id); }
   #client(id, token) { const agent = this.#record(id); return (approved(agent) || pending(agent)) && typeof token === 'string' && digest(token) === agent.clientDigest ? agent : null; }
@@ -114,12 +128,16 @@ export class AgentRelay {
     await this.store.change(data => { const agent = data.agents.find(agent => agent.owner === owner && agent.id === id); if (!agent) throw refused(); agent.revoked = true; delete agent.approvalDigest; });
     this.#sessions.get(id)?.socket.close(4003, 'Authorization revoked'); this.#disconnect(id); return { revoked: true };
   }); }
-  request({ endpoint, token, capability, input, signal }) { return this.#owned(async () => {
+  request({ endpoint, token, capability, input, signal, durableChat }) { return this.#owned(async () => {
     const agent = this.#hub(endpoint, token);
     if (!approved(agent) || !agent.capabilities.includes(capability)) throw refused();
     if (signal?.aborted) throw Error('Request cancelled before send');
     const session = this.#sessions.get(agent.id);
     if (!session || session.socket.readyState !== 1) throw Error('Outbound agent disconnected; no work sent');
+    // A durable (possibly repeated, same-id) chat attempt is sent only over a session
+    // whose agent advertised same-id dedup on THIS connection. Checked at the send
+    // boundary, so a replacement session without the opt-in never receives a replay.
+    if (durableChat === true && (capability !== 'messages' || input?.action !== 'send' || session.durableChat !== true)) throw Object.assign(Error('Agent session does not support durable chat; no work sent'), { code: 'DURABLE_CHAT_UNSUPPORTED' });
     if (this.#pending.size >= 128) throw Error('Relay request limit reached');
     const id = randomUUID(), frame = JSON.stringify({ type: 'request', id, capability, input });
     if (Buffer.byteLength(frame) > 250000 || session.socket.bufferedAmount > 500000) throw Error('Relay request/backpressure limit reached');
@@ -135,7 +153,7 @@ export class AgentRelay {
     if (!session) return;
     // A pending trailing invalidation fires now: the disconnect itself invalidates.
     if (session.trailing) { clearTimeout(session.trailing); session.trailing = undefined; const agent = this.#record(id); if (agent) this.#changed(agent.owner); }
-    if (this.#sessions.get(id) === session) { this.#sessions.delete(id); const agent = this.#record(id); if (agent) this.#changed(agent.owner); }
+    if (this.#sessions.get(id) === session) { this.#sessions.delete(id); const agent = this.#record(id); if (agent) { this.#changed(agent.owner); this.#emit(agent.owner, { type: 'roster' }); } }
     for (const pending of [...this.#pending.values()]) if (pending.session === session) pending.finish(Error('Agent disconnected; outcome unknown. No automatic retry'));
   }
   async open({ listen = true } = {}) {
@@ -179,8 +197,19 @@ export class AgentRelay {
         const previous = this.#sessions.get(id); if (previous) { this.#disconnect(id, previous); previous.socket.close(4001, 'Connection replaced'); }
         const instance = req.headers['x-hayate-instance-id'];
         const advertised = String(req.headers['x-hayate-agent-features'] ?? '').split(',').map(value => value.trim());
-        const session = { socket: ws, token, alive: true, instanceId: validInstanceId(instance) ? instance : undefined, workItems: advertised.includes('work-items-central-v1') }; this.#sessions.set(id, session);
+        const session = { socket: ws, token, alive: true, instanceId: validInstanceId(instance) ? instance : undefined, workItems: advertised.includes('work-items-central-v1'), durableChat: advertised.includes('durable-chat-v1') }; this.#sessions.set(id, session);
         this.#changed(this.#record(id).owner);
+        // Durable chat dedup (same-id resend returns the stored receipt) is a property of
+        // the agent build, remembered across disconnects so an offline agent stays
+        // eligible for queued chats. Learned from the advertisement on every connect:
+        // existing registrations need no re-enrollment; a downgrade clears it.
+        const durableChat = session.durableChat;
+        if ((this.#record(id).durableChat === true) !== durableChat) {
+          // Owned: stop() drains this write. Eligibility never waits for it (see request()).
+          void this.#owned(() => this.store.change(data => { const agent = data.agents.find(entry => entry.id === id); if (agent) { if (durableChat) agent.durableChat = true; else delete agent.durableChat; } }))
+            .then(() => { const agent = this.#record(id); if (agent) this.#emit(agent.owner, { type: 'roster' }); }, () => {});
+        }
+        this.#emit(this.#record(id).owner, { type: 'roster' });
         // Opt-in streaming deltas. Older targets never advertise and keep invalidations.
         if (advertised.includes('stream-delta-v1')) ws.send(JSON.stringify({ type: 'features', features: ['stream-delta-v1'] }));
         ws.on('pong', () => { session.alive = true; }); ws.on('error', () => {});
