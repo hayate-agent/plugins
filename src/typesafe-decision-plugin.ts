@@ -12,8 +12,12 @@ export const TYPESAFE_DISPATCHER = "typesafe-dispatch";
  * exports fail closed. This is not a general-purpose DLP detector. */
 export function decisionState(request: ValidatorRequest): string | undefined {
   const state = request.promptText;
-  if (!state.trim() || Buffer.byteLength(state) > TYPESAFE_STATE_BYTES ||
-      /(?:authorization\s*[=:]|bearer\s+[a-z0-9._~+\/-]+|(?:api[_-]?key|password|secret|token)\s*[=:]\s*\S+|-----BEGIN [^-]*PRIVATE KEY-----)/i.test(state)) return;
+  if (!state.trim() || Buffer.byteLength(state) > TYPESAFE_STATE_BYTES) return;
+  // Mask a fully quoted source-code expression for scanning only. Keep the
+  // exact original evidence on the wire and check all other assignments.
+  const scan = state.replace(/`previousToken: sessionToken\(req\)`/g, '`source-call`');
+  if (
+      /(?:authorization\s*[=:]|bearer\s+[a-z0-9._~+\/-]+|(?:api[_-]?key|password|secret|token)\s*[=:]\s*\S+|-----BEGIN [^-]*PRIVATE KEY-----)/i.test(scan)) return;
   return state;
 }
 // Keep routine evidence prefill bounded independently of the raw transport
