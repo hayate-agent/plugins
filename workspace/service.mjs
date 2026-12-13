@@ -1346,7 +1346,7 @@ export class Workspace {
     const input = { session: streamId, target: streamId, sender: peer ? `peer:${principal}` : principal, id: `${streamId}:${message.id}`, text: message.text.trim(), ...(attachments.length ? { attachments } : {}),
       turn: Object.fromEntries(Object.entries({ model, thinking, instructions }).filter(([, value]) => value !== undefined)) };
     const work = (async () => {
-      let created, sentAt;
+      let created, sentAt, answerCommand;
       const turn = await this.store.change(next => {
         created = undefined;
         const current = this.#stream(next, principal, streamId);
@@ -1358,6 +1358,23 @@ export class Workspace {
           throw error;
         }
         if (!existing) { current.updatedAt = Date.now(); created = { id: message.id, role: 'user', text: input.text, accepted: false, at: current.updatedAt }; current.messages.push({ id: message.id, role: 'user', text: input.text, uploadRefs, ...(attachments.length ? { attachments } : {}), ...(message.mode !== undefined ? { deliveryMode: message.mode } : {}), turn: input.turn, accepted: false, at: current.updatedAt }); }
+        // Bind once with the durable user message; never retarget a retry.
+        const saved = existing ?? current.messages.at(-1);
+        if (!existing && !peer && principal === 'operator' && !stream.legacy && !stream.origin && !attachments.length && !this.#live.has(streamId)) {
+          const quoted = input.text.startsWith('> ');
+          const matches = quoted ? current.messages.filter(m => m.jobQuestion && input.text.startsWith(m.text.split('\n').map(l => l ? `> ${l}` : '>').join('\n') + '\n\n')) : [current.messages.at(-2)];
+          const parent = matches.length === 1 ? matches[0] : undefined;
+          const binding = parent?.role === 'assistant' && parent.jobQuestion;
+          const body = quoted ? input.text.slice(input.text.indexOf('\n\n') + 2).trim() : input.text;
+          if (binding && id(binding.jobId) && id(binding.questionId) && body.length <= 8000 && body && !body.startsWith('/') &&
+              (quoted || /^(ja|nein|yes|no|ja bitte|ja, bitte|mach das|freigegeben|genehmigt)[.!]?$/i.test(body))) {
+            const open = this.orders?.workerQuestions?.(sessionKey)?.map(q => [q.jobId, q.questionId]) ??
+              this.orders?.list(sessionKey)?.filter(o => o.backgroundJob && o.status === 'open').flatMap(o => (o.questions ?? []).map(q => [o.id,q.id])) ?? [];
+            if ((quoted || open.length === 1) && open.some(([job,q]) => job === binding.jobId && q === binding.questionId))
+              saved.answerCommand = `/jobs answer ${binding.jobId} ${binding.questionId} ${body}`;
+          }
+        }
+        answerCommand = saved.answerCommand;
         // Original send time: first durable record of this message id (stable across retries/replays).
         sentAt = (existing ?? current.messages.find(m => m.id === message.id))?.at;
         return structuredClone(existing?.turn ?? input.turn);
@@ -1377,7 +1394,7 @@ export class Workspace {
         // External literal turns remain isolated. Ordinary operator input to
         // a Teams review chat queues behind them on this same session.
         const mode = message.mode ?? (stream.origin === 'teams' ? 'idle' : undefined);
-        try { await this.#deliver({ ...input, ...(mode !== undefined ? { deliveryMode: mode } : {}), turn, ...(Number.isSafeInteger(sentAt) && sentAt > 0 ? { sentAt } : {}) }); }
+        try { await this.#deliver({ ...input, ...(answerCommand && !peer && principal === 'operator' ? { text: answerCommand } : mode !== undefined ? { deliveryMode: mode } : {}), turn, ...(Number.isSafeInteger(sentAt) && sentAt > 0 ? { sentAt } : {}) }); }
         catch (error) {
           if (error?.code === 'PRE_DELIVERY_REJECTED') { phase = 'rejected'; throw Object.assign(Error('Input was not delivered.'), { status: 409, code: 'PRE_DELIVERY_REJECTED' }); }
           throw error;
@@ -1423,6 +1440,8 @@ export class Workspace {
         const live = this.#live.get(to.target);
         const replacesPreview = meta.presentation !== 'progress' && !meta.approvalId && meta.notice !== true;
         const entry = { id: randomUUID(), role: 'assistant', text, at, ...(replacesPreview && live?.ended && live.textAt ? { order: live.textAt } : {}), outcome: meta.outcome, progress: meta.presentation === 'progress', ...(meta.notice === true ? { notice: true } : {}) };
+        if (id(meta.jobQuestion?.jobId) && id(meta.jobQuestion?.questionId) && /^dispatch-event:[a-f0-9-]{36}$/.test(meta.deliveryId))
+          entry.jobQuestion = { jobId: meta.jobQuestion.jobId, questionId: meta.jobQuestion.questionId };
         stream.messages.push(entry);
         stream.updatedAt = Date.now();
         appended = entry;
