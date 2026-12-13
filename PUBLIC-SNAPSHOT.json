@@ -1,5 +1,5 @@
 {
-  "contentDigest": "dbf96f2a8078571796bf9918fd632c31de207cb1a9478a36f92eda4eddfcdf45",
+  "contentDigest": "1c5883b73e364c52c45e15fa9c82388468f2c74c5a990f386a81a8b39701bc8a",
   "coreSHA": "4fae6c1dc7b6eaa1a29c7a84517049806dcc9a3a",
   "files": [
     {
@@ -720,7 +720,7 @@
     {
       "mode": "100644",
       "path": "dashboard-api/index.mjs",
-      "sha256": "797b2b2570062a7b478c13e5c9f288f834b25c7061ab0261df1b02e2f21e1cca"
+      "sha256": "6f160737788ae051438e636429b7e6edba54cec86dd7776647a1ffc9e6d35a1e"
     },
     {
       "mode": "100644",
@@ -760,7 +760,7 @@
     {
       "mode": "100644",
       "path": "dashboard-api/test/auth.test.mjs",
-      "sha256": "86df5389672a72f1dbab0eb7634a2c115619f27c199c2a9f95f2eb6d8d510cf3"
+      "sha256": "1998367573037c9724b7867b7d09c201d909ca5337e20a4155c1a9decde6d438"
     },
     {
       "mode": "100644",
@@ -960,7 +960,7 @@
     {
       "mode": "100644",
       "path": "docs/authenticated-webui.md",
-      "sha256": "022663871fcbfc6ee3c37ab909507fd9885f0b8cd8507cae12f4689bc57b7a8c"
+      "sha256": "e5ffa5750af13e0ed876c524d4df136934ad499a9e6d3701cfe1560234f1d7aa"
     },
     {
       "mode": "100644",
@@ -1235,7 +1235,7 @@
     {
       "mode": "100644",
       "path": "identity/index.mjs",
-      "sha256": "7673aba1323290c33b569673442db1ab0b0ebc9a9d44036adbdd7b1200d8adb8"
+      "sha256": "d3e024466b4ed1bb4272e52c3cd58f649688ccfe290d88620c394f80918ef319"
     },
     {
       "mode": "100644",
@@ -1245,7 +1245,7 @@
     {
       "mode": "100644",
       "path": "identity/service.mjs",
-      "sha256": "501953dfbb103d68b97e57344a995905c227192f428fa665952621d48a5ffdbf"
+      "sha256": "3c8ed1abf2a9cf1ed9cc5f8b4cd3f5bb7faf15b1e800fc47214accb586698487"
     },
     {
       "mode": "100644",
@@ -1265,7 +1265,7 @@
     {
       "mode": "100644",
       "path": "identity/test/identity.test.mjs",
-      "sha256": "2e625b1b84276ee5b5807107d56c91ed576aa42d7a1431d58cb8e15d7029e674"
+      "sha256": "7b5c48e52766dd2c68bf94572d07856298a8ba0dcb386005e017f2f3115f31c8"
     },
     {
       "mode": "100644",
@@ -1286,6 +1286,11 @@
       "mode": "100644",
       "path": "identity/test/persistence.test.mjs",
       "sha256": "125ae6edb81ecafe662dbf91691cca84aa3153f5e77a70a8c6e039ea785df65b"
+    },
+    {
+      "mode": "100644",
+      "path": "identity/test/session-capacity.test.mjs",
+      "sha256": "7e835ef63d28f03585f966c2b9e853fc253a9117957ab0449b99d7064b280e6d"
     },
     {
       "mode": "100644",
@@ -2500,5 +2505,5 @@
   ],
   "historyPolicy": "fresh snapshot; no private source ancestry or author metadata",
   "schema": 1,
-  "sourceSHA": "00e6a1d5badd90e1917e54245f8cc9aaab85383a"
+  "sourceSHA": "623b5eabf5bd9b7cf46b7809f1aaf1e94f73dfc0"
 }

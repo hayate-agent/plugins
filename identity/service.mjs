@@ -63,20 +63,22 @@ export class Identity {
       this.#secrets = oidc.clientSecret?.startsWith('openbao:') ? secrets : undefined;
     }
     this.username = passwordAccount ? username : undefined; this.password = passwordAccount ? { ...password } : undefined; this.lifetime = sessionLifetimeMs; this.now = now; this.#persist = persist; this.#persistSessions = persistSessions;
-    if (!Array.isArray(sessions) || sessions.length > 256) throw Error('Invalid persisted sessions');
+    if (!Array.isArray(sessions)) throw Error('Invalid persisted sessions');
     const seen = new Set();
     for (const entry of sessions) {
       if (seen.has(entry?.hash)) throw Error('Duplicate persisted session');
       seen.add(entry?.hash);
       if (!/^[a-f0-9]{64}$/.test(entry?.hash) || entry.principal !== 'operator' || typeof entry.audience !== 'string' || !entry.audience.startsWith('https://') || !Number.isSafeInteger(entry.expiresAt)) throw Error('Invalid persisted session');
-      if (entry.expiresAt > now()) { const { hash, ...session } = entry; this.#sessions.set(hash, session); }
+      const { hash, ...session } = entry; this.#sessions.set(hash, session);
     }
   }
-  #changeSessions(mutator) {
+  #changeSessions(mutator, { pruneOnly = false } = {}) {
     const work = this.#sessionChanges.then(async () => {
       if (this.#closed) throw deny(503);
+      const now = this.now();
+      if (pruneOnly && ![...this.#sessions.values()].some(session => session.expiresAt <= now)) return;
       const account = { username: this.username, password: this.password };
-      const sessions = new Map([...this.#sessions].filter(([, session]) => session.expiresAt > this.now()).map(([hash, session]) => [hash, { ...session }]));
+      const sessions = new Map([...this.#sessions].filter(([, session]) => session.expiresAt > now).map(([hash, session]) => [hash, { ...session }]));
       const result = mutator(sessions);
       await this.#persistSessions?.([...sessions].map(([hash, session]) => ({ hash, ...session })), account);
       if (this.#closed || account.password !== this.password || account.username !== this.username) throw deny();
@@ -88,13 +90,22 @@ export class Identity {
   methods() { return [...(this.password ? ['password'] : []), ...(this.#oidc ? ['oidc'] : [])]; }
   /** Native app sign-in through the system browser is available only with configured app return URIs. */
   nativeOidc() { return !!this.#oidc?.nativeRedirectUris.length; }
-  #issueSession(sessions, audience) {
-    if (sessions.size >= 256) throw deny(429);
+  pruneExpiredSessions() { return this.#changeSessions(() => {}, { pruneOnly: true }); }
+  #sessionHash(token, audience) {
+    if (!this.authenticate(token, audience)) return undefined;
+    return digest(token);
+  }
+  #issueSession(sessions, audience, replaces) {
+    // Rotate only the session this browser actually holds, in the same commit as the new token.
+    if (replaces) {
+      if (sessions.get(replaces)?.audience !== audience) throw deny();
+      sessions.delete(replaces);
+    }
     const token = randomBytes(32).toString('base64url'); const expiresAt = this.now() + this.lifetime;
     sessions.set(digest(token), { principal: 'operator', audience, expiresAt });
     return { token, expiresAt, principal: 'operator' };
   }
-  async login(username, password, { audience, client }) {
+  async login(username, password, { audience, client, previousToken }) {
     if (this.#closed) throw deny(503);
     if (!this.password) throw deny();
     if (typeof audience !== 'string' || !audience.startsWith('https://') || typeof client !== 'string' || client.length > 200) throw deny();
@@ -103,6 +114,7 @@ export class Identity {
     const key = digest(client); const limit = this.#limits.get(key);
     if ((limit?.attempts ?? 0) >= 5 || this.#inflight >= 4 || this.#limits.size >= 2048 && !limit) throw deny(429);
     this.#limits.set(key, { attempts: (limit?.attempts ?? 0) + 1, until: limit?.until ?? now + 60000 });
+    const replaces = this.#sessionHash(previousToken, audience);
     this.#inflight++;
     try {
       const candidate = typeof password === 'string' && password.length <= 1024 ? password : '';
@@ -113,15 +125,14 @@ export class Identity {
       // Rate-limit successful logins too: a known password is not a resource quota bypass.
       return await this.#changeSessions(sessions => {
         if (accountPassword !== this.password || username !== this.username) throw deny();
-        return this.#issueSession(sessions, audience);
+        return this.#issueSession(sessions, audience, replaces);
       });
     } finally { this.#inflight--; }
   }
   authenticate(token, audience) {
     if (this.#closed || typeof token !== 'string' || !/^[a-zA-Z0-9_-]{43}$/.test(token)) return null;
     const key = digest(token); const session = this.#sessions.get(key);
-    if (!session || session.audience !== audience) return null;
-    if (session.expiresAt <= this.now()) { this.#sessions.delete(key); return null; }
+    if (!session || session.audience !== audience || session.expiresAt <= this.now()) return null;
     return { principal: session.principal, expiresAt: session.expiresAt };
   }
   renew(token, audience) {
@@ -170,7 +181,7 @@ export class Identity {
    * `native` ({ redirectUri, codeChallenge, codeChallengeMethod, state }) starts a native app sign-in in the
    * system browser: the provider still returns to the configured backend callback, which then hands the app a
    * single-use return grant bound to the app's own S256 PKCE challenge instead of a browser session. */
-  async oidcStart({ audience, redirectUri, native }) {
+  async oidcStart({ audience, redirectUri, native, previousToken }) {
     if (this.#closed) throw deny(503);
     redirectUri = this.#oidc?.redirectUri ?? redirectUri;
     if (!this.#oidc || typeof audience !== 'string' || !audience.startsWith('https://') || typeof redirectUri !== 'string' || !this.#oidc.redirectUri && !redirectUri.startsWith(audience + '/')) throw deny();
@@ -185,10 +196,13 @@ export class Identity {
     const now = this.now();
     for (const [key, value] of this.#pending) if (value.expiresAt <= now) this.#pending.delete(key);
     if (this.#pending.size >= 256) throw deny(429);
+    // A SameSite=Strict session cookie may be absent on the callback. Bind replacement
+    // to the session proved at start, never to a cookie that appears later on the callback.
+    const replaces = native ? undefined : this.#sessionHash(previousToken, audience);
     const { authorization_endpoint: endpoint } = await this.#provider.discovery();
     if (typeof endpoint !== 'string') throw Error('OIDC provider has no authorization endpoint');
     const state = randomToken(), nonce = randomToken(), verifier = randomToken(), binding = randomToken();
-    this.#pending.set(state, { nonce, verifier, audience, redirectUri, binding: digest(binding), expiresAt: now + 600000, ...(native ? { native } : {}) });
+    this.#pending.set(state, { nonce, verifier, audience, redirectUri, binding: digest(binding), expiresAt: now + 600000, ...(native ? { native } : {}), replaces });
     const url = new URL(endpoint);
     for (const [key, value] of Object.entries({ response_type: 'code', client_id: this.#oidc.clientId, redirect_uri: redirectUri, scope: this.#oidc.scopes.join(' '),
       state, nonce, code_challenge: pkceChallenge(verifier), code_challenge_method: 'S256' })) url.searchParams.set(key, value);
@@ -236,7 +250,7 @@ export class Identity {
       this.#grants.set(digest(grant), { audience, redirectUri: pending.native.redirectUri, codeChallenge: pending.native.codeChallenge, expiresAt: now + NATIVE_GRANT_LIFETIME_MS });
       return { native: { redirectUri: pending.native.redirectUri, code: grant, state: pending.native.state } };
     }
-    return this.#changeSessions(sessions => this.#issueSession(sessions, audience));
+    return this.#changeSessions(sessions => this.#issueSession(sessions, audience, pending.replaces));
   }
   /** Redeems a native return grant (single use, even when it fails) with the app's PKCE verifier for a
    * normal audience-bound operator session, exactly like a password or browser SSO sign-in. */

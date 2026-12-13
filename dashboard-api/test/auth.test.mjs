@@ -25,6 +25,23 @@ test('direct TLS authenticates every API, uses secure cookies and refuses CSRF, 
   assert.equal((await f.call('/api/state', { headers: { Cookie: Cookie + '; ' + Cookie } })).status, 401);
 });
 
+test('password re-login replaces its browser cookie without revoking another browser', async t => {
+  const f = await tlsFixture(); t.after(() => f.stop());
+  const login = (Cookie, password = f.password) => f.call('/api/auth/login', {
+    method: 'POST', body: { username: 'admin', password }, headers: { Cookie },
+  });
+  const cookie = response => { assert.equal(response.status, 200); return response.headers['set-cookie'][0].split(';')[0]; };
+  const first = cookie(await login()), other = cookie(await login());
+  const status = Cookie => f.call('/api/state', { headers: { Cookie } }).then(r => r.status);
+  assert.equal((await login(first, 'incorrect')).status, 401);
+  assert.equal(await status(first), 200);
+  const next = cookie(await login(first));
+  assert.notEqual(next, first, 'successful authentication rotates the token');
+  assert.equal(await status(first), 401);
+  assert.equal(await status(next), 200);
+  assert.equal(await status(other), 200);
+});
+
 test('authenticated operator account setup returns an uncached response outside the command ledger', async t => {
   const f = await tlsFixture(); t.after(() => f.stop());
   const url = 'https://gateway.invalid/account?ticket=test-only';
@@ -133,5 +150,17 @@ test('OpenID Connect sign-in (Keycloak or any provider): provider redirect, brow
   assert.match(session, /HttpOnly/); assert.match(session, /SameSite=Strict/);
   assert.equal((await f.call('/api/state', { headers: { Cookie: session.split(';')[0] } })).status, 200);
   // Other cross-site requests stay refused.
-  assert.equal((await f.call('/api/state', { headers: { Cookie: session.split(';')[0], 'Sec-Fetch-Site': 'cross-site' } })).status, 403);
+  const previous = session.split(';')[0];
+  assert.equal((await f.call('/api/state', { headers: { Cookie: previous, 'Sec-Fetch-Site': 'cross-site' } })).status, 403);
+  const other = (await f.call('/api/auth/login', { method: 'POST', body: { username: 'admin', password: f.password } })).headers['set-cookie'][0].split(';')[0];
+  const reauth = await f.call('/api/auth/oidc/start', { headers: { Cookie: previous } });
+  const returned = idp.authorize(reauth.headers.location);
+  // On the cross-site callback, SameSite=Strict withholds the previous session;
+  // the callback must not replace an unrelated session even if one is supplied.
+  const rotated = await f.call(`/api/auth/oidc/callback?state=${encodeURIComponent(returned.state)}&code=${encodeURIComponent(returned.code)}`,
+    { headers: { Cookie: reauth.headers['set-cookie'][0].split(';')[0] + '; ' + other, 'Sec-Fetch-Site': 'cross-site' } });
+  assert.equal(rotated.headers.location, '/');
+  const next = rotated.headers['set-cookie'].find(c => c.startsWith('__Host-hayate_operator=')).split(';')[0];
+  assert.equal((await f.call('/api/state', { headers: { Cookie: previous } })).status, 401);
+  for (const Cookie of [other, next]) assert.equal((await f.call('/api/state', { headers: { Cookie } })).status, 200);
 });

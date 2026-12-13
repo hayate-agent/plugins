@@ -2,6 +2,9 @@ import { open, constants } from 'node:fs/promises';
 import path from 'node:path';
 import { Identity } from './service.mjs';
 import { Store } from '../shared/store.mjs';
+
+export const SESSION_PRUNE_INTERVAL_MS = 60 * 60 * 1000;
+
 export default {
   apiVersion: 1, updateAdmission: 'foreground-owned',
   async activate(api) {
@@ -41,7 +44,14 @@ export default {
         if (data.account.username !== current.username || data.account.password?.hash !== current.password?.hash) throw Error('Account changed; sign in again');
         data.sessions = sessions;
       }),
-    }); const pending = new Set();
+    });
+    // Cleanup is maintenance, not a condition for serving existing valid sessions.
+    const prune = async () => {
+      try { await identity.pruneExpiredSessions(); }
+      catch { /* Retry at the next interval; authentication independently rejects expired tokens. */ }
+    };
+    await prune();
+    const pending = new Set();
     const owned = work => {
       const operation = api.foregroundWork(work); pending.add(operation);
       void operation.then(() => pending.delete(operation), () => pending.delete(operation)); return operation;
@@ -59,7 +69,16 @@ export default {
       nativeOidc: () => identity.nativeOidc(),
       nativeExchange: (...args) => owned(() => identity.nativeExchange(...args)),
     });
-    api.onStop(async () => { identity.stop(); await Promise.allSettled([...pending]); await store.stop(); });
+    let pruning = false;
+    api.onStop(async () => { clearInterval(timer); identity.stop(); await Promise.allSettled([...pending]); await store.stop(); });
+    const timer = setInterval(async () => {
+      if (pruning) return;
+      pruning = true;
+      try { await owned(prune); }
+      catch { /* Host admission can refuse during an update or shutdown. */ }
+      finally { pruning = false; }
+    }, SESSION_PRUNE_INTERVAL_MS);
+    timer.unref();
     api.registerService('identity', 1, service);
   },
 };
