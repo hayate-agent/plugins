@@ -13,7 +13,7 @@ test('plugin activation registers the screenshot tool with the host', async t =>
   t.after(async () => { for (const stop of cleanup) await stop(); await rm(home, { recursive: true, force: true }); });
   const tools = [];
   await plugin.activate({
-    home, services: {}, registerService() {}, registerCommand() {},
+    home, foregroundWork: f => f(), services: {}, registerService() {}, registerCommand() {},
     onStop(fn) { cleanup.push(fn); }, registerTool(tool) { tools.push(tool); },
   });
   const registered = tools.filter(tool => tool.name === 'plugin_browser_screenshot');

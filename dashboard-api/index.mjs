@@ -6,11 +6,16 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { defaults, readUI, loadModules, activateSettingsTool } from './ui.mjs';
 import { WorkspaceHTTP } from './workspace-http.mjs';
+import { applyMessageStatus } from '../workspace/message-status.mjs';
 import { Preferences } from './preferences.mjs';
+import { WorkItemsMachine, MACHINE_PREFIX, GRANTS_PATH } from './work-items-machine.mjs';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const MAX_TEXT = 64_000;
+
+/** App return URI (already an exact configured value without query/fragment) with OAuth-style result parameters. */
+const nativeReturn = (redirectUri, params) => redirectUri + '?' + new URLSearchParams(params).toString();
 
 /** Truncate to at most `max` UTF-16 units without leaving a lone high surrogate. */
 const clip = (value, max) => { const cut = value.slice(0, max); return /[\ud800-\udbff]$/.test(cut) && value.length > max ? cut.slice(0, -1) : cut; };
@@ -67,6 +72,7 @@ export class WebUIChannel {
   #notifyTimer;
   #workspace;
   #preferences;
+  #machine;
   #legacyCleanup;
   #services;
   #localAgent;
@@ -82,6 +88,10 @@ export class WebUIChannel {
     this.agent = agent;
     this.file = path.join(home, 'webui', 'conversations.json');
     this.#preferences = new Preferences(path.join(home, 'webui', 'preferences.json'));
+    // Per-WebUI Work Items machine grants (roster, first setup, assignment delivery only).
+    this.#machine = new WorkItemsMachine({ file: path.join(home, 'webui', 'work-items-machine-grants.json'), hub: () => {
+      const hub = this.#services?.get('agent-hub'); return hub?.version === 1 ? hub.implementation : undefined;
+    } });
   }
   get url() { return this.#origin; }
   async reloadTLS() {
@@ -179,6 +189,7 @@ export class WebUIChannel {
       catch (error) { this.#legacyCleanup(); this.#legacyCleanup = undefined; throw error; }
     }
     await this.#preferences.load();
+    await this.#machine.open();
     this.#ui = await readUI(this.home);
     this.#modulePaths = JSON.stringify(this.#ui.modules ?? []);
     try { this.#modules = await loadModules(this.home, this.#ui); }
@@ -300,7 +311,8 @@ export class WebUIChannel {
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify(data));
   }
-  async #body(req) {
+  /** `session: false` only for the Work Items machine routes, which authenticate their own grant before reading. */
+  async #body(req, { session = true } = {}) {
     if (req.headers['content-type'] !== 'application/json') throw fail(415, 'JSON required');
     const chunks = [];
     let length = 0;
@@ -313,7 +325,7 @@ export class WebUIChannel {
       const value = JSON.parse(Buffer.concat(chunks).toString('utf8'));
       if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Expected object');
       if (this.#closing) throw fail(503, 'WebUI stopping');
-      if (this.#access.identity && !['/api/auth/login', '/api/auth/logout'].includes(new URL(req.url, this.#origin).pathname)) requireSession(this.#access.identity, req, this.#origin);
+      if (session && this.#access.identity && !['/api/auth/login', '/api/auth/logout', '/api/auth/native/token'].includes(new URL(req.url, this.#origin).pathname)) requireSession(this.#access.identity, req, this.#origin);
       return value;
     } catch (error) { if (error.status) throw error; throw fail(400, 'Invalid JSON object'); }
   }
@@ -343,18 +355,46 @@ export class WebUIChannel {
     // single-use and browser-bound, and it only ever sets the session of the browser that started it.
     const oidcCallback = req.method === 'GET' && req.url.startsWith('/api/auth/oidc/callback?');
     if (!oidcCallback && req.headers['sec-fetch-site'] && !['same-origin', 'none'].includes(req.headers['sec-fetch-site'])) throw fail(403, 'Cross-site request refused');
+    // Work Items machine grant of a central WebUI backend: its own bearer credential, never a browser request.
+    if (req.url === MACHINE_PREFIX || req.url.startsWith(MACHINE_PREFIX + '/')) {
+      if (req.headers.origin || req.headers.cookie || req.headers['sec-fetch-site']) throw fail(403, 'Browser credentials are not accepted here');
+      await this.#machine.handle(req, res, new URL(req.url, this.#origin), { body: request => this.#body(request, { session: false }), json: (response, status, data) => this.#json(response, status, data) });
+      return;
+    }
     if (['/api/agent-link/v1/enroll', '/api/agent-link/v1/leave'].includes(req.url)) {
       const relay = this.#services?.get('agent-link-relay');
       if (!req.socket.encrypted || relay?.version !== 1) throw fail(404, 'Agent relay not enabled');
       await relay.implementation.handleRequest(req, res); return;
     }
-    if (!['GET', 'HEAD'].includes(req.method) && (req.headers.origin !== this.#origin || req.headers['x-hayate-webui'] !== '1')) throw fail(403, 'Same-origin WebUI request required');
+    // Native app grant exchange: a non-browser client sends no Origin. A browser always sends Origin on a
+    // cross-origin POST (refused above), and the JSON body forces a CORS preflight this API never grants.
+    const nativeExchange = req.method === 'POST' && req.url === '/api/auth/native/token' && (!req.headers.origin || req.headers.origin === this.#origin);
+    if (!['GET', 'HEAD'].includes(req.method) && !nativeExchange && (req.headers.origin !== this.#origin || req.headers['x-hayate-webui'] !== '1')) throw fail(403, 'Same-origin WebUI request required');
     const url = new URL(req.url, this.#origin);
     const identity = this.#access.identity;
     if (identity) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
     if (req.method === 'GET' && url.pathname === '/api/auth') {
       this.#json(res, 200, { required: !!identity, authenticated: !identity || !!identity.authenticate(sessionToken(req), this.#origin),
-        methods: identity ? (typeof identity.methods === 'function' ? identity.methods() : ['password']) : [] }); return;
+        methods: identity ? (typeof identity.methods === 'function' ? identity.methods() : ['password']) : [],
+        ...(typeof identity?.nativeOidc === 'function' && identity.nativeOidc() ? { nativeOidc: true } : {}) }); return;
+    }
+    // Native app sign-in (opt-in via identity.json oidc.nativeRedirectUris), opened by the app in the system
+    // browser. The provider returns to the normal backend callback; the app gets a single-use return grant.
+    if (req.method === 'GET' && url.pathname === '/api/auth/native/start') {
+      if (typeof identity?.nativeOidc !== 'function' || !identity.nativeOidc()) throw fail(404, 'Native sign-in is not enabled');
+      const p = url.searchParams;
+      const { url: target, binding } = await identity.oidcStart({ audience: this.#origin, redirectUri: this.#origin + '/api/auth/oidc/callback',
+        native: { redirectUri: p.get('redirect_uri'), codeChallenge: p.get('code_challenge'), codeChallengeMethod: p.get('code_challenge_method'), state: p.get('state') } });
+      res.setHeader('Set-Cookie', oidcCookie(binding, 600000));
+      res.writeHead(302, { Location: target }); res.end(); return;
+    }
+    if (nativeExchange) {
+      if (typeof identity?.nativeExchange !== 'function' || !identity.nativeOidc()) throw fail(404, 'Native sign-in is not enabled');
+      const input = await this.#body(req);
+      const session = await identity.nativeExchange({ audience: this.#origin, code: input.code, codeVerifier: input.code_verifier, redirectUri: input.redirect_uri });
+      // The same opaque, audience-bound operator session cookie as every other sign-in; no new bearer format.
+      res.setHeader('Set-Cookie', cookie(session.token, session.expiresAt - Date.now()));
+      this.#json(res, 200, { authenticated: true, principal: session.principal, expiresAt: session.expiresAt }); return;
     }
     // OpenID Connect (Keycloak or any standard provider): top-level browser navigation, so GET.
     // The state is single-use and bound to this browser by a short-lived __Host- cookie.
@@ -367,10 +407,18 @@ export class WebUIChannel {
       try {
         const session = await identity.oidcComplete({ audience: this.#origin, redirectUri: this.#origin + '/api/auth/oidc/callback',
           state: url.searchParams.get('state'), code: url.searchParams.get('code'), binding: oidcBinding(req), client: req.socket.remoteAddress });
+        if (session.native) {
+          // Native return: the system browser gets no operator session; only the configured app URI gets the grant.
+          res.setHeader('Set-Cookie', oidcCookie('', 0));
+          res.writeHead(302, { Location: nativeReturn(session.native.redirectUri, { code: session.native.code, state: session.native.state }), 'X-Hayate-Native-Return': '1' }); res.end(); return;
+        }
         res.setHeader('Set-Cookie', [oidcCookie('', 0), cookie(session.token, session.expiresAt - Date.now())]);
         res.writeHead(302, { Location: '/' }); res.end();
       } catch (error) {
         res.setHeader('Set-Cookie', oidcCookie('', 0));
+        if (error.nativeReturn) {
+          res.writeHead(302, { Location: nativeReturn(error.nativeReturn.redirectUri, { error: error.status === 403 ? 'access_denied' : error.status === 429 || error.status === 503 ? 'temporarily_unavailable' : 'login_failed', state: error.nativeReturn.state }), 'X-Hayate-Native-Return': '1' }); res.end(); return;
+        }
         res.writeHead(302, { Location: '/?login=' + (error.status === 403 ? 'forbidden' : 'failed') }); res.end();
       }
       return;
@@ -415,6 +463,12 @@ export class WebUIChannel {
       throw fail(405, 'Method not allowed');
     }
     const operatorAuthenticated = () => !!identity && identity.authenticate(sessionToken(req), this.#origin)?.principal === 'operator';
+    if (url.pathname === GRANTS_PATH || url.pathname.startsWith(GRANTS_PATH + '/')) {
+      // Issue/list/revoke: the signed-in operator only (never another grant or an agent).
+      if (identity && !operatorAuthenticated()) throw fail(403, 'Operator session required');
+      await this.#machine.handleOperator(req, res, url, { principal: session?.principal ?? 'operator', body: request => this.#body(request), json: (response, status, data) => this.#json(response, status, data) });
+      return;
+    }
     if (await this.#workspace.handle({ req, res, url, principal: session?.principal ?? 'operator', authorized, operatorAuthenticated,
       body: async request => { const value = await this.#body(request); if (!authorized()) throw fail(401, 'Authentication required'); return value; },
       json: (response, status, data) => this.#json(response, status, data) })) return;
@@ -453,12 +507,13 @@ export class WebUIChannel {
         await this.#transaction(data => { this.#chat(id, data).title = body.title.trim(); });
         this.#json(res, 200, { ok: true }); return;
       }
-      try { await this.#submitChat(id, body); }
+      let receipt;
+      try { receipt = await this.#submitChat(id, body); }
       catch (error) {
         if (error?.status) throw error;
         throw fail(500, 'Message submission could not be confirmed; retry with the same message ID.');
       }
-      this.#json(res, 202, { accepted: true, id: body.id }); return;
+      this.#json(res, 202, receipt); return;
     }
     throw fail(404, 'Not found');
   }
@@ -484,10 +539,24 @@ export class WebUIChannel {
       if (this.#closing) throw fail(503, 'WebUI stopping; retry with the same message ID');
       await this.#deliver({ id: `webui:${id}:${body.id}`, sessionKey: `webui:${id}`, text,
         source: 'channel', sender: 'webui:local', replyTo: { channel: 'webui', target: id }, turn, ...(body.deliveryMode !== undefined ? { deliveryMode: body.deliveryMode } : {}) });
-      await this.#transaction(data => { this.#chat(id, data).messages.find(m => m.id === body.id).accepted = true; });
-      return { accepted: true, id: body.id };
+      await this.#transaction(data => {
+        const row = this.#chat(id, data).messages.find(m => m.id === body.id);
+        row.accepted = true;
+        row.deliveryStatus ??= 'accepted';
+      });
+      return { accepted: true, id: body.id, deliveryStatus: this.#chat(id).messages.find(m => m.id === body.id).deliveryStatus };
+  }
+  async inputStatus(to, id, status) {
+    const prefix = `webui:${to.target}:`;
+    if (this.#closing) throw fail(503, 'WebUI stopping');
+    if (!id.startsWith(prefix)) return;
+    await this.#transaction(data => {
+      const chat = data.chats.find(chat => chat.id === to.target);
+      if (chat) applyMessageStatus(chat.messages, id.slice(prefix.length), status);
+    });
   }
   async turnStatus(to, task, phase) {
+    if (phase === 'started' && typeof task.id === 'string') await this.inputStatus(to, task.id, 'processing');
     await this.#services?.get('workspaces')?.implementation.externalTurn?.(to.target, task.id, phase);
   }
   async send(to, text, meta = {}) {
@@ -571,6 +640,7 @@ export class WebUIChannel {
     await this.#workspace.ledger.close();
     await this.#refreshWork;
     await this.#serial;
+    await this.#machine.stop();
     this.#live.clear();
     const modules = this.#modules;
     this.#modules = undefined;

@@ -11,6 +11,8 @@ import { WebSocket } from '../vendor/websocket.mjs';
 import outboundPlugin, { connectTool } from '../outbound.mjs';
 import { writeFile } from 'node:fs/promises';
 import { describeAgentFailure } from '../../dashboard-api/relay-errors.mjs';
+import { WorkItems } from '../../work-items/contract.mjs';
+import { centralLinkEnrollment } from '../../work-items/link-enrollment.mjs';
 
 async function wait(fn, timeout = 5000) { const until = Date.now() + timeout; while (!fn()) { if (Date.now() > until) throw Error('Condition did not become true'); await new Promise(resolve => setTimeout(resolve, 15)); } }
 async function fixture(t, options = {}, clientOptions = {}, shareMcp = false) {
@@ -59,14 +61,56 @@ test('outbound WSS works with no target listener, requires manual approval and k
   assert.doesNotMatch(JSON.stringify(f.client.status()), /credential|token/);
 });
 
+test('native enrollment uses the connected dashboard, keeps the token in the vault, and restores the provider after restart', async t => {
+  let enrollment;
+  const f = await fixture(t, {}, { connectWorkItems: () => enrollment.connect });
+  const items = new WorkItems();
+  enrollment = await centralLinkEnrollment({ home: f.targetHome, items, credentials: f.targetVault });
+  t.after(() => enrollment.stop());
+  const { agent } = await register(f);
+  assert.deepEqual(f.relay.rosterFeatures('operator', agent.endpoint), ['work-items-central-v1']);
+  assert.deepEqual(f.relay.rosterFeatures('other', agent.endpoint), []);
+  const connection = 'webui-aabbccddeeff1234', token = 'T'.repeat(43), code = 'C'.repeat(32);
+  let redemptions = 0;
+  const original = f.relay.handleRequest.bind(f.relay);
+  f.relay.handleRequest = async (req, res) => {
+    if (!req.url.startsWith('/api/work-items/')) return original(req, res);
+    let body = ''; for await (const part of req) body += part;
+    res.setHeader('content-type', 'application/json');
+    if (req.url.endsWith('/enroll')) {
+      assert.deepEqual(JSON.parse(body), { code }); redemptions++;
+      return res.end(JSON.stringify({ connection, mcpUrl: f.origin + '/api/work-items/v1/mcp', token, expiresAt: Date.now() + 600000 }));
+    }
+    assert.equal(req.headers.authorization, `Bearer ${token}`);
+    const { method, params } = JSON.parse(body); assert.equal(method, 'tools/call'); assert.equal(params.name, 'list_projects');
+    res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { structuredContent: { ok: true, projects: [{ ref: `project.${connection}.aW5ib3g`, title: 'Central Inbox' }] } } }));
+  };
+  const input = { action: 'work-items-central', operation: 'connect', connection, code };
+  await assert.rejects(f.central.request('operator', agent.id, 'messages', { ...input, endpoint: 'https://other.example/api/work-items/v1/enroll' }));
+  assert.equal(redemptions, 0);
+  assert.deepEqual(await f.central.request('operator', agent.id, 'messages', { ...input, endpoint: f.origin + '/api/work-items/v1/enroll' }), { connected: true, connection });
+  const stored = await readFile(path.join(f.targetHome, 'work-items/central-links.json'), 'utf8');
+  assert.ok(!stored.includes(token) && !stored.includes(code));
+  for (const registry of [items, new WorkItems()]) {
+    if (registry !== items) {
+      const restored = await centralLinkEnrollment({ home: f.targetHome, items: registry, credentials: f.targetVault });
+      t.after(() => restored.stop());
+    }
+    const result = await registry.run('list_projects', { connection });
+    assert.deepEqual(result.projects.map(p => p.title), ['Central Inbox']);
+  }
+  assert.equal(redemptions, 1);
+});
+
 test('accepted message replay is idempotent and changed content remains a conflict', async t => {
   const f = await fixture(t); const { agent } = await register(f);
   const stream = await f.central.request('operator', agent.id, 'streams', { action: 'create', projectId: f.project.id, title: 'Replay', idempotencyKey: randomUUID() });
   let deliveries = 0;
   await f.workspace.channel.start(async () => { deliveries++; });
   const message = { action: 'send', streamId: stream.id, id: randomUUID(), text: 'original' };
-  assert.deepEqual(await f.central.request('operator', agent.id, 'messages', message), { accepted: true, id: message.id });
-  assert.deepEqual(await f.central.request('operator', agent.id, 'messages', message), { accepted: true, id: message.id });
+  const receipt = { accepted: true, id: message.id, deliveryStatus: 'accepted' };
+  assert.deepEqual(await f.central.request('operator', agent.id, 'messages', message), receipt);
+  assert.deepEqual(await f.central.request('operator', agent.id, 'messages', message), receipt);
   await assert.rejects(f.central.request('operator', agent.id, 'messages', { ...message, text: 'changed' }), error => {
     assert.equal(error.reason, 'conflict');
     return true;

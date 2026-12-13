@@ -145,6 +145,33 @@ or use realm roles (`realm_access.roles` is read as well).
 - After sign-in, the same opaque, audience-bound `__Host-hayate_operator` session as with the password applies. Logout, renewal, expiry and revocation are unchanged. Provider tokens are neither stored nor passed on.
 - The issuer must be `https`. Plain `http` is allowed only for a provider on loopback (local development).
 
+### Native apps (mobile and desktop) through the system browser
+
+Opt-in. Without `oidc.nativeRedirectUris` the endpoints below answer `404` and nothing else changes. List every app return URI exactly:
+
+```json
+{ "oidc": { "...": "as above", "nativeRedirectUris": ["org.example.hayate:/oauth/callback", "http://127.0.0.1:53682/callback"] } }
+```
+
+Accepted forms (up to 20, without query, fragment or credentials): a reverse-domain private-use scheme (`org.example.hayate:/…`), `https://host/…` (claimed/universal link), or loopback `http://127.0.0.1:<port>/…` / `http://[::1]:<port>/…`. Matching is an exact string comparison, so a desktop loopback listener needs a fixed port. The provider registration does not change: the provider still returns only to `<WebUI origin>/api/auth/oidc/callback`, so Keycloak, the built-in OIDC server and any other provider work unchanged.
+
+Flow (the app creates its own PKCE pair, `code_verifier` 43–128 characters, `code_challenge = BASE64URL(SHA-256(verifier))`):
+
+1. The app opens the system browser (not a web view) at
+   `GET /api/auth/native/start?redirect_uri=<exact listed URI>&code_challenge=<S256>&code_challenge_method=S256&state=<8–512 printable ASCII>`.
+   The backend sets the usual `__Host-hayate_oidc` binding cookie and answers `302` to the provider. Invalid input → `400`.
+2. The provider returns the browser to `/api/auth/oidc/callback`. For a native attempt the backend verifies the ID token and the operator rule exactly as for the browser login but sets **no** session cookie in the browser. It answers `302` with `X-Hayate-Native-Return: 1` to
+   `<redirect_uri>?code=<grant>&state=<app state>`. The grant is opaque, single-use and valid for 60 seconds. A refused operator receives `?error=access_denied&state=…`. Other failures receive `error=login_failed` or `error=temporarily_unavailable`. A callback without the starting browser's binding cookie still ends at `/?login=failed`.
+3. The app redeems the grant directly (no browser, no cookies, no `Origin`, no `X-Hayate-WebUI`):
+   `POST /api/auth/native/token` with `Content-Type: application/json` and `{"code": "…", "code_verifier": "…", "redirect_uri": "<same URI>"}`.
+   Success → `200 {"authenticated": true, "principal": "operator", "expiresAt": <ms>}` plus `Set-Cookie: __Host-hayate_operator=…`. This is the same opaque, audience-bound session as after a password or browser SSO login. Renewal, logout, expiry, revocation and the REST/SSE/WebSocket identity are unchanged. Every mutation still requires the same-origin `Origin` plus `X-Hayate-WebUI: 1` contract. A wrong verifier, URI, expired or replayed grant → `401`, and the grant is consumed by the first attempt. A foreign `Origin` or cross-site `Sec-Fetch-Site` → `403`.
+
+The app must accept a return only for its own pending attempt: compare `state` with the value it generated, redeem with that attempt's verifier, and ignore unsolicited returns. This protects against login CSRF through a third-party link to `/api/auth/native/start`. Prefer a claimed `https` URI where the platform supports it. Any app on the device can register a private-use scheme, and PKCE alone binds the grant to the app that started the attempt.
+
+`GET /api/auth` additionally reports `"nativeOidc": true` when native sign-in is configured. Provider tokens are never stored, returned or passed to the app. Browser cookies are never copied into the app: the app receives its own session only through the grant + verifier exchange.
+
+A WebUI gateway in front of this API must forward `GET /api/auth/native/start` and the native callback `302` unchanged, including `Location`, `Set-Cookie` and `X-Hayate-Native-Return`, without converting them into an in-page redirect. It must also pass `POST /api/auth/native/token` through without its browser `Origin`/`X-Hayate-WebUI` requirement, while still refusing a foreign `Origin`, and return its `Set-Cookie`.
+
 ## Verification
 
 ```sh

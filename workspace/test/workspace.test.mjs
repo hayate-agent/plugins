@@ -90,7 +90,7 @@ test('concurrent identical retry after unknown delivery can invoke delivery agai
  const retry = service.submit('operator', chat.id, message, { classifyDelivery: true });
  unblock();
  await assert.rejects(first, error => error.code === 'SEND_OUTCOME_UNKNOWN');
- assert.deepEqual(await retry, { accepted: true, id: message.id });
+ assert.deepEqual(await retry, { accepted: true, id: message.id, deliveryStatus: 'accepted' });
  assert.equal(deliveries, 2, 'downstream must deduplicate identical IDs after an unknown result');
 });
 
@@ -112,7 +112,7 @@ test('workspace image upload preserves principal scope and durable host attachme
  const file = path.join(home, 'attachments', createHash('sha256').update(reference.sessionKey).digest('hex'), reference.sha256);
  assert.deepEqual(await readFile(file), png, 'host receives a real durable verified attachment, not a link');
  service.media.get = () => { throw Error('Ephemeral upload expired'); };
- assert.deepEqual(await service.submit('operator', chat.id, message), { accepted: true, id: message.id });
+ assert.deepEqual(await service.submit('operator', chat.id, message), { accepted: true, id: message.id, deliveryStatus: 'accepted' });
  assert.equal(received.length, 1, 'accepted retries never redeliver or require expired staging');
  await assert.rejects(service.submit('operator', chat.id, { ...message, attachments: [{ id: randomUUID() }] }), /identity conflict/);
  await assert.rejects(service.submit('operator', chat.id, { ...message, text: 'changed' }), /identity conflict/);

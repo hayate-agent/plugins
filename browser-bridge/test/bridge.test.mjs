@@ -293,7 +293,7 @@ test('activate registers service, tools and operator command via host plugin API
   await writeFile(path.join(home, 'browser-bridge.json'), JSON.stringify({ origin: 'https://agent.example:3211', publicOrigin: 'https://agent.example' }));
   const services = new Map(), tools = [], commands = [], stops = [];
   const plugin = (await import('../index.mjs')).default;
-  await plugin.activate({ version: 1, home, cwd: home, agent: 'test', services: { get: name => services.get(name) },
+  await plugin.activate({ version: 1, home, cwd: home, agent: 'test', foregroundWork: f => f(), services: { get: name => services.get(name) },
     registerService: (name, version, implementation) => services.set(name, { version, implementation }),
     registerTool: tool => tools.push(tool), registerCommand: command => commands.push(command), onStop: fn => stops.push(fn) });
   t.after(async () => { for (const stop of stops) await stop(); await rm(home, { recursive: true, force: true }); });
@@ -343,4 +343,9 @@ test('publicOrigin is display-only: validated, and Host check keeps using origin
   const bridge = new BrowserBridge({ ...base, origin: 'https://a.example:3211', publicOrigin: 'https://a.example/' });
   assert.equal(bridge.publicOrigin, 'https://a.example');
   assert.equal(bridge.origin, 'https://a.example:3211');
+});
+
+test('browser bridge declares the foreground-owned update admission contract', async () => {
+  const { default: plugin } = await import('../index.mjs');
+  assert.equal(plugin.updateAdmission, 'foreground-owned');
 });

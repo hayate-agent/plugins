@@ -462,3 +462,8 @@ test('stale-order sweep survives store failures and never throws', async t => {
   assert.equal(f.store.read().orders[0].status, 'queued');
   assert.deepEqual(await f.gateway.sweepStaleOrders(), ['x']);
 });
+
+test('MCP gateway declares the foreground-owned update admission contract', async () => {
+  const { default: plugin } = await import('../index.mjs');
+  assert.equal(plugin.updateAdmission, 'foreground-owned');
+});

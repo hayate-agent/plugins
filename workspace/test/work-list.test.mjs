@@ -127,6 +127,12 @@ test('dispatcher runs carry what each sub-task does and the whole plan travels o
     { id: 0, index: 0, role: 'simple', title: 'Read the core repo', state: 'done' },
     { id: 1, index: 1, role: 'high', title: 'Find the root cause', state: 'running' },
     { id: 2, index: 2, role: 'medium', title: 'Fix it', state: 'pending' }] }, 'invalid steps are dropped, text is clipped and sanitized');
+  // The worker of step 1 ends; the plan copy it carried still says running, the record settles it.
+  activity('turn-666666666666', 'completed', { id: 1, role: 'high', index: 1, of: 3, title: 'Find the root cause' }, { ...plan, completedEarlier: 4 });
+  await saved(workspace);
+  const settled = workspace.work('operator', stream.id).records.find(run => run.dispatchId === dispatchId && run.dispatchPlan).dispatchPlan;
+  assert.deepEqual(settled.steps.map(step => step.state), ['done', 'done', 'pending']);
+  assert.equal(settled.completedEarlier, 4, 'archived steps are counted');
   activity('turn-777777777777', 'running', { id: 1, role: 'simple', index: 1, of: 2, title: 'part B', parallel: true });
   assert.equal(workspace.work('operator', stream.id).records.find(run => run.id === 'run-turn-777777777777').parallel, true);
 });

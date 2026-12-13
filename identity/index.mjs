@@ -56,6 +56,8 @@ export default {
       methods: () => identity.methods(),
       oidcStart: (...args) => owned(() => identity.oidcStart(...args)),
       oidcComplete: (...args) => owned(() => identity.oidcComplete(...args)),
+      nativeOidc: () => identity.nativeOidc(),
+      nativeExchange: (...args) => owned(() => identity.nativeExchange(...args)),
     });
     api.onStop(async () => { identity.stop(); await Promise.allSettled([...pending]); await store.stop(); });
     api.registerService('identity', 1, service);

@@ -36,7 +36,7 @@ test('enabling the actual plugin ships a working local authorization server and 
   t.after(() => rm(home, { recursive: true, force: true }));
   await writeFile(path.join(home, 'mcp-gateway.json'), JSON.stringify(machineConfig(value)), { mode: 0o600 });
   let channel, service, command, shutdown;
-  await plugin.activate({ home, externalMcpToolGuard: 1, registerChannel: next => { channel = next; }, registerService: (_name, _version, impl) => { service = impl; },
+  await plugin.activate({ home, foregroundWork: f => f(), externalMcpToolGuard: 1, registerChannel: next => { channel = next; }, registerService: (_name, _version, impl) => { service = impl; },
     registerCommand: next => { command = next; }, onStop: fn => { shutdown = fn; } });
   const delivered = [];
   await channel.start(async message => { delivered.push(message); }, { mcpConversationSessions: 1, cancel: async () => 'queued' });
@@ -145,7 +145,7 @@ test('an older host never advertises unenforced settings or starts with saved to
   t.after(() => rm(home, { recursive: true, force: true }));
   await writeFile(path.join(home, 'mcp-gateway.json'), JSON.stringify(machineConfig(secret())), { mode: 0o600 });
   let service, command, shutdown;
-  const api = { home, registerChannel: () => {}, registerService: (_name, _version, impl) => { service = impl; },
+  const api = { home, foregroundWork: f => f(), registerChannel: () => {}, registerService: (_name, _version, impl) => { service = impl; },
     registerCommand: next => { command = next; }, onStop: fn => { shutdown = fn; } };
   await plugin.activate(api);
   assert.equal(service.setTools, undefined);

@@ -53,6 +53,37 @@ try {
    await assert.rejects(workspace.submit('operator', stream.id, { id: randomUUID(), text: '', attachments: [{ id: 'x' }] }), /Update the Hayate host/);
    assert.deepEqual(workspace.snapshot('operator').streams.find(value => value.id === stream.id).features, []);
   }
+  if (workspace.hostInputStatus) {
+    assert.equal(workspace.stream('operator', stream.id).messages.find(m => m.id === message.id).deliveryStatus, 'completed');
+    const session = runtime.sessions.get(`plugin:workspaces:${stream.id}`);
+    let release, started;
+    const active = new Promise(resolve => { started = resolve; });
+    release = session.hold(started);
+    const activeId = randomUUID(), steerId = randomUUID(), idleId = randomUUID();
+    const submit = (id, text, mode) => workspace.submit('operator', stream.id, { id, text, mode });
+    const status = id => workspace.stream('operator', stream.id).messages.find(m => m.id === id)?.deliveryStatus;
+    try {
+      await submit(activeId, 'Active work'); await active;
+      assert.equal((await submit(steerId, 'Steered work', 'steer')).deliveryStatus, 'steer-queued');
+      assert.equal((await submit(idleId, 'Fails when idle', 'idle')).deliveryStatus, 'idle-queued');
+      assert.equal(status(message.id), 'completed');
+      const answer = runtime.answer;
+      runtime.answer = (text, key) => { if (text.startsWith('Fails when idle')) throw Error('Controlled runtime failure'); return answer(text, key); };
+    } finally { release(); }
+    await harness.drained();
+    assert.equal(status(activeId), 'completed');
+    assert.equal(status(steerId), 'completed');
+    assert.equal(status(idleId), 'failed');
+    const stopped = randomUUID();
+    harness.paused = true;
+    await submit(stopped, 'Drop me without running', 'idle');
+    assert.equal(status(stopped), 'idle-queued');
+    await harness.stopConversation(`plugin:workspaces:${stream.id}`);
+    await harness.drained();
+    assert.equal(status(stopped), 'cancelled');
+    assert.equal(session.prompts.some(prompt => prompt.includes('Drop me without running')), false);
+    harness.resume();
+  }
   assert.equal(harness.acquireUpdateAdmission(1000).status, 'admitted');
   console.log('Headless workspace: real host service/channel registration, commands, context binding, durable reply, deduplication and admission passed without WebUI.');
 } finally { await harness.stop(1000); await host.stop(); await rm(home, { recursive: true, force: true }); }

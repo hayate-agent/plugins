@@ -83,13 +83,15 @@ export function formatPairing({ pairingId, code, expiresAt }, address) {
 
 export default {
   apiVersion: 1,
+  // Bridge operations reserve foreground work even when called outside host tools.
+  updateAdmission: 'foreground-owned',
   async activate(api) {
-    if (!api.services || !api.registerService) throw Error('Browser bridge requires the host service capability');
+    if (!api.services || !api.registerService || !api.foregroundWork) throw Error('Browser bridge requires host services and foreground-work admission');
     let config = {};
     try { config = JSON.parse(await readFile(path.join(api.home, 'browser-bridge.json'), 'utf8')); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
     const { WebSocketServer } = await import('../agent-link/vendor/websocket.mjs');
-    const bridge = new BrowserBridge({ home: api.home, origin: config.origin, publicOrigin: config.publicOrigin, WebSocketServer, commandTimeoutMs: config.commandTimeoutMs, pairingLifetimeMs: config.pairingLifetimeMs });
+    const bridge = new BrowserBridge({ home: api.home, origin: config.origin, publicOrigin: config.publicOrigin, WebSocketServer, commandTimeoutMs: config.commandTimeoutMs, pairingLifetimeMs: config.pairingLifetimeMs, foregroundWork: api.foregroundWork });
     await bridge.start(); api.onStop(() => bridge.stop());
     // Gateway contract consumed by dashboard-api (same pattern as agent-link-relay).
     api.registerService('browser-bridge', 1, {

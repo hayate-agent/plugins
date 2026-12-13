@@ -48,6 +48,8 @@ try {
   await harness.drained();
   const transcript = await (await fetch(channel.url + `/api/chats/${chat.id}`)).json();
   assert.equal(transcript.messages.filter(m => m.role === 'user').length, 1);
+  // Old reference Core may still use the dashboard without the input-status hook.
+  if (typeof Harness.prototype.inputStatusEntry === 'function') assert.equal(transcript.messages.find(m => m.id === message.id).deliveryStatus, 'completed');
   assert.equal(transcript.messages.filter(m => m.role === 'assistant').length, 1);
   assert.match(transcript.messages.find(m => m.role === 'assistant').text, /Test actual host routing/);
   assert.equal(runtime.sessions.get(`webui:${chat.id}`).prompts.length, 1);

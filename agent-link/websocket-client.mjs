@@ -3,21 +3,23 @@ import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { Store } from '../shared/store.mjs';
 import { HayateAdapter, canonicalOrigin } from './transport.mjs';
-import { workspaceRequest, CAPABILITIES } from './workspace-protocol.mjs';
+import { workspaceRequest, CAPABILITIES, teamsReviewVisible } from './workspace-protocol.mjs';
 import { WebSocket } from './vendor/websocket.mjs';
+import { agentInstanceId } from './instance-id.mjs';
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 
 /** Agent-originated connection. Reconnects the channel, never productive requests. */
 export class OutboundAgentLink {
   static validConfig(config) { return !(!Array.isArray(config?.capabilities) || config.capabilities.some(c => !CAPABILITIES.includes(c)) || !config.projects || typeof config.projects !== 'object' || Array.isArray(config.projects) || Object.values(config.projects).some(v => typeof v !== 'string')) && (config.relays === undefined || Array.isArray(config.relays) && config.relays.every(peer => peer && typeof peer.origin === 'string')); }
   #socket; #timer; #closing = false; #work = new Set(); #active = new Set(); #seen = new Set(); #stop; #delay; #connecting; #heartbeat; #blocked = false; #enrolling = false;
-  constructor({ home, agent, workspace, credentials, config, foregroundWork = work => work(), reconnectMinMs = 500, reconnectMaxMs = 30000, heartbeatTimeoutMs = 90000 }) {
+  constructor({ home, agent, workspace, credentials, connectWorkItems = () => undefined, config, foregroundWork = work => work(), reconnectMinMs = 500, reconnectMaxMs = 30000, heartbeatTimeoutMs = 90000 }) {
     if (typeof agent !== 'string' || !agent || !workspace || !credentials?.withSecret || !OutboundAgentLink.validConfig(config)) throw Error('Explicit outbound agent identity, services and local capability/project policy required');
     if (!Number.isSafeInteger(reconnectMinMs) || reconnectMinMs < 25 || !Number.isSafeInteger(reconnectMaxMs) || reconnectMaxMs < reconnectMinMs || reconnectMaxMs > 60000) throw Error('Invalid reconnect limits');
     if (!Number.isSafeInteger(heartbeatTimeoutMs) || heartbeatTimeoutMs < 100 || heartbeatTimeoutMs > 180000) throw Error('Invalid heartbeat deadline');
     this.heartbeatTimeoutMs = heartbeatTimeoutMs;
     this.agent = agent; this.workspace = workspace; this.credentials = credentials; this.config = config; this.foregroundWork = foregroundWork;
     this.minDelay = reconnectMinMs; this.maxDelay = reconnectMaxMs; this.#delay = reconnectMinMs;
+    this.home = home; this.connectWorkItems = connectWorkItems;
     this.store = new Store(path.join(home, 'agent-link-outbound/state.json'), { version: 1, connection: null });
     this.policy = new Map((config.relays ?? []).map(peer => [canonicalOrigin(peer.origin), peer]));
   }
@@ -40,14 +42,15 @@ export class OutboundAgentLink {
   }
   #policy(origin) { const policy = this.policy.get(origin); if (!policy && this.config.allowOperatorRelays !== true) throw Error('Relay is not in the operator allowlist'); return policy ?? {}; }
   #transport(origin) { const policy = this.#policy(origin); return new HayateAdapter([{ origin, ...(policy.caFile ? { caFile: policy.caFile } : {}) }]); }
-  async open() { await this.store.load(); if (this.store.read().connection && !this.store.read().connection.revoked && !this.store.read().connection.disconnectPending) this.#connect(); }
+  async open() { this.instanceId = await agentInstanceId(this.home); await this.store.load(); if (this.store.read().connection && !this.store.read().connection.revoked && !this.store.read().connection.disconnectPending) this.#connect(); }
   status() { const connection = this.store.read().connection; return connection ? { endpoint: connection.endpoint, id: connection.id, capabilities: connection.capabilities, connected: this.#socket?.readyState === 1, revoked: !!connection.revoked, activeRequests: this.#active.size } : { connected: false, configured: false }; }
   enroll(endpoint, code) { return this.#owned(async () => {
     if (this.#enrolling || this.store.read().connection) throw Error('An outbound connection is already configured or enrollment is in progress');
     this.#enrolling = true;
     try {
     const origin = canonicalOrigin(endpoint), transport = this.#transport(origin);
-    const paired = await transport.call(origin, '/api/agent-link/v1/enroll', { code, agent: this.agent, capabilities: this.config.capabilities });
+    this.instanceId ??= await agentInstanceId(this.home);
+    const paired = await transport.call(origin, '/api/agent-link/v1/enroll', { code, agent: this.agent, capabilities: this.config.capabilities, instanceId: this.instanceId });
     if (paired.protocol !== 1 || paired.endpoint !== origin || !UUID.test(paired.id) || !/^[A-Za-z0-9_-]{43}$/.test(paired.token) || !Array.isArray(paired.capabilities) || paired.capabilities.some(capability => !this.config.capabilities.includes(capability)) || !Number.isSafeInteger(paired.expiresAt) || paired.expiresAt <= Date.now()) throw Error('Invalid relay enrollment response');
     let credential;
     try {
@@ -89,8 +92,13 @@ export class OutboundAgentLink {
       const policy = this.#policy(connection.endpoint), ca = policy.caFile ? await readFile(policy.caFile) : undefined;
       await this.credentials.withSecret('operator', connection.credential, token => {
         if (this.#closing || this.#blocked || !this.#allowed(connection.endpoint)) return;
+        const features = [];
+        if (connection.capabilities.includes('messages') && this.config.capabilities.includes('messages')) {
+          if (typeof this.workspace.events?.subscribe === 'function') features.push('stream-delta-v1');
+          if (typeof this.connectWorkItems() === 'function') features.push('work-items-central-v1');
+        }
         const socket = new WebSocket(connection.endpoint.replace(/^https:/, 'wss:') + '/api/agent-link/v1/connect', 'hayate.agent-link.v1', {
-          headers: { Authorization: 'Bearer ' + token, 'X-Hayate-Agent-ID': connection.id, ...(typeof this.workspace.events?.subscribe === 'function' && connection.capabilities.includes('messages') && this.config.capabilities.includes('messages') ? { 'X-Hayate-Agent-Features': 'stream-delta-v1' } : {}) }, ca, handshakeTimeout: 10000,
+          headers: { Authorization: 'Bearer ' + token, 'X-Hayate-Agent-ID': connection.id, 'X-Hayate-Instance-ID': this.instanceId, ...(features.length ? { 'X-Hayate-Agent-Features': features.join(',') } : {}) }, ca, handshakeTimeout: 10000,
           maxPayload: 262144, perMessageDeflate: false, followRedirects: false,
         });
         this.#socket = socket;
@@ -110,7 +118,9 @@ export class OutboundAgentLink {
           // Same target-owned scope as `workspaceRequest`: only streams of shared projects.
           const allowed = new Set(Object.values(this.config.projects ?? {})); if (this.config.shareStandalone === true) allowed.add(null);
           try {
-            const projectId = this.workspace.stream('operator', envelope.session).projectId;
+            const stream = this.workspace.stream('operator', envelope.session);
+            if (!teamsReviewVisible(stream, { owner: 'operator', shareStandalone: this.config.shareStandalone })) return;
+            const { projectId } = stream;
             // Projects created through this operator's outbound dashboard are
             // shared too (same scope as workspaceRequest, not just static mappings).
             if (!allowed.has(projectId) && !this.workspace.snapshot('operator').projects.some(project => project.id === projectId && project.shared === true)) return;
@@ -141,7 +151,7 @@ export class OutboundAgentLink {
           this.#active.add(frame.id);
           void this.#owned(async () => {
             let response;
-            try { response = { type: 'response', id: frame.id, ok: true, result: await workspaceRequest(this.workspace, this.config, 'operator', frame.capability, frame.input) }; }
+            try { response = { type: 'response', id: frame.id, ok: true, result: await workspaceRequest(this.workspace, this.config, 'operator', frame.capability, frame.input, { workItemsConnect: this.connectWorkItems(), relay: { origin: connection.endpoint, caFile: policy.caFile } }) }; }
             catch (error) { response = { type: 'response', id: frame.id, ok: false, reason: error?.code === 'PRE_DELIVERY_REJECTED' ? (error.reason === MCP_ACTIVE_ORDER_REASON ? MCP_ACTIVE_ORDER_REASON : 'not-delivered') : error?.code === 'SEND_OUTCOME_UNKNOWN' ? 'send-unknown' : (({ 400: 'invalid', 403: 'forbidden', 404: 'not-found', 409: 'conflict', 413: 'too-large' })[error?.status] ?? 'unavailable') }; }
             const serialized = JSON.stringify(response);
             if (Buffer.byteLength(serialized) > 250000 || socket.bufferedAmount > 500000) { socket.close(1009, 'Response limit'); return; }

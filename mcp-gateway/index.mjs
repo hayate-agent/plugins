@@ -40,7 +40,10 @@ export async function importOperatorChatHistory(store, history) {
 
 export default {
   apiVersion: 1,
+  // Track HTTP, operator mutations and stale sweeps before they enter the host channel.
+  updateAdmission: 'foreground-owned',
   async activate(api) {
+    if (!api.foregroundWork) throw Error('MCP gateway requires host foreground-work admission');
     const config = await readPrivateJson(path.join(api.home, 'mcp-gateway.json'));
     const store = new Store(path.join(api.home, 'mcp-gateway/orders.json'), { version: 1, orders: [] }); await store.load();
     // Optional operator-prepared historical chat import. It changes presentation only: no admission,
@@ -56,7 +59,7 @@ export default {
       throw Error('MCP tool restrictions are saved, but this Core cannot enforce them. Upgrade Core before starting the gateway.');
     }
     const browserAccounts = await loadBrowserAccounts(path.join(api.home, 'mcp-gateway/browser-account.json'), config);
-    const gateway = new McpGateway({ config, store, access, browserAccounts,
+    const gateway = new McpGateway({ config, store, access, browserAccounts, foregroundWork: api.foregroundWork,
       workspace: () => { const service = api.services?.get('workspaces'); return service?.version === 1 ? service.implementation : undefined; },
       project: order => {
         const service = api.services?.get('workspaces');

@@ -20,6 +20,7 @@ export default {
     workspace.imageUploads = api.channelAttachments === 1;
     if (config.agentOsTasks === true) workspace.agentOsTasks = agentOsTasks({ url: process.env.AGENTOS_URL, credentialFile: process.env.AGENTOS_AGENT_CREDENTIAL_FILE });
     workspace.deliveryModes = api.channelDeliveryModes === 1;
+    workspace.hostInputStatus = api.channelInputStatus === 1;
     // Tools for generated dashboards (MCP servers of this agent); absent on a Core that does not offer them.
     // On for every agent by default; workspace.json "dashboardTools": "read" | "off" narrows it (see dashboard-tools-setting.mjs).
     const dashboard = dashboardToolsSetting(config, api.mcpTools);
@@ -50,6 +51,18 @@ export default {
     await workspace.open();
     api.onStop(() => workspace.stop());
     api.registerService('workspaces', 1, workspace);
+    // In-process integration only, never a browser or AgentLink action.
+    api.registerService('workspace-teams-review', 1, {
+      prepare: workspace.prepareTeamsThread.bind(workspace),
+      receive: workspace.receiveTeamsMessage.bind(workspace),
+    });
+    api.registerService('workspace-teams-task-status', 1, {
+      choices: workspace.teamsTaskChoices.bind(workspace),
+      accept: workspace.acceptTeamsTask.bind(workspace),
+      report: workspace.reportTeamsTask.bind(workspace),
+      reactionJobs: workspace.teamsReactionJobs.bind(workspace),
+      reactionReceipt: workspace.teamsReactionReceipt.bind(workspace),
+    });
     api.registerChannel(workspace.channel);
     api.registerCommand({ name: 'workspace', admin: true,
       help: 'Headless projects: list | browse <path> | project <JSON> | stream <JSON> | send <JSON> | read <id> | update <JSON> | convert <id>',

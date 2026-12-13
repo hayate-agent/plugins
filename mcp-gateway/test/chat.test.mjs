@@ -42,7 +42,7 @@ test('mapped client lists, reads and sends in the same persisted chat; accepted 
   const listed = await f.call('codex-cli', 'hayate_chat_list', {});
   assert.deepEqual(listed.streams.map(s => s.id), [f.chat.id]);
   const sent = await f.call('codex-cli', 'hayate_chat_send', { streamId: f.chat.id, id: uuid(1), text: 'hello from MCP' });
-  assert.deepEqual(sent, { accepted: true, id: uuid(1) });
+  assert.deepEqual(sent, { accepted: true, id: uuid(1), deliveryStatus: 'accepted' });
   assert.equal(f.received.length, 1);
   assert.match(f.received[0].text, /hello from MCP/);
   assert.equal(f.received[0].session, f.chat.id);
@@ -61,7 +61,7 @@ test('mapped client lists, reads and sends in the same persisted chat; accepted 
 test('same message id is not delivered twice; identity conflict and uncertain delivery are classified', async t => {
   const f = await fixture(t);
   await f.call('codex-cli', 'hayate_chat_send', { streamId: f.chat.id, id: uuid(2), text: 'once' });
-  assert.deepEqual(await f.call('codex-cli', 'hayate_chat_send', { streamId: f.chat.id, id: uuid(2), text: 'once' }), { accepted: true, id: uuid(2) });
+  assert.deepEqual(await f.call('codex-cli', 'hayate_chat_send', { streamId: f.chat.id, id: uuid(2), text: 'once' }), { accepted: true, id: uuid(2), deliveryStatus: 'accepted' });
   assert.equal(f.received.length, 1);
   assert.match((await f.call('codex-cli', 'hayate_chat_send', { streamId: f.chat.id, id: uuid(2), text: 'different' })).error, /MESSAGE_IDENTITY_CONFLICT/);
   f.fail(Error('socket reset'));

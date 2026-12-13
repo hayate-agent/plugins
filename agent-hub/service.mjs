@@ -1,6 +1,7 @@
 import { randomBytes, createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
 import { Store } from '../shared/store.mjs';
+import { validInstanceId } from '../agent-link/instance-id.mjs';
 const hash = value => createHash('sha256').update(value).digest('hex');
 const color = value => value === undefined || typeof value === 'string' && /^#[a-f0-9]{6}$/i.test(value);
 const label = value => typeof value === 'string' && !!value.trim() && value.length <= 160;
@@ -72,9 +73,21 @@ export class AgentHub {
       if (!paired || typeof paired.token !== 'string' || !paired.token || !Array.isArray(paired.capabilities) || paired.capabilities.some(c => !['projects', 'streams', 'messages', 'activity'].includes(c)) || !label(paired.agent)) throw Error('Invalid adapter pairing response');
       const id = randomUUID();
       credential = await this.credentials.put(owner, { kind: 'peer', label: `Agent ${name.trim()}`, value: paired.token });
+      const instanceId = validInstanceId(paired.instanceId) ? paired.instanceId : undefined;
+      if (instanceId) {
+        // Refresh legacy registrations using their own authenticated transport before
+        // deciding; names, endpoint aliases and target-reported display names are not identity.
+        const legacy = this.list(owner).filter(a => !a.instanceId && !a.authorizationRevoked);
+        await Promise.all(legacy.map(a => this.#recordIdentity(owner, a.id).catch(() => {})));
+      }
       const agent = { id, owner, adapter: adapterId, endpoint: endpointURL(paired.endpoint ?? endpoint), name: name.trim(), color: selectedColor,
-        remoteAgent: paired.agent, capabilities: [...new Set(paired.capabilities)], credential: credential.id, createdAt: Date.now() };
-      await this.store.change(data => { data.agents.push(agent); });
+        remoteAgent: paired.agent, capabilities: [...new Set(paired.capabilities)], credential: credential.id, createdAt: Date.now(), ...(instanceId ? { instanceId } : {}) };
+      await this.store.change(data => {
+        if (data.agents.some(existing => existing.owner === owner && (instanceId && existing.instanceId === instanceId || existing.adapter === adapterId && endpointURL(existing.endpoint) === agent.endpoint))) {
+          throw Object.assign(Error('This agent is already registered. Keep the existing connection.'), { status: 409 });
+        }
+        data.agents.push(agent);
+      });
       return this.list(owner).find(a => a.id === id);
     } catch (error) {
       let revoked = !paired?.token;
@@ -109,9 +122,21 @@ export class AgentHub {
       });
     });
   }
+  async #recordIdentity(owner, id) {
+    const agent = this.store.read().agents.find(a => a.owner === owner && a.id === id);
+    const adapter = this.#adapters.get(agent?.adapter);
+    if (!agent || agent.instanceId || agent.authorizationRevoked || this.#removing.has(id) || !adapter?.identify || !agent.capabilities.length) return;
+    const identity = await this.credentials.withSecret(owner, agent.credential, token => adapter.identify({ endpoint: agent.endpoint, token, capability: agent.capabilities[0], signal: AbortSignal.timeout(3000) }));
+    if (!validInstanceId(identity?.instanceId)) return;
+    await this.store.change(data => {
+      const current = data.agents.find(a => a.owner === owner && a.id === id && a.credential === agent.credential);
+      if (current && !current.instanceId && !this.#removing.has(id)) current.instanceId = identity.instanceId;
+    });
+  }
   check(owner, id) { return this.#owned(async () => {
     const agent = this.list(owner).find(agent => agent.id === id); if (!agent) throw Error('Agent not found');
     const capability = ['activity', 'streams', 'projects'].find(value => agent.capabilities.includes(value));
+    await this.#recordIdentity(owner, id).catch(() => {});
     let status = capability ? 'unavailable' : 'unsupported';
     if (capability) {
       try { const response = await this.request(owner, id, capability, { action: 'list' }, AbortSignal.timeout(10000));
@@ -120,7 +145,11 @@ export class AgentHub {
       } catch { /* Never project transport diagnostics or secret-bearing errors. */ }
     }
     const result = { status, checkedAt: Date.now(), capability: capability ?? null };
-    await this.store.change(data => { const current = data.agents.find(a => a.owner === owner && a.id === id); if (current && !this.#removing.has(id)) current.connection = result; });
+    await this.store.change(data => {
+      const current = data.agents.find(a => a.owner === owner && a.id === id);
+      if (!current || this.#removing.has(id)) return;
+      current.connection = result;
+    });
     return result;
   }); }
   remove(owner, id) { return this.#owned(() => this.#remove(owner, id)); }

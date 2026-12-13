@@ -15,6 +15,12 @@ vendored `ws` server, and `dashboard-api` with native TLS for the routes below.
 - `api.registerTool(...)` – tools receive the host `sessionKey`; it is the task
   binding. Task IDs from model input are never accepted as authority.
 - `api.registerCommand({ name: 'browser', admin: true })` – operator pairing.
+- `api.foregroundWork` – pairing mutations, ticket/connection admission, receipt
+  reconciliation and browser commands reserve host work until they settle. An
+  idle socket is not work. During update admission, new work returns 503
+  (or a WebSocket retry close); results for already admitted commands are still
+  processed. `api.onStop` closes sockets and drains receipt writes before closing
+  the store. A disconnected command after dispatch stays `unknown`, not retried.
 - `api.onStop`, `api.home`.
 
 ## Routes (delegated by dashboard-api, HTTPS only)

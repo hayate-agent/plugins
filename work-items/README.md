@@ -35,6 +35,17 @@ Planner polls using `/me/planner/tasks`. A first complete snapshot sets a per-co
 
 For user-visible notifications, configure ordinary Hayate cron delivery for the selected destination (including a Teams route if configured). Call the event tool from the cron, use its retained source checkpoint as the cursor only after processing all events through it, and emit `NO_REPLY` on an empty page. Include event IDs for reconciliation and treat target delivery as a separate outcome from event creation. Do not configure actionable follow-ups for this reporting cron. Core exposes no direct outbound message transport on PluginAPI; this package does not configure or send a notification itself. Delivery semantics, including interruption and replay, belong to the configured cron/gateway, not to the assignment ledger.
 
+## Central Work Items of a Hayate WebUI
+
+A WebUI's central Work Items reach the agent as the MCP server `work-items-webui-<16 hex>`, which the WebUI install step writes with this agent's own grant. When the host provides `api.mcpTools`, this plugin finds every such server and registers it as a native connection with the WebUI's id `webui-<16 hex>` (provider `webui`, `central.mjs`). References are the WebUI's own, so one task has the same `ref` on both sides, and two WebUIs never share a connection.
+
+The connection takes part in the normal backend lifecycle without a browser:
+
+- The assignment poll diffs `list_my_assignments`: the caller `account` reported by the WebUI's `describe_capabilities`, and its open tasks.
+- Due dispatch applies the same author groups. The WebUI author keys are `operator` and `agent:<id>`, for example `webui-<hex>:operator`; unknown authors stay `ignore`.
+
+Access is decided by the WebUI's project ACL, through the agent's grant. Discovery is refreshed at most every ten minutes, and before polls and dispatch. A failed discovery keeps the registered connections; a removed server is unregistered. Set `"central": false` in `work-items.json` to turn it off.
+
 ## Extend without changing the toolset
 
 Install a new Hayate plugin after Work Items. Use `api.services.get('work-items')`, require `version === 1`, then call `implementation.registerConnection({ id, provider, label, adapter })`. Register the returned unregistration callback with `api.onStop`. IDs match `^[\\w-]{1,80}$` and are stable per agent. Public operation names, shapes and runtime validation are in `contract.mjs`. Adapters receive the same input but with native `task`, `project`, `assignee` and `assignees` IDs and a host abort signal. Return normalized rows with native IDs (`{id,title,...}` for tasks and projects, `{id,name}` for users). Omit unsupported operations; `list_projects` returns `[]` for an adapter without that concept. `describe` can publish scope-specific unavailable reasons and typed extra fields/actions. `invoke_provider_action` receives only a registered action ID and validated arguments; it returns `{ task?, result? }`. The schema subset is the one implemented in `validate` (not arbitrary JSON Schema). Optional `list_my_assignments` enables assignment polling and returns `{account,tasks}`; throw if the snapshot is incomplete.

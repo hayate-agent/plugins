@@ -36,6 +36,15 @@ to this Hayate agent and **poll status and results**. The agent never calls them
   orders as normal operator-owned chats in the sidebar. Legacy orders recorded against a rule without a
   verifiable owner stay available to the operator, not to an arbitrary new principal.
 
+## Native host updates
+
+The Hayate plugin requires host `foregroundWork` admission. In-progress HTTP
+requests (including OAuth), operator mutations and stale-order sweeps reserve
+work until settlement. During an update lease, new requests return HTTP 503
+before making changes; sweeps defer. Already accepted turns still settle
+through the host channel. Shutdown closes ingress and waits for entered work
+before closing the stores. No order or receipt is reset to obtain admission.
+
 ## Follow up in the same MCP chat
 
 Save `conversationId` from a submit, get or list response. It is the initial order ID

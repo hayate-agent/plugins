@@ -17,9 +17,24 @@ export async function passwordRecord(password) {
 // Idle lifetime, renewed on every real interaction: an operator who leaves the dashboard open and comes back
 // later must not have to sign in again. One hour was far too short for that.
 export const DEFAULT_SESSION_LIFETIME_MS = 30 * 86400000;
+/** Lifetime of the single-use return grant a native app redeems after the system-browser sign-in. */
+export const NATIVE_GRANT_LIFETIME_MS = 60000;
+const PKCE_CHALLENGE = /^[A-Za-z0-9_-]{43}$/;
+const APP_STATE = /^[\x21-\x7e]{8,512}$/;
+/** Exact app return URIs (RFC 8252): a claimed https URI, a fixed loopback http URI, or a private-use
+ * reverse-domain scheme. No query, fragment or credentials; matching is exact string equality. */
+export function validNativeRedirect(value) {
+  if (typeof value !== 'string' || value.length > 512) return false;
+  let url; try { url = new URL(value); } catch { return false; }
+  if (url.username || url.password || url.search || url.hash || value.includes('#') || value.includes('?')) return false;
+  if (url.protocol === 'https:') return !!url.hostname;
+  if (url.protocol === 'http:') return ['127.0.0.1', '[::1]'].includes(url.hostname) && !!url.port;
+  // Private-use scheme: reverse domain name with at least one dot (RFC 8252 7.1); never a web or script scheme.
+  return /^[a-z][a-z0-9+-]*(\.[a-z0-9+-]+)+:$/.test(url.protocol);
+}
 export const MAX_SESSION_LIFETIME_MS = 90 * 86400000;
 export class Identity {
-  #oidc; #provider; #pending = new Map(); #fetch; #secrets;
+  #oidc; #provider; #pending = new Map(); #grants = new Map(); #fetch; #secrets;
   #sessions = new Map(); #limits = new Map(); #inflight = 0; #closed = false; #changes = Promise.resolve(); #sessionChanges = Promise.resolve(); #persist; #persistSessions;
   constructor({ username, password, sessionLifetimeMs = DEFAULT_SESSION_LIFETIME_MS, now = Date.now, persist, sessions = [], persistSessions, oidc, fetch: fetcher = globalThis.fetch, secrets }) {
     // A password account is optional once an OpenID Connect provider is configured.
@@ -31,12 +46,16 @@ export class Identity {
           Object.entries(oidc.operators).some(([key, value]) => !['subjects', 'emails', 'groups'].includes(key) || !Array.isArray(value) || value.some(item => typeof item !== 'string' || !item)) ||
           (oidc.scopes !== undefined && (!Array.isArray(oidc.scopes) || oidc.scopes.some(v => typeof v !== 'string' || !/^[\x21\x23-\x5b\x5d-\x7e]{1,100}$/.test(v)))))
         throw Error('Invalid OIDC configuration: issuer, clientId and operators (subjects, emails, groups lists) are required');
+      // Native app sign-in is opt-in: only these exact app return URIs can receive a return grant.
+      if (oidc.nativeRedirectUris !== undefined && (!Array.isArray(oidc.nativeRedirectUris) || oidc.nativeRedirectUris.length > 20 || !oidc.nativeRedirectUris.every(validNativeRedirect)))
+        throw Error('Invalid OIDC configuration: nativeRedirectUris must list up to 20 exact https, loopback http or reverse-domain app URIs without query or fragment');
       // Behind a separate WebUI frontend the callback runs on the frontend's public origin: configure it explicitly.
       if (oidc.redirectUri !== undefined) {
         let url; try { url = new URL(oidc.redirectUri); } catch { url = undefined; }
         if (!url || url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || url.pathname !== '/api/auth/oidc/callback') throw Error('Invalid OIDC configuration: redirectUri must be https://<WebUI origin>/api/auth/oidc/callback');
       }
       this.#oidc = { issuer: oidc.issuer, clientId: oidc.clientId, clientSecret: oidc.clientSecret, operators: structuredClone(oidc.operators), redirectUri: oidc.redirectUri,
+        nativeRedirectUris: [...new Set(oidc.nativeRedirectUris ?? [])],
         scopes: oidc.scopes ? [...new Set(['openid', ...oidc.scopes])].slice(0, 20) : ['openid', 'email', 'profile'] };
       this.#provider = new OidcProvider({ issuer: oidc.issuer, fetch: fetcher, now });
       this.#fetch = fetcher;
@@ -67,6 +86,14 @@ export class Identity {
     this.#sessionChanges = work.catch(() => {}); return work;
   }
   methods() { return [...(this.password ? ['password'] : []), ...(this.#oidc ? ['oidc'] : [])]; }
+  /** Native app sign-in through the system browser is available only with configured app return URIs. */
+  nativeOidc() { return !!this.#oidc?.nativeRedirectUris.length; }
+  #issueSession(sessions, audience) {
+    if (sessions.size >= 256) throw deny(429);
+    const token = randomBytes(32).toString('base64url'); const expiresAt = this.now() + this.lifetime;
+    sessions.set(digest(token), { principal: 'operator', audience, expiresAt });
+    return { token, expiresAt, principal: 'operator' };
+  }
   async login(username, password, { audience, client }) {
     if (this.#closed) throw deny(503);
     if (!this.password) throw deny();
@@ -86,10 +113,7 @@ export class Identity {
       // Rate-limit successful logins too: a known password is not a resource quota bypass.
       return await this.#changeSessions(sessions => {
         if (accountPassword !== this.password || username !== this.username) throw deny();
-        if (sessions.size >= 256) throw deny(429);
-        const token = randomBytes(32).toString('base64url'); const expiresAt = this.now() + this.lifetime;
-        sessions.set(digest(token), { principal: 'operator', audience, expiresAt });
-        return { token, expiresAt, principal: 'operator' };
+        return this.#issueSession(sessions, audience);
       });
     } finally { this.#inflight--; }
   }
@@ -142,18 +166,29 @@ export class Identity {
     });
   }
   /** OpenID Connect authorization code flow with PKCE, state, nonce and a browser binding.
-   * Returns the provider URL and a binding value the transport stores in a short-lived cookie. */
-  async oidcStart({ audience, redirectUri }) {
+   * Returns the provider URL and a binding value the transport stores in a short-lived cookie.
+   * `native` ({ redirectUri, codeChallenge, codeChallengeMethod, state }) starts a native app sign-in in the
+   * system browser: the provider still returns to the configured backend callback, which then hands the app a
+   * single-use return grant bound to the app's own S256 PKCE challenge instead of a browser session. */
+  async oidcStart({ audience, redirectUri, native }) {
     if (this.#closed) throw deny(503);
     redirectUri = this.#oidc?.redirectUri ?? redirectUri;
     if (!this.#oidc || typeof audience !== 'string' || !audience.startsWith('https://') || typeof redirectUri !== 'string' || !this.#oidc.redirectUri && !redirectUri.startsWith(audience + '/')) throw deny();
+    if (native !== undefined) {
+      if (!this.nativeOidc()) throw Object.assign(Error('Native sign-in is not enabled'), { status: 404 });
+      // Exact string match against configuration: no prefix, wildcard or normalisation.
+      if (!native || typeof native !== 'object' || !this.#oidc.nativeRedirectUris.includes(native.redirectUri) || native.codeChallengeMethod !== 'S256' ||
+          typeof native.codeChallenge !== 'string' || !PKCE_CHALLENGE.test(native.codeChallenge) || typeof native.state !== 'string' || !APP_STATE.test(native.state))
+        throw Object.assign(Error('Invalid native sign-in request'), { status: 400 });
+      native = { redirectUri: native.redirectUri, codeChallenge: native.codeChallenge, state: native.state };
+    }
     const now = this.now();
     for (const [key, value] of this.#pending) if (value.expiresAt <= now) this.#pending.delete(key);
     if (this.#pending.size >= 256) throw deny(429);
     const { authorization_endpoint: endpoint } = await this.#provider.discovery();
     if (typeof endpoint !== 'string') throw Error('OIDC provider has no authorization endpoint');
     const state = randomToken(), nonce = randomToken(), verifier = randomToken(), binding = randomToken();
-    this.#pending.set(state, { nonce, verifier, audience, redirectUri, binding: digest(binding), expiresAt: now + 600000 });
+    this.#pending.set(state, { nonce, verifier, audience, redirectUri, binding: digest(binding), expiresAt: now + 600000, ...(native ? { native } : {}) });
     const url = new URL(endpoint);
     for (const [key, value] of Object.entries({ response_type: 'code', client_id: this.#oidc.clientId, redirect_uri: redirectUri, scope: this.#oidc.scopes.join(' '),
       state, nonce, code_challenge: pkceChallenge(verifier), code_challenge_method: 'S256' })) url.searchParams.set(key, value);
@@ -165,8 +200,19 @@ export class Identity {
     const pending = typeof state === 'string' ? this.#pending.get(state) : undefined;
     // One attempt per state: a replayed or foreign callback finds nothing.
     if (pending) this.#pending.delete(state);
+    void client;
     if (!this.#oidc || !pending || pending.expiresAt <= this.now() || pending.audience !== audience || pending.redirectUri !== redirectUri ||
-        typeof binding !== 'string' || digest(binding) !== pending.binding || typeof code !== 'string' || !code || code.length > 4096) throw deny();
+        typeof binding !== 'string' || digest(binding) !== pending.binding) throw deny();
+    // From here on this browser provably started the attempt: a native attempt's failure goes back to the app.
+    const native = pending.native;
+    try { return await this.#completeOidc({ pending, code, redirectUri, audience }); }
+    catch (error) {
+      if (!native) throw error;
+      throw Object.assign(deny([403, 429, 503].includes(error.status) ? error.status : 401), { nativeReturn: { redirectUri: native.redirectUri, state: native.state } });
+    }
+  }
+  async #completeOidc({ pending, code, redirectUri, audience }) {
+    if (typeof code !== 'string' || !code || code.length > 4096) throw deny();
     const { token_endpoint: endpoint } = await this.#provider.discovery();
     const form = new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: redirectUri, client_id: this.#oidc.clientId, code_verifier: pending.verifier });
     const headers = { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' };
@@ -179,13 +225,31 @@ export class Identity {
     const claims = await this.#provider.verify(tokens?.id_token, { audience: this.#oidc.clientId });
     if (claims.nonce !== pending.nonce || Array.isArray(claims.aud) && claims.aud.length > 1 && claims.azp !== this.#oidc.clientId) throw deny();
     if (!matchesPrincipal(claims, this.#oidc.operators)) throw deny(403);
-    void client;
-    return this.#changeSessions(sessions => {
-      if (sessions.size >= 256) throw deny(429);
-      const token = randomBytes(32).toString('base64url'); const expiresAt = this.now() + this.lifetime;
-      sessions.set(digest(token), { principal: 'operator', audience, expiresAt });
-      return { token, expiresAt, principal: 'operator' };
-    });
+    if (pending.native) {
+      // No browser session for a native attempt: only an opaque, short-lived, single-use grant that is
+      // useless without the app's PKCE verifier. Provider tokens never leave this method.
+      if (this.#closed) throw deny(503);
+      const now = this.now();
+      for (const [key, value] of this.#grants) if (value.expiresAt <= now) this.#grants.delete(key);
+      if (this.#grants.size >= 256) throw deny(429);
+      const grant = randomToken();
+      this.#grants.set(digest(grant), { audience, redirectUri: pending.native.redirectUri, codeChallenge: pending.native.codeChallenge, expiresAt: now + NATIVE_GRANT_LIFETIME_MS });
+      return { native: { redirectUri: pending.native.redirectUri, code: grant, state: pending.native.state } };
+    }
+    return this.#changeSessions(sessions => this.#issueSession(sessions, audience));
   }
-  stop() { this.#closed = true; this.#sessions.clear(); this.#limits.clear(); this.#pending.clear(); }
+  /** Redeems a native return grant (single use, even when it fails) with the app's PKCE verifier for a
+   * normal audience-bound operator session, exactly like a password or browser SSO sign-in. */
+  async nativeExchange({ audience, code, codeVerifier, redirectUri }) {
+    if (this.#closed) throw deny(503);
+    const key = typeof code === 'string' && /^[A-Za-z0-9_-]{43}$/.test(code) ? digest(code) : undefined;
+    const grant = key ? this.#grants.get(key) : undefined;
+    if (grant) this.#grants.delete(key);
+    // RFC 7636: verifier of 43–128 unreserved characters; the challenge is compared in constant time.
+    if (!this.nativeOidc() || !grant || grant.expiresAt <= this.now() || grant.audience !== audience || grant.redirectUri !== redirectUri ||
+        typeof codeVerifier !== 'string' || !/^[A-Za-z0-9._~-]{43,128}$/.test(codeVerifier) ||
+        !timingSafeEqual(Buffer.from(pkceChallenge(codeVerifier)), Buffer.from(grant.codeChallenge))) throw deny();
+    return this.#changeSessions(sessions => this.#issueSession(sessions, audience));
+  }
+  stop() { this.#closed = true; this.#sessions.clear(); this.#limits.clear(); this.#pending.clear(); this.#grants.clear(); }
 }

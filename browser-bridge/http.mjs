@@ -29,13 +29,14 @@ export async function handleDeviceRequest(bridge, req, res) {
     }
     const address = req.socket?.remoteAddress ?? 'unknown';
     const url = new URL(req.url, 'https://bridge.invalid');
-    if (req.method === 'POST' && url.pathname === PREFIX + 'pairings/claim') return send(200, await bridge.claim(await body(req), address));
+    if (req.method === 'POST' && url.pathname === PREFIX + 'pairings/claim') return send(200, await bridge.claimFrom(() => body(req), address));
     if (req.method === 'POST' && url.pathname === PREFIX + 'tickets') {
       const auth = String(req.headers.authorization ?? '');
-      return send(200, bridge.ticket(auth.startsWith('Bearer ') ? auth.slice(7) : '', address));
+      return send(200, await bridge.ticket(auth.startsWith('Bearer ') ? auth.slice(7) : '', address));
     }
     throw new BridgeError('NOT_FOUND', 'Not found', 404);
   } catch (error) {
+    if (!req.complete) res.setHeader('Connection', 'close');
     send(error.status ?? 500, { error: error instanceof BridgeError ? error.message : 'Browser bridge request failed', code: error.code ?? 'ERROR' });
   }
 }

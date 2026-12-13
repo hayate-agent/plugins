@@ -47,6 +47,7 @@ export class HayateAdapter {
     if (result.protocol !== 1 || result.endpoint !== canonicalOrigin(endpoint) || typeof result.agent !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(result.token) || !Array.isArray(result.capabilities) || result.capabilities.some(c => !['projects', 'streams', 'messages', 'activity'].includes(c))) throw Error('Incompatible peer protocol or identity');
     return result;
   }
+  identify({ endpoint, token, capability, signal }) { return this.request({ endpoint, token, capability, input: { action: 'agent-link-identity' }, signal }); }
   request({ endpoint, token, capability, input, signal }) { return this.call(endpoint, '/v1/request', { capability, input }, token, signal); }
   revoke({ endpoint, token }) { return this.call(endpoint, '/v1/revoke', {}, token); }
 }
