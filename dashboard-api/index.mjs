@@ -399,7 +399,7 @@ export class WebUIChannel {
     // OpenID Connect (Keycloak or any standard provider): top-level browser navigation, so GET.
     // The state is single-use and bound to this browser by a short-lived __Host- cookie.
     if (req.method === 'GET' && url.pathname === '/api/auth/oidc/start' && typeof identity?.oidcStart === 'function') {
-      const { url: target, binding } = await identity.oidcStart({ audience: this.#origin, redirectUri: this.#origin + '/api/auth/oidc/callback' });
+      const { url: target, binding } = await identity.oidcStart({ audience: this.#origin, redirectUri: this.#origin + '/api/auth/oidc/callback', previousToken: sessionToken(req) });
       res.setHeader('Set-Cookie', oidcCookie(binding, 600000));
       res.writeHead(302, { Location: target }); res.end(); return;
     }
@@ -425,7 +425,7 @@ export class WebUIChannel {
     }
     if (req.method === 'POST' && url.pathname === '/api/auth/login' && identity) {
       const input = await this.#body(req);
-      const session = await identity.login(input.username, input.password, { audience: this.#origin, client: req.socket.remoteAddress });
+      const session = await identity.login(input.username, input.password, { audience: this.#origin, client: req.socket.remoteAddress, previousToken: sessionToken(req) });
       res.setHeader('Set-Cookie', cookie(session.token, session.expiresAt - Date.now()));
       this.#json(res, 200, { authenticated: true }); return;
     }

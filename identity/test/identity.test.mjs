@@ -69,6 +69,30 @@ test('hash-only sessions survive restart; explicit renewal extends idle expiry, 
   await assert.rejects(identity.renew(session.token, context.audience), { status: 401 });
 });
 
+test('parallel re-logins can replace a proved token only once, without affecting other sessions', async () => {
+  let saved = [], fail = false;
+  const identity = new Identity({ username: 'admin', password: record, persistSessions: async rows => {
+    if (fail) throw Error('Storage unavailable');
+    saved = structuredClone(rows);
+  } });
+  const context = { audience: 'https://agent.example', client: 'fixture' };
+  const first = await identity.login('admin', password, context);
+  const other = await identity.login('admin', password, context);
+  const reLogin = { ...context, previousToken: first.token };
+  fail = true;
+  await assert.rejects(identity.login('admin', password, reLogin), /Storage unavailable/);
+  assert.ok(identity.authenticate(first.token, context.audience));
+  fail = false;
+  const results = await Promise.allSettled([identity.login('admin', password, reLogin), identity.login('admin', password, reLogin)]);
+  const [success] = results.filter(r => r.status === 'fulfilled');
+  assert.deepEqual(results.map(r => r.status).sort(), ['fulfilled', 'rejected']);
+  assert.equal(results.find(r => r.status === 'rejected').reason.status, 401);
+  assert.equal(saved.length, 2);
+  assert.equal(identity.authenticate(first.token, context.audience), null);
+  assert.ok(identity.authenticate(other.token, context.audience));
+  assert.ok(identity.authenticate(success.value.token, context.audience));
+});
+
 test('failed renewal and logout do not commit unpersisted session changes; retry survives restart', async () => {
   let now = 1000, saved = [], fail = false;
   const options = { username: 'admin', password: record, now: () => now, sessionLifetimeMs: 1000,

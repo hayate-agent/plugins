@@ -90,8 +90,12 @@ Do not put a public HTTP-terminating proxy in front of legacy loopback mode.
   can still expire during use.
 - Session hashes and expiries persist in private `<home>/identity/account.json`
   and survive regular backend restarts. Existing memory-only sessions need one
-  new login after upgrading. Logout durably revokes the token before expiring the
-  cookie and clearing this application's pending browser drafts.
+  new login after upgrading. There is no fixed count limit on valid sessions.
+  A successful browser re-login replaces only the previous session proved by
+  that browser. Losing a cookie cannot revoke its server-side token; expired
+  records are removed at startup, on session writes, and by hourly maintenance.
+  Logout durably revokes the token before expiring the cookie and clearing this
+  application's pending browser drafts.
 - Revocation/expiry prevents further SSE data immediately at projection time and
   closes idle streams within the two-second server maintenance interval. HTTP
   mutation body parsing rechecks authentication after upload. The UI locks when
