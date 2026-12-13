@@ -8,6 +8,7 @@ import { defaults, readUI, loadModules, activateSettingsTool } from './ui.mjs';
 import { WorkspaceHTTP } from './workspace-http.mjs';
 import { applyMessageStatus } from '../workspace/message-status.mjs';
 import { Preferences } from './preferences.mjs';
+import { dashboardRuntimeVersions } from './runtime-versions.mjs';
 import { WorkItemsMachine, MACHINE_PREFIX, GRANTS_PATH } from './work-items-machine.mjs';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -72,6 +73,7 @@ export class WebUIChannel {
   #notifyTimer;
   #workspace;
   #preferences;
+  #versions;
   #machine;
   #legacyCleanup;
   #services;
@@ -88,6 +90,7 @@ export class WebUIChannel {
     this.agent = agent;
     this.file = path.join(home, 'webui', 'conversations.json');
     this.#preferences = new Preferences(path.join(home, 'webui', 'preferences.json'));
+    this.#versions = dashboardRuntimeVersions(home);
     // Per-WebUI Work Items machine grants (roster, first setup, assignment delivery only).
     this.#machine = new WorkItemsMachine({ file: path.join(home, 'webui', 'work-items-machine-grants.json'), hub: () => {
       const hub = this.#services?.get('agent-hub'); return hub?.version === 1 ? hub.implementation : undefined;
@@ -296,6 +299,8 @@ export class WebUIChannel {
     }
     this.#server = server;
     this.#origin = this.#access.origin ?? `http://127.0.0.1:${server.address().port}`;
+    // A native Hayate gateway is part of the agent's loaded overlay, not a second installation.
+    if (!this.#localAgent) await this.#versions.activate().catch(() => console.error('[versions] dashboard gateway metadata unavailable'));
     if (key) process.send({ type: 'hayate-desktop', origin: this.#origin, key });
     this.#timer = setInterval(() => {
       this.#workspace.prune();
@@ -483,6 +488,24 @@ export class WebUIChannel {
     if (!url.pathname.startsWith('/api/')) throw fail(404, 'API route not found');
     const session = identity ? requireSession(identity, req, this.#origin) : null;
     const authorized = () => !identity || !!identity.authenticate(sessionToken(req), this.#origin);
+    if (url.pathname === '/api/workspace/runtime-versions/v1') {
+      res.setHeader('Cache-Control', 'no-store');
+      const principal = session?.principal ?? 'operator';
+      const scope = this.#versions.scope(principal);
+      if (req.method === 'GET') {
+        const acknowledged = await this.#versions.acknowledgements(principal);
+        if (!authorized()) throw fail(401, 'Authentication required');
+        this.#json(res, 200, { schema: 1, scope, gateway: this.#versions.read(), acknowledged }); return;
+      }
+      if (req.method === 'POST') {
+        const patch = await this.#body(req);
+        if (!authorized()) throw fail(401, 'Authentication required');
+        const { scope: sentScope, ...cursors } = patch ?? {};
+        if (sentScope !== scope) throw fail(409, 'Update acknowledgement scope changed');
+        this.#json(res, 200, { schema: 1, scope, acknowledged: await this.#versions.acknowledge(principal, cursors) }); return;
+      }
+      throw fail(405, 'Method not allowed');
+    }
     if (url.pathname === '/api/preferences') {
       if (req.method === 'GET') { this.#json(res, 200, this.#preferences.value); return; }
       if (req.method === 'POST') { const patch = await this.#body(req); this.#json(res, 200, await this.#preferences.patch(patch)); return; }

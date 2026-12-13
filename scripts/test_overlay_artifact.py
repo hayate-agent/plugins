@@ -1,10 +1,11 @@
 import io
+import json
 from pathlib import Path
 import tarfile
 import tempfile
 import unittest
 
-from overlay_artifact import VENDOR, verify
+from overlay_artifact import VENDOR, add_release_notes, verify
 
 
 # Minimal functional entrypoints; CI also builds and verifies the actual tag source.
@@ -30,6 +31,33 @@ class VerifyTest(unittest.TestCase):
 
     def test_complete_archive_is_loadable(self):
         self.verify_entries(FILES.items())
+
+    def test_notes_are_bound_to_the_archived_revision(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            metadata = root / 'shared'; metadata.mkdir()
+            rev, parent = 'a' * 40, 'b' * 40
+            (metadata / 'plugin-source-revision.txt').write_text(rev)
+            receipt = root / 'history.txt'
+            receipt.write_text(f'{rev}\n{parent}\nReal overlay change\n')
+            add_release_notes(root, None, receipt)
+            self.assertEqual(json.loads((metadata / 'plugin-release-notes.json').read_text()),
+                             dict(schema=1, component='plugins', revision=rev, fromRevision=parent, notes=['Real overlay change']))
+            receipt.write_text(f'{parent}\n{rev}\nWrong build\n')
+            with self.assertRaises(ValueError):
+                add_release_notes(root, None, receipt)
+
+    def test_current_archives_require_matching_notes_but_legacy_archives_still_load(self):
+        marker = ('shared/plugin-source-revision.txt', b'a' * 40)
+        metadata = dict(schema=1, component='plugins', revision='a' * 40, notes=['Real overlay change'])
+        name = 'shared/plugin-release-notes.json'
+        entries = [*FILES.items(), marker]
+        self.verify_entries([*entries, (name, json.dumps(metadata).encode())])
+        with self.assertRaisesRegex(ValueError, 'Missing revision-bound'):
+            self.verify_entries(entries)
+        for change in ({'revision': 'b' * 40}, {'notes': ['💡' * 111]}, {'notes': ['bad\nline']}):
+            with self.assertRaisesRegex(ValueError, 'Invalid revision-bound'):
+                self.verify_entries([*entries, (name, json.dumps({**metadata, **change}).encode())])
 
     def test_release_regression_missing_bundle_or_license(self):
         for missing in VENDOR:

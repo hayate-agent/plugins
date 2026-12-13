@@ -1,0 +1,53 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { dashboardRuntimeVersions } from '../runtime-versions.mjs';
+import { workspaceRequest } from '../../agent-link/workspace-protocol.mjs';
+
+test('gateway activation persists across restart; acknowledgements isolate principals and stale baselines cannot mark later updates read', async t => {
+  const home = await mkdtemp(path.join(tmpdir(), 'gateway-history-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const a = 'a'.repeat(40), b = 'b'.repeat(40);
+  let active = { component: 'plugins-gateway', revision: a };
+  const installed = () => active;
+  let gateway = dashboardRuntimeVersions(home, { installed });
+  await gateway.activate(); const id = gateway.read().installation;
+  const patch = (mode, cursor) => ({ mode, cursors: { [id]: cursor } });
+  assert.equal(gateway.read().sequence, 0);
+  assert.notEqual(gateway.scope('alice'), gateway.scope('bob'));
+  assert.equal(gateway.scope('alice'), gateway.scope('alice'));
+  await gateway.acknowledge('alice', patch('baseline', 0));
+  active = { ...active, revision: b, fromRevision: a, notes: ['Gateway fixed'] };
+  gateway = dashboardRuntimeVersions(home, { installed });
+  assert.equal(gateway.read(), undefined);
+  await gateway.activate(); await gateway.activate();
+  assert.equal(gateway.read().sequence, 1);
+  assert.equal(gateway.read().events[0].changes[0].before.revision, a);
+  assert.deepEqual(await gateway.acknowledge('alice', patch('baseline', 1)), { [id]: 0 });
+  assert.deepEqual(await gateway.acknowledgements('bob'), {});
+  await gateway.acknowledge('alice', patch('dismiss', 1));
+  assert.deepEqual(await gateway.acknowledge('alice', patch('dismiss', 0)), { [id]: 1 });
+  assert.throws(() => gateway.acknowledge('alice', { mode: 'dismiss', cursors: { '../../anywhere': 1 } }), { status: 400 });
+  active = { component: 'plugins-gateway', revision: a };
+  await gateway.activate(); assert.equal(gateway.read().events[1].changes[0].rollback, true);
+  const variant = 'a'.repeat(64);
+  active = { ...active, variant };
+  await gateway.activate();
+  assert.equal(gateway.read().events[2].changes[0].after.variant, variant);
+  assert.equal(gateway.read().events[2].changes[0].before.variant, undefined);
+  assert.equal(gateway.read().events[2].changes[0].rollback, undefined);
+});
+
+test('runtime read is scoped to the local operator or opted-in outbound relay', async () => {
+  const snapshot = { schema: 1, active: [] };
+  const workspace = { runtimeVersions: () => snapshot };
+  const request = (config, owner, options, input = { action: 'runtime-versions' }) => workspaceRequest(workspace, config, owner, 'messages', input, options);
+  assert.deepEqual(await request({}, 'operator', { operatorLocal: true }), snapshot);
+  assert.deepEqual(await request({ shareStandalone: true }, 'operator', {}), snapshot);
+  await assert.rejects(request({ shareStandalone: true }, 'other', {}), { status: 403 });
+  await assert.rejects(request({ shareStandalone: true }, 'operator', { inbound: true }), { status: 403 });
+  await assert.rejects(request({}, 'operator', {}), { status: 403 });
+  await assert.rejects(request({}, 'operator', { operatorLocal: true }, { action: 'runtime-versions', streamId: 'junk' }), { status: 403 });
+});

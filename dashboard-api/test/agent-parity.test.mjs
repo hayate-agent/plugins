@@ -65,6 +65,29 @@ test('own agent and operator relay use the exact same feature contract, without 
   assert.throws(() => none.agentRequest('operator', 'local', 'streams', { action: 'list' }), /No local/);
 });
 
+test('runtime versions use the authorized read route for local and remote and acknowledgements require same-origin writes', async t => {
+  const f = await fixture(t);
+  const id = randomUUID(), part = { component: 'core', revision: 'a'.repeat(40) };
+  const snapshot = { schema: 1, installation: id, sequence: 0, active: [part], events: [] };
+  const query = { action: 'runtime-versions' };
+  assert.equal((await f.request('local', 'messages', query, 'GET')).status, 403);
+  f.workspace.runtimeVersions = () => snapshot;
+  for (const agent of ['local', 'relay']) {
+    const response = await f.request(agent, 'messages', query, 'GET');
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await response.json(), snapshot);
+  }
+  const endpoint = f.channel.url + '/api/workspace/runtime-versions/v1';
+  const { scope } = await (await fetch(endpoint)).json();
+  assert.match(scope, /^[a-f0-9]{64}$/);
+  const write = (origin, binding = scope) => fetch(endpoint, { method: 'POST', headers: { Origin: origin, 'X-Hayate-WebUI': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: 'baseline', cursors: { [id]: 0 }, scope: binding }) });
+  assert.equal((await write(f.channel.url, 'a'.repeat(64))).status, 409);
+  assert.equal((await write('https://unrelated.invalid')).status, 403);
+  assert.equal((await write(f.channel.url)).status, 200);
+  assert.deepEqual(await (await fetch(endpoint)).json(), { schema: 1, scope, acknowledged: { [id]: 0 } });
+});
+
 test('same HTTP protocol reads and lifecycle mutations work for local and relay; GET cannot mutate', async t => {
   const f = await fixture(t);
   for (const agent of ['local', 'relay']) {

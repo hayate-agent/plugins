@@ -4,6 +4,8 @@
 import argparse
 import gzip
 import hashlib
+import json
+import re
 import os
 from pathlib import Path, PurePosixPath
 import shutil
@@ -67,6 +69,17 @@ def verify(archive):
             file = root / name
             if not file.is_file() or file.stat().st_size == 0:
                 raise ValueError(f'Missing required overlay runtime file: {name}')
+        marker = root / 'shared/plugin-source-revision.txt'
+        if marker.is_file():
+            revision = marker.read_text(encoding='ascii').strip()
+            metadata = marker.parent / 'plugin-release-notes.json'
+            if not re.fullmatch(r'[a-f0-9]{40}', revision) or not metadata.is_file() or metadata.stat().st_size > 8192:
+                raise ValueError('Missing revision-bound overlay release notes')
+            notes = json.loads(metadata.read_text(encoding='utf-8'))
+            if (not isinstance(notes, dict) or notes.get('schema') != 1 or notes.get('component') != 'plugins'
+                    or notes.get('revision') != revision or 'variant' in notes
+                    or not valid_lines(notes.get('notes'))):
+                raise ValueError('Invalid revision-bound overlay release notes')
         # Import the real entrypoints from the freshly unpacked asset, without
         # project node_modules or NODE_OPTIONS preloads masking missing imports.
         env = {k: v for k, v in os.environ.items() if k not in ('NODE_PATH', 'NODE_OPTIONS')}
@@ -76,12 +89,42 @@ def verify(archive):
             raise ValueError(f'Cannot load AgentLink from overlay: {smoke.stderr.strip()}')
 
 
-def build(source, output):
+def valid_lines(notes):
+    return isinstance(notes, list) and 0 < len(notes) <= 8 and all(
+        isinstance(line, str) and line.strip() and len(line.encode('utf-16-le', errors='surrogatepass')) <= 440
+        and not re.search(r'[\x00-\x1f\x7f]', line) for line in notes)
+
+
+def add_release_notes(tree, history, receipt=None):
+    marker = tree / 'shared/plugin-source-revision.txt'
+    if not marker.is_file():
+        return  # Historical overlay without the runtime version contract.
+    revision = marker.read_text(encoding='ascii').strip()
+    if not (history or receipt) or not re.fullmatch(r'[a-f0-9]{40}', revision):
+        raise ValueError('Overlay release notes require the exact public source checkout')
+    def git(*args):
+        return subprocess.check_output(['git', '-C', str(history), *args], encoding='utf-8', timeout=20).strip()
+    source = git('show', '-s', '--format=%H%n%P%n%s', revision) if history else receipt.read_text(encoding='utf-8').strip()
+    head, parents, subject = source.split('\n')
+    previous = parents.split()[:1]
+    if head != revision or not previous or not re.fullmatch(r'[a-f0-9]{40}', previous[0]):
+        raise ValueError('Overlay release source comparison is not verified')
+    # The packaging input is public, admitted release source. Never walk other
+    # refs or include private patch content. The first-parent boundary is explicit.
+    subject = ' '.join(subject.split()).encode('utf-16-le')[:440].decode('utf-16-le', errors='ignore')
+    if not subject or re.search(r'[\x00-\x1f\x7f]', subject):
+        raise ValueError('Invalid overlay source comparison title')
+    notes = dict(schema=1, component='plugins', revision=revision, fromRevision=previous[0], notes=[subject])
+    (marker.parent / 'plugin-release-notes.json').write_text(json.dumps(notes) + '\n', encoding='utf-8')
+
+
+def build(source, output, history=None, receipt=None):
     output = output.resolve()
     with tempfile.TemporaryDirectory(prefix='hayate-overlay-build-') as tmp:
         root = Path(tmp)
         tree = root / 'tree'
         unpack(source, tree, source=True)
+        add_release_notes(tree, history, receipt)
         missing = sorted(name for name in ROOTS if not (tree / name).is_dir())
         if missing:
             raise ValueError(f'Tagged source is missing overlay roots: {missing}')
@@ -111,12 +154,15 @@ def main():
     package = commands.add_parser('build', help='build from an exact git archive')
     package.add_argument('source', type=Path)
     package.add_argument('asset', type=Path)
+    history = package.add_mutually_exclusive_group()
+    history.add_argument('--public-source', type=Path, help='checkout used to create the public release archive')
+    history.add_argument('--public-history', type=Path, help='trusted build-stage commit receipt (%H%n%P%n%s)')
     check = commands.add_parser('verify', help='unpack and smoke-test the exact archive')
     check.add_argument('asset', type=Path)
     args = parser.parse_args()
     try:
         if args.command == 'build':
-            build(args.source, args.asset)
+            build(args.source, args.asset, args.public_source, args.public_history)
         else:
             verify(args.asset)
     except (OSError, ValueError, tarfile.TarError, subprocess.SubprocessError) as error:

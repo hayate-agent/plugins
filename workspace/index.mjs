@@ -44,6 +44,7 @@ export default {
     workspace.mcpOAuth = api.mcpOAuth;
     // Operator agent settings (host-validated); version 1 = update idle wait.
     workspace.agentSettings = api.agentSettings?.version === 1 ? api.agentSettings : undefined;
+    workspace.runtimeVersions = api.runtimeVersions?.version === 1 ? api.runtimeVersions.read : undefined;
     Object.defineProperty(workspace, 'externalMcpOrders', { get: () => {
       const service = api.services.get('mcp-gateway');
       return service?.version === 1 ? service.implementation : undefined;

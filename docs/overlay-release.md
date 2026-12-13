@@ -17,9 +17,14 @@ set -eu
 REV=$(git rev-parse --verify "$REV^{commit}")
 WORK=$(mktemp -d)
 git archive --format=tar "$REV" > "$WORK/source.tar"
-python3 scripts/overlay_artifact.py build "$WORK/source.tar" "$WORK/hayate-overlay.tar.gz"
+python3 scripts/overlay_artifact.py build "$WORK/source.tar" "$WORK/hayate-overlay.tar.gz" --public-source "$PWD"
 python3 scripts/overlay_artifact.py verify "$WORK/hayate-overlay.tar.gz"
 ```
+
+Use only an admitted public release commit. The builder binds its first-parent
+comparison title to the revision embedded in the archive. Verification rejects a
+new-format archive without matching notes; old-format overlays remain loadable.
+No Git history is installed in the overlay.
 
 The builder uses a fixed list of overlay roots, builds AgentLink from its locked
 source, and checks both generated files. It imports the outbound plugin, client
