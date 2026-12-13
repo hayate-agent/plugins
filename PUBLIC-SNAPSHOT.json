@@ -1,5 +1,5 @@
 {
-  "contentDigest": "4842554bc8a841a122309e9243302da0234907be670b764da9f30d774425c6c4",
+  "contentDigest": "5f389e31cf94fcf4b38be158e5440bd8adb001badd7de942a33d022dac6154f4",
   "coreSHA": "5b63097a21035699bd551a99f9ef95924d00987f",
   "files": [
     {
@@ -2390,7 +2390,7 @@
     {
       "mode": "100644",
       "path": "workspace/openui-guide.mjs",
-      "sha256": "29cac3582a731c95cc9333703334df7681d795e65215cea8cd3645779f0cd03a"
+      "sha256": "21fb6d5bf6eae919c351d54dbdd3ab977ffc40621f401a3e0d85a4e777e82e67"
     },
     {
       "mode": "100644",
@@ -2405,7 +2405,7 @@
     {
       "mode": "100644",
       "path": "workspace/service.mjs",
-      "sha256": "a7f5494a32e5789d601e9e6a3509996d2223c453b9d094380ada0bd540a7d3a1"
+      "sha256": "a38471627d5d6b7f7baca3a6a3103680fc0f17ad4863e2cc81656041835058ba"
     },
     {
       "mode": "100644",
@@ -2565,5 +2565,5 @@
   ],
   "historyPolicy": "fresh snapshot; no private source ancestry or author metadata",
   "schema": 1,
-  "sourceSHA": "668347d145ac77e50d0992e65e804dbbec09b626"
+  "sourceSHA": "c0b0487edbe4a540bee5b7171f0c928671ae6552"
 }
