@@ -18,12 +18,43 @@ export function validateAgentRead(capability, input) {
 }
 
 import { createCommandLedger, OP_ID } from './command-ledger.mjs';
+import { createChatOutbox, MESSAGE_ID, DURABLE_CHAT_UNSUPPORTED } from './chat-outbox.mjs';
 import { createStreamCache } from './stream-cache.mjs';
 
 const AGENT_ID = /^[A-Za-z0-9_-]{1,128}$/;
 export class WorkspaceHTTP {
   #events = new Set();
-  constructor(services, { localAgent = true, ledgerFile, ledger = createCommandLedger({ file: ledgerFile }), cache = createStreamCache() } = {}) { this.services = services; this.localAgent = localAgent; this.ledger = ledger; this.cache = cache; }
+  #outboxListeners = new Set();
+  constructor(services, { localAgent = true, ledgerFile, ledger = createCommandLedger({ file: ledgerFile }), cache = createStreamCache(), outboxFile, outbox } = {}) {
+    this.services = services; this.localAgent = localAgent; this.ledger = ledger; this.cache = cache;
+    // Chat messages only: queued durably, retried under their stable id until the
+    // agent's receipt. Every other command stays on the at-most-once ledger.
+    this.outbox = outbox ?? createChatOutbox({ file: outboxFile,
+      authorize: (principal, agentId) => this.chatTarget(principal, agentId),
+      deliver: (principal, agentId, input, signal) => agentId === 'local' ? this.agentRequest(principal, agentId, 'messages', input) : this.service('agent-hub').request(principal, agentId, 'messages', input, signal, { durableChat: true }),
+      // Any roster change of the principal (agent connected, disconnected, approved) is a retry hint.
+      watch: (principal, wake) => { const relay = this.services?.get('agent-link-relay'); return relay?.version === 1 && typeof relay.implementation.subscribe === 'function' ? relay.implementation.subscribe(principal, event => { if (event?.type === 'changed' || event?.type === 'roster') wake(); }) : undefined; },
+      onStatus: (principal, message) => { for (const listener of this.#outboxListeners) if (listener.principal === principal) listener.send(message); } });
+  }
+  /** Owner binding for queued chat messages, checked on enqueue and before every attempt. */
+  chatTarget(principal, agentId) {
+    if (agentId === 'local') return this.localAgent && typeof this.services?.get('workspaces')?.implementation?.submit === 'function' ? 'ok' : 'missing';
+    const hub = this.services?.get('agent-hub');
+    if (hub?.version !== 1 || typeof hub.implementation.list !== 'function') return 'unavailable';
+    const agent = hub.implementation.list(principal).find(item => item.id === agentId);
+    if (!agent) return 'missing';
+    if (agent.authorizationRevoked) return 'revoked';
+    if (!Array.isArray(agent.capabilities) || !agent.capabilities.includes('messages')) return 'forbidden';
+    // Only agents whose build proved same-id dedup (durable-chat-v1) are retried.
+    // Others (older builds, Pi/Hermes connectors, HTTP peers) keep their live send path.
+    return this.durableChatAgent(principal, agent) ? 'ok' : 'unsupported';
+  }
+  durableChatAgent(principal, agent) {
+    if (agent.adapter !== 'hayate-wss' || agent.authorizationRevoked) return false;
+    try { return this.services?.get('agent-link-relay')?.implementation?.rosterFeatures?.(principal, agent.endpoint)?.includes('durable-chat-v1') === true; } catch { return false; }
+  }
+  /** Status updates of the principal's queued chat messages (live WebSocket). */
+  watchOutbox(principal, send) { const listener = { principal, send }; this.#outboxListeners.add(listener); return () => this.#outboxListeners.delete(listener); }
   /** `changes` with the bounded cache. The agent always authorizes: on a cache
    * hit it is asked only for events after the cached head (a small answer), so
    * revoked access, a new epoch or a reset from the agent always wins. Cached
@@ -74,13 +105,13 @@ export class WorkspaceHTTP {
   }
   capabilities() {
     const live = this.services?.get('agent-link-relay')?.implementation?.subscribe ? 1 : null;
-    return { 'runtime-version-history-v1': 1, 'browser-live-v1': live, 'browser-stream-v1': live, 'browser-commands-v1': live && this.services?.get('agent-hub')?.version === 1 ? 1 : null, serverTime: Date.now(), ...Object.fromEntries(['workspaces', 'credentials', 'agent-hub', 'git-catalog', 'agent-link-relay', 'agent-link-outbound'].map(name => [name, this.services?.get(name)?.version ?? null])), 'local-agent': this.localAgent, 'local-agent-protocol-v1': this.localAgent ? 1 : null, 'project-creation': this.localAgent, 'local-work-v1': this.localAgent && typeof this.services?.get('workspaces')?.implementation?.work === 'function' ? 1 : null, 'local-work-step-v1': this.localAgent && typeof this.services?.get('workspaces')?.implementation?.step === 'function' ? 1 : null, ...this.#localControls() };
+    return { 'runtime-version-history-v1': 1, 'browser-live-v1': live, 'browser-stream-v1': live, 'browser-commands-v1': live && this.services?.get('agent-hub')?.version === 1 ? 1 : null, 'chat-outbox-v1': this.outbox.durable && this.outbox.state === 'ready' ? 1 : null, serverTime: Date.now(), ...Object.fromEntries(['workspaces', 'credentials', 'agent-hub', 'git-catalog', 'agent-link-relay', 'agent-link-outbound'].map(name => [name, this.services?.get(name)?.version ?? null])), 'local-agent': this.localAgent, 'local-agent-protocol-v1': this.localAgent ? 1 : null, 'project-creation': this.localAgent, 'local-work-v1': this.localAgent && typeof this.services?.get('workspaces')?.implementation?.work === 'function' ? 1 : null, 'local-work-step-v1': this.localAgent && typeof this.services?.get('workspaces')?.implementation?.step === 'function' ? 1 : null, ...this.#localControls() };
   }
   /** What this agent's OWN dashboard can control, announced like the neutral features a relayed agent announces: the client decides only by these. */
   #localControls() {
     const impl = this.localAgent ? this.services?.get('workspaces')?.implementation : undefined;
     const has = (...names) => impl && names.every(name => typeof impl[name] === 'function') ? 1 : null;
-    return { 'local-runtime-versions-v1': has('runtimeVersions'), 'local-mcp-oauth-v1': impl?.mcpOAuth ? 1 : null, 'local-delivery-mode-v1': has('submit') && impl.deliveryModes ? 1 : null, 'local-orders-v1': has('allOrders'), 'local-background-jobs-v1': impl?.orders?.backgroundJobs === true ? 1 : null, 'local-order-control-v1': has('controlOrder'), 'local-turn-control-v1': has('stopTurn'), 'local-model-v1': has('models', 'chooseModel') && impl.hostModels ? 1 : null, 'local-message-actions-v1': has('rewindStream'), 'local-reactions-v1': has('reactToMessage') };
+    return { 'local-runtime-versions-v1': has('runtimeVersions'), 'local-mcp-oauth-v1': impl?.mcpOAuth ? 1 : null, 'local-delivery-mode-v1': has('submit') && impl.deliveryModes ? 1 : null, 'local-orders-v1': has('allOrders'), 'local-background-jobs-v1': impl?.orders?.backgroundJobs === true ? 1 : null, 'local-order-control-v1': has('controlOrder'), 'local-turn-control-v1': has('stopTurn'), 'local-model-v1': has('models', 'chooseModel') && impl.hostModels ? 1 : null, 'local-message-actions-v1': has('rewindStream'), 'local-reactions-v1': has('reactToMessage'), 'local-durable-chat-v1': has('submit') && this.outbox.durable && this.outbox.state === 'ready' ? 1 : null };
   }
   service(name) {
     const value = this.services?.get(name);
@@ -250,6 +281,32 @@ export class WorkspaceHTTP {
       catch (error) { if (error?.status) throw error; const failure = describeAgentFailure(error); json(res, failure.status, { error: failure.error }); }
       return true;
     }
+    if (route === '/chat-outbox' || route.startsWith('/chat-outbox/')) {
+      const item = /^\/chat-outbox\/([^/]+)(\/retry)?$/.exec(route);
+      if (req.method === 'POST' && route === '/chat-outbox') {
+        let result;
+        try { result = await this.outbox.enqueue(principal, await body(req)); }
+        catch (error) {
+          // The one refusal a client may answer with a live send: proven nothing is queued under this id.
+          if (error?.code === DURABLE_CHAT_UNSUPPORTED && error.queued === false) { json(res, 409, { error: error.message, code: DURABLE_CHAT_UNSUPPORTED, queued: false }); return true; }
+          throw error;
+        }
+        res.setHeader('X-Hayate-Op-Duplicate', result.duplicate ? '1' : '0');
+        json(res, 202, { duplicate: result.duplicate, message: result.entry }); return true;
+      }
+      if (req.method === 'GET' && route === '/chat-outbox') {
+        const agentId = url.searchParams.get('agentId') ?? undefined, streamId = url.searchParams.get('streamId') ?? undefined;
+        json(res, 200, { messages: await this.outbox.list(principal, { agentId, streamId, limit: Number(url.searchParams.get('limit') ?? 100) || 100 }) }); return true;
+      }
+      if (!item || !MESSAGE_ID.test(item[1])) throw Object.assign(Error('Chat outbox route not found'), { status: 404 });
+      if (req.method === 'GET' && !item[2]) {
+        const message = await this.outbox.status(principal, item[1]);
+        if (!message) throw Object.assign(Error('Unknown chat message'), { status: 404 });
+        json(res, 200, message); return true;
+      }
+      if (req.method === 'POST' && item[2]) { await body(req); json(res, 202, await this.outbox.retry(principal, item[1])); return true; }
+      throw Object.assign(Error('Method not allowed'), { status: 405 });
+    }
     const operation = /^\/operations\/([A-Za-z0-9_-]{16,64})$/.exec(route);
     if (req.method === 'GET' && operation) { json(res, 200, await this.ledger.status(principal, operation[1])); return true; }
     const dashboard = /^\/projects\/([^/]+)\/agents$/.exec(route);
@@ -346,8 +403,16 @@ export class WorkspaceHTTP {
       const hub = this.service('agent-hub');
       if (req.method === 'GET') {
         let relay; try { relay = this.service('agent-link-relay'); } catch { /* Optional transport. */ }
-        const agents = hub.list(principal).map(agent => agent.adapter === 'hayate-wss' && !agent.authorizationRevoked && relay?.rosterFeatures
-          ? { ...agent, features: relay.rosterFeatures(principal, agent.endpoint) } : agent);
+        // Served from hub/relay state only: an offline agent is listed without being contacted.
+        // `connected` only for approved outbound WSS entries of this owner; others stay unprojected.
+        const durable = this.outbox.durable && this.outbox.state === 'ready';
+        const agents = hub.list(principal).map(agent => {
+          if (agent.adapter !== 'hayate-wss' || agent.authorizationRevoked) return agent;
+          const status = typeof relay?.rosterStatus === 'function' ? relay.rosterStatus(principal, agent.endpoint) : undefined;
+          const features = status ? status.features : relay?.rosterFeatures ? relay.rosterFeatures(principal, agent.endpoint) : undefined;
+          if (!features) return agent;
+          return { ...agent, features: durable ? features : features.filter(feature => feature !== 'durable-chat-v1'), ...(status ? { connected: status.connected } : {}) };
+        });
         json(res, 200, { agents, adapters: hub.adapters(), features: ['agent-presentation', 'connection-check'] });
       }
       else if (req.method === 'POST') json(res, 201, await hub.connect(principal, await body(req)));

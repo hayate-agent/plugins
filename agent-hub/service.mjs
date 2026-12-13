@@ -106,19 +106,23 @@ export class AgentHub {
       if (Object.hasOwn(patch, 'color')) { if (patch.color === null) delete agent.color; else agent.color = patch.color; }
     });
   }
-  request(owner, id, capability, input, signal) {
+  /** `durableChat`: internal marker of a (possibly repeated) same-id chat attempt by the
+   * WebUI chat outbox. Only an adapter that gates it against the live session receives it;
+   * every other request (live sends, generic mutations) is unchanged. */
+  request(owner, id, capability, input, signal, { durableChat = false } = {}) {
     if (this.#closed) return Promise.reject(Error('Agent hub stopping'));
     const agent = this.store.read().agents.find(a => a.owner === owner && a.id === id);
     if (this.#removing.has(id) || agent?.authorizationRevoked) return Promise.reject(Error('Agent removal is in progress or target authorization was revoked'));
     if (!agent || !agent.capabilities.includes(capability)) return Promise.reject(Error('Agent/capability unavailable'));
     const adapter = this.#adapters.get(agent.adapter);
     if (!adapter) return Promise.reject(Error('The configured adapter is not installed'));
+    if (durableChat === true && adapter.durableChat !== true) return Promise.reject(Object.assign(Error('Agent session does not support durable chat; no work sent'), { code: 'DURABLE_CHAT_UNSUPPORTED' }));
     // No automatic retry: a disconnected productive request has unknown outcome.
     return this.#owned(async () => {
       signal?.throwIfAborted();
       return this.credentials.withSecret(owner, agent.credential, token => {
         signal?.throwIfAborted();
-        return adapter.request({ endpoint: agent.endpoint, token, capability, input, signal });
+        return adapter.request({ endpoint: agent.endpoint, token, capability, input, signal, ...(durableChat === true ? { durableChat: true } : {}) });
       });
     });
   }

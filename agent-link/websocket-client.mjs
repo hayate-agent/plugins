@@ -96,6 +96,10 @@ export class OutboundAgentLink {
         if (connection.capabilities.includes('messages') && this.config.capabilities.includes('messages')) {
           if (typeof this.workspace.events?.subscribe === 'function') features.push('stream-delta-v1');
           if (typeof this.connectWorkItems() === 'function') features.push('work-items-central-v1');
+          // durable-chat-v1: `send` persists the stable message id before admission and a
+          // same-id resend returns the stored receipt (workspace/service.mjs #submit with
+          // classifyDelivery). Only then may the central outbox retry an unknown outcome.
+          if (typeof this.workspace.submit === 'function') features.push('durable-chat-v1');
         }
         const socket = new WebSocket(connection.endpoint.replace(/^https:/, 'wss:') + '/api/agent-link/v1/connect', 'hayate.agent-link.v1', {
           headers: { Authorization: 'Bearer ' + token, 'X-Hayate-Agent-ID': connection.id, 'X-Hayate-Instance-ID': this.instanceId, ...(features.length ? { 'X-Hayate-Agent-Features': features.join(',') } : {}) }, ca, handshakeTimeout: 10000,
