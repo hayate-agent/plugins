@@ -195,7 +195,11 @@ export class WebUIChannel {
     try { this.#modules = await loadModules(this.home, this.#ui); }
     catch (error) { if (error.cleanupFailed) this.#cleanupError = error; throw error; }
     this.#deliver = deliver;
+    const desktop = process.env.HAYATE_DESKTOP_PRIVATE === '1';
+    if (desktop && (!process.connected || this.#access.host !== '127.0.0.1' || this.port !== 0 || this.#networkConfig)) throw Error('Desktop requires private loopback and IPC');
+    const key = desktop ? randomUUID() : null;
     const handle = (req, res) => {
+      if (key && req.headers['x-hayate-desktop'] !== key) { res.writeHead(403); res.end(); return; }
       const work = this.#handle(req, res).catch(error => {
         if (res.headersSent) { res.destroy(); return; }
         this.#json(res, error.status ?? 500, { error: error.status ? error.message : 'The WebUI could not complete this operation.' });
@@ -214,6 +218,7 @@ export class WebUIChannel {
     const browserWS = WebSocketServer ? new WebSocketServer({ noServer: true, maxPayload: 96 * 1024, perMessageDeflate: false, handleProtocols: protocols => protocols.has('hayate.workspace.v1') ? 'hayate.workspace.v1' : false }) : null;
     server.once('close', () => { if (browserWS) { for (const client of browserWS.clients) client.terminate(); browserWS.close(); } });
     server.on('upgrade', (req, socket, head) => {
+      if (key && req.headers['x-hayate-desktop'] !== key) return socket.destroy();
       if (req.url === '/api/workspace/live') {
         try {
           if (!browserWS || this.#closing || req.headers.host !== new URL(this.#origin).host || req.headers.origin !== this.#origin || req.headers['sec-websocket-protocol'] !== 'hayate.workspace.v1' || browserWS.clients.size >= 32) throw fail(403, 'WebSocket refused');
@@ -291,6 +296,7 @@ export class WebUIChannel {
     }
     this.#server = server;
     this.#origin = this.#access.origin ?? `http://127.0.0.1:${server.address().port}`;
+    if (key) process.send({ type: 'hayate-desktop', origin: this.#origin, key });
     this.#timer = setInterval(() => {
       this.#workspace.prune();
       if (!this.#refreshWork && !this.#closing) {
@@ -428,6 +434,26 @@ export class WebUIChannel {
       const session = await identity.login(input.username, input.password, { audience: this.#origin, client: req.socket.remoteAddress, previousToken: sessionToken(req) });
       res.setHeader('Set-Cookie', cookie(session.token, session.expiresAt - Date.now()));
       this.#json(res, 200, { authenticated: true }); return;
+    }
+    if (identity?.beginPairing && url.pathname === '/api/auth/devices') {
+      res.setHeader('Cache-Control', 'no-store');
+      const token = sessionToken(req);
+      if (req.method === 'GET') {
+        requireSession(identity, req, this.#origin);
+        return this.#json(res, 200, { devices: identity.devices(token, this.#origin) });
+      }
+      if (req.method !== 'POST') throw fail(405, 'Method not allowed');
+      const input = await this.#body(req, { session: false });
+      if (input.action === 'redeem') {
+        const session = await identity.redeemPairing(input.code, this.#origin);
+        res.setHeader('Set-Cookie', cookie(session.token, session.expiresAt - Date.now()));
+        return this.#json(res, 200, { authenticated: true });
+      }
+      requireSession(identity, req, this.#origin);
+      if (input.action === 'pair') return this.#json(res, 200, identity.beginPairing(token, this.#origin));
+      if (input.action !== 'revoke') throw fail(400, 'Unknown device action');
+      await identity.revokeDevice(token, this.#origin, input.device);
+      return this.#json(res, 200, { revoked: true });
     }
     if (req.method === 'POST' && url.pathname === '/api/auth/logout' && identity) {
       await this.#body(req); await identity.revoke(sessionToken(req), this.#origin);

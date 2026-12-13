@@ -159,5 +159,9 @@ test('registration resolves transport lazily; unavailable service is not a fallb
   assert.throws(() => typeSafeDecisionPlugin.activate({ ...host, registerDispatchDecisionProvider: undefined }), /host hook is required/);
   for (const bank of [COMPLETION_BANK, DISPATCH_BANK, READY_BANK]) assert.ok(Object.isFrozen(bank) && Object.isFrozen(bank.choices));
   assert.equal(decisionState({ promptText: 'password=secret' }), undefined);
+  const code = '`previousToken: sessionToken(req)`';
+  assert.equal(decisionState({ promptText: code }), code);
+  assert.equal(decisionState({ promptText: code + ' token=synthetic' }), undefined);
+  assert.equal(decisionState({ promptText: '`previousToken: synthetic`' }), undefined);
   assert.throws(() => createTypeSafeAPIPlugin({ endpoint: 'https://user:secret@host/v1/systemone', model: 'fixture', bearerTokenFile: '/unused' }));
 });

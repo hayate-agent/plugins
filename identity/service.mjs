@@ -87,6 +87,42 @@ export class Identity {
     });
     this.#sessionChanges = work.catch(() => {}); return work;
   }
+  #pairings = new Map();
+  beginPairing(token, audience) {
+    const parent = this.#sessionHash(token, audience);
+    if (!parent || this.#sessions.get(parent).device) throw deny();
+    const now = this.now();
+    for (const [key, entry] of this.#pairings) if (entry.expiresAt <= now || entry.parent === parent) this.#pairings.delete(key);
+    if (this.#pairings.size >= 128) throw deny(429);
+    const code = randomBytes(24).toString('base64url');
+    this.#pairings.set(digest(code), { parent, audience, expiresAt: now + 60000 });
+    return { code, expiresAt: now + 60000 };
+  }
+  redeemPairing(code, audience) {
+    if (typeof code !== 'string' || !/^[\w-]{32}$/.test(code)) throw deny();
+    const entry = this.#pairings.get(digest(code));
+    if (!entry || entry.audience !== audience) throw deny();
+    this.#pairings.delete(digest(code));
+    return this.#changeSessions(sessions => {
+      if (entry.expiresAt <= this.now() || sessions.get(entry.parent)?.audience !== audience) throw deny();
+      const session = this.#issueSession(sessions, audience);
+      sessions.get(digest(session.token)).device = randomBytes(16).toString('hex');
+      return session;
+    });
+  }
+  devices(token, audience) {
+    const parent = this.#sessionHash(token, audience);
+    if (!parent || this.#sessions.get(parent).device) throw deny();
+    return [...this.#sessions.values()].filter(s => s.device && s.audience === audience && s.expiresAt > this.now())
+      .map(({ device, expiresAt }) => ({ device, expiresAt }));
+  }
+  revokeDevice(token, audience, device) {
+    return this.#changeSessions(sessions => {
+      const parent = sessions.get(this.#sessionHash(token, audience));
+      if (!parent || parent.device || typeof device !== 'string' || !device) throw deny();
+      for (const [key, s] of sessions) if (s.device === device && s.audience === audience) sessions.delete(key);
+    });
+  }
   methods() { return [...(this.password ? ['password'] : []), ...(this.#oidc ? ['oidc'] : [])]; }
   /** Native app sign-in through the system browser is available only with configured app return URIs. */
   nativeOidc() { return !!this.#oidc?.nativeRedirectUris.length; }
@@ -265,5 +301,5 @@ export class Identity {
         !timingSafeEqual(Buffer.from(pkceChallenge(codeVerifier)), Buffer.from(grant.codeChallenge))) throw deny();
     return this.#changeSessions(sessions => this.#issueSession(sessions, audience));
   }
-  stop() { this.#closed = true; this.#sessions.clear(); this.#limits.clear(); this.#pending.clear(); this.#grants.clear(); }
+  stop() { this.#closed = true; this.#pairings.clear(); this.#sessions.clear(); this.#limits.clear(); this.#pending.clear(); this.#grants.clear(); }
 }

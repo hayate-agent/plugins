@@ -1,5 +1,5 @@
 {
-  "contentDigest": "7ab0a19d532c77fa238053ed6b8ab8023e1da9fc161bc1091f4dd2dd1a763e34",
+  "contentDigest": "6aa5d59bebfb3bc74898a907f17e7a6e2600953974fdc42c1123fd757728ba7d",
   "coreSHA": "5a5b4b90557626d1737ca8fc69843cae2f582f32",
   "files": [
     {
@@ -720,7 +720,7 @@
     {
       "mode": "100644",
       "path": "dashboard-api/index.mjs",
-      "sha256": "6f160737788ae051438e636429b7e6edba54cec86dd7776647a1ffc9e6d35a1e"
+      "sha256": "3ba35232e51e9bd5dbab66648a5b9aa844a44fd0a1c89bb83641f05eed42bc7a"
     },
     {
       "mode": "100644",
@@ -796,6 +796,11 @@
       "mode": "100644",
       "path": "dashboard-api/test/commands.test.mjs",
       "sha256": "68498d08e0a216c645a8f4f584ab8b4ec10b4c124764b9cd2c447ecbf71d2210"
+    },
+    {
+      "mode": "100644",
+      "path": "dashboard-api/test/devices.test.mjs",
+      "sha256": "004e37405b8b5430ba335f9ae44cf748dc67145574f3262b2a2ff320e20c3a2d"
     },
     {
       "mode": "100644",
@@ -1235,7 +1240,7 @@
     {
       "mode": "100644",
       "path": "identity/index.mjs",
-      "sha256": "d3e024466b4ed1bb4272e52c3cd58f649688ccfe290d88620c394f80918ef319"
+      "sha256": "fb4802e5971ab600598484bb297eb2ada70a5ac3cbdc47f22b1dcf13b26af128"
     },
     {
       "mode": "100644",
@@ -1245,7 +1250,7 @@
     {
       "mode": "100644",
       "path": "identity/service.mjs",
-      "sha256": "3c8ed1abf2a9cf1ed9cc5f8b4cd3f5bb7faf15b1e800fc47214accb586698487"
+      "sha256": "02a4284fcf71c24d282e3ef29a24559cf0ec9fd594c3a402ec3396df8d126566"
     },
     {
       "mode": "100644",
@@ -1770,7 +1775,7 @@
     {
       "mode": "100644",
       "path": "src/typesafe-decision-plugin.ts",
-      "sha256": "48ee419d6b5501bf3ed943c9679629c7bb107a1fbe5c9b1af7a060ec2c73c1fc"
+      "sha256": "3768b51ce94945deb78803fb55d47390aa74f96fb9c8a83bd4e47adce18ca29a"
     },
     {
       "mode": "100644",
@@ -2110,7 +2115,7 @@
     {
       "mode": "100644",
       "path": "test/typesafe-api-plugin.test.mjs",
-      "sha256": "a36aee7b056e3790ec39a361d52f4308c4e57e1209c087a58199e9af7fae9c78"
+      "sha256": "94023fded52d628a4ed7654187b1e180967c649e8dc61bde63e1cd537aedd9fc"
     },
     {
       "mode": "100644",
@@ -2505,5 +2510,5 @@
   ],
   "historyPolicy": "fresh snapshot; no private source ancestry or author metadata",
   "schema": 1,
-  "sourceSHA": "0763320ef08ee7ab0abc34b18ac0c5c42ccc19dd"
+  "sourceSHA": "45dc618d4fbacbaa6214aa41a41555db320037d5"
 }
