@@ -18,6 +18,38 @@ async function setup(t) {
   await service.open(); t.after(async () => { await service.stop(); await rm(home, { recursive: true, force: true }); });
   return { service, home, a, b, bindings };
 }
+test('bind only the authenticated direct answer to a delivered, still open question in this chat', async t => {
+  const { service } = await setup(t);
+  const chat = await service.createStream('operator', { title: 'Decision' });
+  const jobId = randomUUID(), questionId = randomUUID(), sent = [];
+  const questions = [{ id: questionId, text: 'Proceed?' }];
+  service.orders = { list: key => key === `plugin:workspaces:${chat.id}` ? [{ id: jobId, status: 'open', backgroundJob: true, questions }] : [] };
+  await service.channel.start(async input => sent.push(input));
+  const ask = (text = 'Proceed?') => service.channel.send({target:chat.id},text,{deliveryId:`dispatch-event:${randomUUID()}`,jobQuestion:{jobId,questionId}});
+  const answer = (text, peer = false) => service.submit('operator',chat.id,{id:randomUUID(),text,mode:'steer'},{peer});
+  await ask(); await answer('Ja');
+  assert.equal(sent.at(-1).text, `/jobs answer ${jobId} ${questionId} Ja`);
+  assert.equal(sent.at(-1).deliveryMode,undefined);
+  await answer('Ja'); assert.equal(sent.at(-1).text,'Ja');
+  await ask(); await answer('Ja',true); assert.equal(sent.at(-1).text,'Ja');
+  await ask(); await answer('Ja, aber nicht deployen'); assert.equal(sent.at(-1).text,'Ja, aber nicht deployen');
+  questions.push({id:randomUUID(),text:'Another?'});
+  await ask('First?'); await answer('Ja'); assert.equal(sent.at(-1).text,'Ja');
+  await answer('> First?\n\nNein, bis morgen warten.');
+  assert.equal(sent.at(-1).text,`/jobs answer ${jobId} ${questionId} Nein, bis morgen warten.`);
+  questions.shift(); await ask(); await answer('Ja'); assert.equal(sent.at(-1).text,'Ja');
+  service.orders = { list: () => [], workerQuestions: key => key === `plugin:workspaces:${chat.id}` ? [{jobId,questionId}] : [] };
+  await ask(); await answer('Ja, bitte!');
+  assert.equal(sent.at(-1).text, `/jobs answer ${jobId} ${questionId} Ja, bitte!`);
+  const retry = { id: randomUUID(), text: 'Nein' };
+  await ask();
+  await service.channel.start(async input => { sent.push(input); throw Error('delivery uncertain'); });
+  await assert.rejects(service.submit('operator',chat.id,retry));
+  service.orders.workerQuestions = () => [{jobId,questionId:randomUUID()}];
+  await service.channel.start(async input => sent.push(input));
+  await service.submit('operator',chat.id,retry);
+  assert.equal(sent.at(-1).text, `/jobs answer ${jobId} ${questionId} Nein`);
+});
 test('an active MCP order never blocks operator input in its chat', async t => {
   const { service } = await setup(t);
   const id = randomUUID(), now = Date.now();
