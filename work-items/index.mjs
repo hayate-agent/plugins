@@ -5,6 +5,8 @@ import { WorkItems, ops, problem } from './contract.mjs';
 import { Assignments } from './assignments.mjs';
 import { client, fail } from './http.mjs';
 import { internal } from './internal.mjs';
+import { github } from './github.mjs';
+import { importBacklog } from './backlog.mjs';
 import { todoist } from './todoist.mjs';
 import { planner } from './planner.mjs';
 import { jira } from './jira.mjs';
@@ -45,6 +47,7 @@ function delegated(credentials, c) {
 function external(c, credentials) {
   if (!c.credential || !credentials) throw Error(`Work Items connection ${c.id} requires the credentials v1 service and a credential ID`);
   const secret = c.provider === 'planner' && c.tenantId ? delegated(credentials, c) : consume => credentials.withSecret('operator', c.credential, consume);
+  if (c.provider === 'github') return github(client({ base:'https://api.github.com/',secret }),c);
   if (c.provider === 'todoist') {
     if (c.historyDays !== undefined && (!Number.isInteger(c.historyDays) || c.historyDays < 1 || c.historyDays > 90)) throw Error('Todoist historyDays must be 1–90');
     return todoist(client({ base: 'https://api.todoist.com/api/v1/', secret }), c);
@@ -150,6 +153,21 @@ export default {
         catch (e) { return JSON.stringify({ ok: false, error: problem(e) }); }
       },
     });
+    if (config.backlogImports?.length) {
+      if (!api.foregroundWork || !Array.isArray(config.backlogImports)) throw Error('Backlog imports require foreground admission and route array');
+      let importing;
+      const tick = () => importing ??= Promise.resolve().then(()=>api.foregroundWork(async()=>{
+        await central.fresh();
+        for (const route of config.backlogImports) {
+          if (stop.signal.aborted) return;
+          try { await importBacklog(items,route,stop.signal); }
+          catch { console.warn('Work Items project import failed; verify source and project permissions'); }
+        }
+      })).catch(()=>console.warn('Central project import unavailable')).finally(()=>{importing=undefined;});
+      const importTimer=setInterval(tick,300000); importTimer.unref();
+      api.onStop(async()=>{clearInterval(importTimer);stop.abort();await importing;});
+      void tick();
+    }
     let lastDue = 0;
     dueTimer = setInterval(() => { if (dueConfig.enabled && Date.now() - lastDue >= dueConfig.pollSeconds * 1000) { lastDue = Date.now(); void dueRun().catch(() => {}); } }, 30_000); dueTimer.unref();
     if (interval) {

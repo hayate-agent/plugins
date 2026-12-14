@@ -89,6 +89,9 @@ test('machine grant: per-WebUI issue, roster, chat accepted vs the target\'s own
   assert.ok(text.startsWith(`New Work Items assignment in ${CONNECTION_A}: ${taskRef}.\n`));
   assert.ok(text.includes('If it is assigned to you') && !text.includes(legacy.text));
   const answered = await until(async () => { const page = await peers.central.request('operator', agent.id, 'messages', { action: 'read', streamId: sent.json.streamId }); return page.messages.some(m => m.text === 'Remote answer') && page; });
+  const settled=eventId=>machine(route.replace('/assignment','/settled'),{method:'POST',token:grantA.token,body:{eventId,streamId:sent.json.streamId}});
+  assert.deepEqual((await settled(payload.eventId)).json,{settled:true});
+  assert.deepEqual((await settled(payload.eventId+10)).json,{settled:false});
   assert.deepEqual(answered.messages.filter(m => m.text === text || m.text === 'Remote answer').map(m => m.text), [text, 'Remote answer']);
 
   // Lost answer -> retry with the same key: the same chat and message, nothing delivered twice.

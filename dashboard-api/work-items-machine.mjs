@@ -138,7 +138,7 @@ export class WorkItemsMachine {
       }));
       return json(res, 200, { connection: grant.connection, agents: out });
     }
-    const action = /^\/agents\/([^/]+)\/(connect|install|assignment)$/.exec(route);
+    const action = /^\/agents\/([^/]+)\/(connect|install|assignment|settled)$/.exec(route);
     if (!action) throw fail(404, 'Not found');
     if (req.method !== 'POST') throw fail(405, 'Method not allowed');
     const [, agentId, operation] = action;
@@ -148,6 +148,19 @@ export class WorkItemsMachine {
       if (this.authenticate(req.headers.authorization)?.id !== grant.id) throw fail(401, 'Unknown or revoked Work Items machine grant');
     };
     requireActive();
+    if (operation === 'settled') {
+      exactFields(input, ['eventId','streamId']);
+      if (!Number.isSafeInteger(input.eventId) || input.eventId < 1 || typeof input.streamId !== 'string' || !TASK_ID.test(input.streamId)) throw fail(400,'Invalid assignment receipt');
+      if (!hub.list(grant.owner).some(a => a.id === agentId)) throw fail(404,'Agent not found');
+      const key = `wi-assign-${grant.connection}-${agentId}-${input.eventId}`;
+      const stream = await call(agentId,'messages',{action:'read',streamId:input.streamId});
+      requireActive();
+      // workspace.page spreads the stream metadata at top level; messages are paged.
+      if (stream?.creationKey !== stableUuid(key,'chat') || stream.busy || stream.activity || !['completed','failed','interrupted'].includes(stream.phase)) return json(res,200,{settled:false});
+      const receipt=await call(agentId,'messages',{action:'submission-status',streamId:input.streamId,id:stableUuid(key,'message')});
+      requireActive();
+      return json(res,200,{settled:receipt?.status==='accepted'});
+    }
     if (operation === 'connect') {
       exactFields(input, ['connection', 'endpoint', 'code']);
       if (input.connection !== grant.connection) throw fail(403, 'Foreign Work Items connection');
