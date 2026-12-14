@@ -1,6 +1,28 @@
 import type { PluginModule } from "./plugins.js";
 import type { MemoryService } from "./memory-service.js";
-import type { MemoryWrite } from "./memory.js";
+import type { MemoryHit, MemoryWrite } from "./memory.js";
+
+const summaryBudget = 2000;
+const summaryHelp = "Use /memory show <id> to read an entry.";
+
+function formatSearchSummary(hits: readonly MemoryHit[]): string {
+  if (!hits.length) return "No matching memories.";
+  const footer = (shown: number) => shown === hits.length ? summaryHelp
+    : `${hits.length - shown} more matches; narrow the query. ${summaryHelp}`;
+  const rows: string[] = [];
+  let bytes = 0;
+  for (const { entry, reviewDue } of hits) {
+    const title = Array.from(entry.title.replace(/\s+/gu, " ").trim());
+    const preview = title.length <= 120 ? title.join("") : `${title.slice(0, 119).join("")}…`;
+    const flags = [entry.verification, ...(entry.state === "active" ? [] : [entry.state]), ...(reviewDue ? ["review due"] : [])];
+    const row = `- ${preview} (${flags.join(", ")}) · ${entry.id}`;
+    const rowBytes = Buffer.byteLength(row) + 1;
+    if (bytes + rowBytes + Buffer.byteLength(footer(rows.length + 1)) > summaryBudget) break;
+    rows.push(row);
+    bytes += rowBytes;
+  }
+  return [...rows, footer(rows.length)].join("\n");
+}
 
 export function memoryPlugin(service: MemoryService): PluginModule {
   return { apiVersion: 1, activate(api) {
@@ -43,16 +65,22 @@ export function memoryPlugin(service: MemoryService): PluginModule {
         }
       },
     });
-    api.registerCommand({ name: "memory", help: "status | search <query> | show <id> | forget <id> <revision> | reindex; conversation-scoped", async run(args, context) {
+    api.registerCommand({ name: "memory", help: "status | search [--summary] <query> | show <id> | forget <id> <revision> | reindex; conversation-scoped", async run(args, context) {
       const [action = "status", ...rest] = args.trim().split(/\s+/).filter(Boolean);
-      const p = provider();
       const ctx = { sessionKey: context.sessionKey };
+      if (action === "search" && rest[0] === "--summary") {
+        const query = rest.slice(1).join(" ");
+        if (!query) return "usage: /memory search --summary <query>";
+        if (query.length > 2000) return "Memory search accepts at most 2,000 characters.";
+        return formatSearchSummary(await provider().search(ctx, query));
+      }
+      const p = provider();
       if (action === "status") return JSON.stringify(await p.status());
       if (action === "search") return JSON.stringify(await p.search(ctx, rest.join(" ")));
       if (action === "show") return JSON.stringify(await p.get(ctx, rest[0] ?? "")) ?? "Not found";
       if (action === "forget") { await p.forget(ctx, rest[0] ?? "", rest[1] ?? ""); return "Memory erased"; }
       if (action === "reindex") { await p.reindex(); return "Memory index refreshed"; }
-      return "usage: /memory status|search <query>|show <id>|forget <id> <revision>|reindex";
+      return "usage: /memory status|search [--summary] <query>|show <id>|forget <id> <revision>|reindex";
     } });
   } };
 }

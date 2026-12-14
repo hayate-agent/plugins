@@ -1,5 +1,5 @@
 {
-  "contentDigest": "5f389e31cf94fcf4b38be158e5440bd8adb001badd7de942a33d022dac6154f4",
+  "contentDigest": "1a8a236c0de7d79e04adb9c7883e6f67450b971eec1d9e4486a943671357ec33",
   "coreSHA": "20f045a58fad6d6cd62f8e6ad05696fab4fc642f",
   "files": [
     {
@@ -1690,7 +1690,7 @@
     {
       "mode": "100644",
       "path": "src/memory-plugin.ts",
-      "sha256": "a73c9c479e9665472732db1648059991430386fe5d764ad5417dbc553acdb104"
+      "sha256": "b13a838dc555c5ea06447785c523793c9686e710bebf54f60c6397653c53c741"
     },
     {
       "mode": "100644",
@@ -2000,7 +2000,7 @@
     {
       "mode": "100644",
       "path": "test/memory-plugin.test.mjs",
-      "sha256": "e1dee704d4af3200591dc39fd778344378a9f73e524dc99e0be2505e65fc0ead"
+      "sha256": "9963d0b3e30172a4aac1084221a8523542669d6da81834508d80d69ca237191f"
     },
     {
       "mode": "100644",
@@ -2565,5 +2565,5 @@
   ],
   "historyPolicy": "fresh snapshot; no private source ancestry or author metadata",
   "schema": 1,
-  "sourceSHA": "c0b0487edbe4a540bee5b7171f0c928671ae6552"
+  "sourceSHA": "3d3953c9757697183e84939a6caf8b01a5ad35cf"
 }
