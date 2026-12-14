@@ -48,6 +48,7 @@ const settings = value => {
 
 const MAX_RUNS = 8, MAX_RUN_CALLS = 30, MAX_STEP_TEXT = 1800, KEEP_STEP_TEXT_RUNS = 3;
 const terminal = phase => ['completed', 'failed', 'cancelled'].includes(phase);
+import { account } from './accounting.mjs';
 const selection = event => ({ model: typeof event?.model === 'string' ? event.model.slice(0, 120) : undefined, thinking: typeof event?.thinking === 'string' ? event.thinking.slice(0, 16) : undefined });
 // Model choice: a `provider/model` ref as the Core lists it, the reasoning levels of the Core's runtime, at most this many models.
 const MODEL_REF = /^[A-Za-z0-9][A-Za-z0-9._:@+-]{0,80}\/[A-Za-z0-9][A-Za-z0-9._:@+\/-]{0,160}$/, LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'], MAX_MODELS = 400, MAX_ALL_ORDERS = 60;
@@ -241,7 +242,7 @@ export class Workspace {
       const before = stream.usage?.totals ?? {};
       const totals = { input: num(before.input) + num(event.input), output: num(before.output) + num(event.output), cacheRead: num(before.cacheRead) + num(event.cacheRead), cacheWrite: num(before.cacheWrite) + num(event.cacheWrite), cost: Math.round((num(before.cost) + num(event.costUsd)) * 1e6) / 1e6 };
       const tokens = num(event.input) + num(event.cacheRead) + num(event.cacheWrite) + num(event.output);
-      stream.usage = { totals, tokens: tokens || stream.usage?.tokens || null, model: text(event.model) ?? stream.usage?.model, thinkingLevel: text(event.thinking) ?? stream.usage?.thinkingLevel };
+      stream.usage = { ledger: account(stream.usage,event), totals, tokens: tokens || stream.usage?.tokens || null, model: text(event.model) ?? stream.usage?.model, thinkingLevel: text(event.thinking) ?? stream.usage?.thinkingLevel };
     });
     this.#activityChanged();
   }

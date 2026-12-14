@@ -1,5 +1,5 @@
 {
-  "contentDigest": "aeaacae0eff82cd638b1488c07d0c277e7a8491f673a36f11185c7588a20f34a",
+  "contentDigest": "c2ea37dcd26d6ae5afe91a9ba67290c4a0594080f520bf2b18a50f6012229d98",
   "coreSHA": "e7c280393885086ba73f48508722127a78a3cd2c",
   "files": [
     {
@@ -2255,7 +2255,7 @@
     {
       "mode": "100644",
       "path": "work-items/FORGEJO.md",
-      "sha256": "171b4a34fd56d051ddc3d46c98b52189d688f8046bea0df1bda282039b797728"
+      "sha256": "bd060622fd5552818236c50ae98e2428605a37e95a5d1b62b8597b3746861fad"
     },
     {
       "mode": "100644",
@@ -2266,6 +2266,11 @@
       "mode": "100644",
       "path": "work-items/assignments.mjs",
       "sha256": "0e3c85e69b43d4329eb881fa86e08675c172185ee0babfbc1c2d00d044391bd5"
+    },
+    {
+      "mode": "100644",
+      "path": "work-items/atomic-merge.mjs",
+      "sha256": "43e18d3d8109e9fd02ce87d366152b34bcd9dcc2c2ca7fe0c51fdcf37fa7a59a"
     },
     {
       "mode": "100644",
@@ -2301,6 +2306,11 @@
       "mode": "100644",
       "path": "work-items/github.mjs",
       "sha256": "64a9fec5991fbca2c2db9a3eac8c2faa661c17162546c3c89e6a418eb650faaa"
+    },
+    {
+      "mode": "100755",
+      "path": "work-items/hayate-pre-receive",
+      "sha256": "dbcffe23bc310d4113af65405b35bcab46bbdb32f48681c7e5dc7cbe15c24deb"
     },
     {
       "mode": "100644",
@@ -2339,6 +2349,11 @@
     },
     {
       "mode": "100644",
+      "path": "work-items/test/atomic-merge.test.mjs",
+      "sha256": "3ee9b40af16c48181ad6f6e423b15b44ffaf44d8b141247c33654d39a8525ad2"
+    },
+    {
+      "mode": "100644",
       "path": "work-items/test/backlog.test.mjs",
       "sha256": "c576f48e0f96c633d87b9b53176a8166d761ade430c364d5488310b9f56172fd"
     },
@@ -2371,6 +2386,11 @@
       "mode": "100644",
       "path": "workspace/.npmrc",
       "sha256": "b962362ebe7560b534e834c2ede51186c2e3fceb94e12cc434a11180f22391f2"
+    },
+    {
+      "mode": "100644",
+      "path": "workspace/accounting.mjs",
+      "sha256": "4fac7119a907d7cc4ef6cf4ddce933c0a5b78d6458de7c0072da807aae1b84a7"
     },
     {
       "mode": "100644",
@@ -2435,7 +2455,12 @@
     {
       "mode": "100644",
       "path": "workspace/service.mjs",
-      "sha256": "0c38f2a86e353acfce609eca2d6ffc7d23e58d60e53f736e42a30e910665f0d7"
+      "sha256": "b570ade5fcde7a13bbb5d95617790a97be5ee69f9ee4fdb2de973a5a29ae01a0"
+    },
+    {
+      "mode": "100644",
+      "path": "workspace/test/accounting.test.mjs",
+      "sha256": "ab3e9115cea144a640b64e08bfba586c1b48e60fa4e645e0e48a33b1a39a27f4"
     },
     {
       "mode": "100644",
@@ -2595,5 +2620,5 @@
   ],
   "historyPolicy": "fresh snapshot; no private source ancestry or author metadata",
   "schema": 1,
-  "sourceSHA": "1ac485e6d7956f70cb74d16c3d32f6b16f218061"
+  "sourceSHA": "bbdb625ee7b51be199e32ce97df94b812a405a90"
 }

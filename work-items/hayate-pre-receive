@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Additional Git receive gate, alongside Forgejo's own protected-branch checks.
+# Only dedicated automation identities are subject to this gate.
+set -euo pipefail
+case "${GITEA_PUSHER_NAME:-}" in hayate-merge-*) ;; *) exit 0 ;; esac
+reject(){ echo 'Hayate: refused unbound merge' >&2; exit 1; }
+[[ ${GITEA_PUSH_TRIGGER:-} == pr-merge-to-base && ${GITEA_PR_ID:-} =~ ^[1-9][0-9]*$ ]] || reject
+read -r old new ref || reject
+if read -r extra; then reject; fi
+[[ $old =~ ^[0-9a-f]{40}$ && $new =~ ^[0-9a-f]{40}$ && $ref == refs/heads/* ]] || reject
+base=${ref#refs/heads/}
+[[ $base =~ ^[A-Za-z0-9_-][A-Za-z0-9_.-]*$ ]] || reject
+# A distinct account is bound to the exact repository and branch in a server-owned file.
+policy=${GIT_DIR:-.}/hooks/hayate-merge.allow
+[[ -f $policy && ! -L $policy ]] || reject
+grep -Fxq -- "$GITEA_PUSHER_NAME ${GITEA_REPO_USER_NAME:-}/${GITEA_REPO_NAME:-} $base" "$policy" || reject
+parents=$(git --no-replace-objects show -s --format=%P "$new")
+read -r first second extra <<< "$parents"
+[[ $first == "$old" && $second =~ ^[0-9a-f]{40}$ && -z $extra ]] || reject
+subject=$(git --no-replace-objects show -s --format=%s "$new")
+[[ $subject == "Hayate-v1 $GITEA_PR_ID $base $second" ]] || reject
