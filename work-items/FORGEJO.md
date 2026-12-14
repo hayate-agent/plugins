@@ -1,5 +1,11 @@
 # Optional Forgejo project plugin
 
+## Server-side ref guard
+
+Install `hayate-pre-receive` as an executable alongside (never instead of) Forgejo's `hooks/pre-receive.d/gitea` in each selected bare repository. Install `hooks/hayate-merge.allow` with one exact line `hayate-merge-solo inference/solospec-ampere develop` per dedicated actor. **One destination per actor.** No allow file means deny that automation namespace. Ordinary pushes from other actors are unaffected. Verify the hook before issuing the non-admin service credential. Never reuse that actor outside the guarded repository. Keep protected branch approvals, required CI, stale review dismissal, rejection blocking and no direct push enabled. The stock Forgejo hook owns those checks; the additional hook validates the actual old ref, destination ref, PR ID and exact second parent of a two-parent merge in the same receive transaction. A retargeted PR cannot update another destination. No squash, rebase or force mode.
+
+Load `work-items/atomic-merge.mjs` before `work-items/forgejo.mjs`. Operator-owned `forgejo-atomic-merge.json` in agent home is an array of `{ "origin":"https://git.example.org", "repo":"team/repo", "base":"develop", "actor":"hayate-merge-solo", "credential":"limited-merge", "guard":"pre-receive-v1" }`. This is a deployment attestation, not remote hook discovery. Remove credential access before uninstalling the guard. On an uncertain network response verify the PR and base before any retry.
+
 Install `work-items/forgejo.mjs` as a separate Hayate plugin on the project controller with credentials v1, central Work Items MCP and foreground work. Nothing is enabled by default. Configure operator-owned `forgejo-projects.json` in agent home (not a checkout). Use the native project UUID from the central WebUI, not a project title. Example:
 
 ```json
