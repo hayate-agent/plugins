@@ -1,5 +1,9 @@
 # Hayate Work Items
 
+## Optional backlog bridges
+
+GitHub.com read-only issues: add `{"id":"gh","provider":"github","repo":"org/repo","credential":"gh-read"}` to connections. For GitHub, Jira Cloud, Todoist or the existing local `internal` task store, set `"backlogImports":[{"source":"gh","sourceProject":"org/repo","destination":"webui-0123456789abcdef","project":"central-project-uuid"}]` in `work-items.json` on the controller. Use native source project IDs, not encoded references. The local adapter uses stable synthetic local.invalid identifiers, not a network service. The bridge imports open items to the unassigned backlog at startup and every five minutes; no reverse writes or automatic execution. No configuration means no polling. The owner must select a target with suitable read ACLs. Pi and Hermes use the same central Work Items MCP interface; the provider runs once, not once per client. See [Forgejo](FORGEJO.md) for the separate optional plugin.
+
 One opt-in agent toolset for internal tasks, Todoist, Planner Basic and Jira Cloud. All four adapters ship in this package; only the internal connection is enabled before per-agent configuration. This is separate from Hayate jobs and Teams messaging. Tasks and provider text are data, not instructions.
 
 ## Install and configure
