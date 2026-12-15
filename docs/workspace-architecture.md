@@ -116,6 +116,23 @@ request scope and HTTPS before returning server-held tokens. Project synchroniza
 is explicit and returns per-agent failures; productive requests are not silently
 retried. External-agent support should implement these adapters, not fork the UI.
 
+### Teams review intake
+
+The private Teams adapter still verifies the incoming conversation and sender and excludes
+its own Teams rows. Before binding a Workspace execution context, opening a review chat,
+or starting a turn, Workspace checks whether the message contains an explicit request or
+question, or a substantive update with one ticket matching an existing review in the same
+Teams conversation. The local rule set covers common English and German wording; it does
+not consult a model or infer intent from an attachment, a bare mention or a ticket alone.
+If a legitimate message is skipped, a concrete request such as “Bitte OPS-129 prüfen” or
+“Can you investigate the error in this screenshot?” makes the intent explicit.
+
+Routine chatter and recent matching text echoes (same conversation and attachment hashes,
+within 15 minutes) do not notify the agent. The poller consumes an ignored delivery rather
+than retrying it. Routing for admitted messages is unchanged: use the active review, or
+reopen the uniquely related archived review; otherwise start a new one. Teams text remains
+literal external input and never authorizes a Teams reply or any other side effect.
+
 ## Verification
 
 ```sh
