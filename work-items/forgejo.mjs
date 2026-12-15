@@ -70,7 +70,7 @@ export async function syncRepository(route, request, publish, stopped = () => fa
       if (items.length) await publish('board.ingest', { items });
     }
   }
-  for (const { number, task, mergeSha } of pulls) {
+  for (const { number, task, mergeSha, baseSha } of pulls) {
     if (stopped()) return;
     const evidence = await collectPull(request, number);
     if (stopped()) return;
@@ -82,7 +82,7 @@ export async function syncRepository(route, request, publish, stopped = () => fa
     if (
       !mergeIfCurrent || !route.mergeBase ||
       !result?.accepted ||
-      mergeSha !== evidence.sha ||
+      !/^[a-f0-9]{40}$/.test(baseSha) || mergeSha !== evidence.sha ||
       evidence.ci !== 'success' ||
       evidence.review !== 'approved' ||
       evidence.state !== 'open'
@@ -91,7 +91,7 @@ export async function syncRepository(route, request, publish, stopped = () => fa
     const pr = await request(`pulls/${number}`);
     if (
       stopped() ||
-      pr.base?.ref !== route.mergeBase ||
+      pr.base?.ref !== route.mergeBase || pr.base.sha !== baseSha ||
       pr.head?.sha !== mergeSha ||
       pr.mergeable !== true ||
       pr.draft ||
@@ -99,18 +99,15 @@ export async function syncRepository(route, request, publish, stopped = () => fa
     )
       continue;
     if (!/^[\w-][\w.-]*$/.test(route.mergeBase)) continue;
-    const rule = await request(`branch_protections/${encodeURIComponent(route.mergeBase)}`);
-    if ((rule.rule_name ?? rule.branch_name) !== route.mergeBase || rule.apply_to_admins !== true ||
-        !(rule.required_approvals >= 1) || !rule.block_on_rejected_reviews ||
-        !(rule.dismiss_stale_approvals || rule.ignore_stale_approvals) || !rule.enable_status_check ||
-        !rule.status_check_contexts?.length) continue;
+    // Protection reads require a separate policy credential. The atomic service
+    // verifies them; the project reader must never be granted admin rights.
     const fresh = await collectPull(request, number);
     if (stopped() || fresh.sha !== mergeSha || fresh.state !== 'open' || fresh.ci !== 'success' || fresh.review !== 'approved') continue;
     // Forgejo's REST merge only checks head_commit_id. Require an atomic server-side
     // guard, never fall back to an unguarded merge after a client-side base check.
     const current = await request(`pulls/${number}`);
-    if (stopped() || current.base?.ref !== route.mergeBase || current.head?.sha !== mergeSha || !current.mergeable || current.draft || current.state !== 'open') continue;
-    await mergeIfCurrent({origin,repo,number,expectedBase:route.mergeBase,expectedHead:mergeSha,requireProtectedChecks:true});
+    if (stopped() || current.base?.ref !== route.mergeBase || current.base.sha !== baseSha || current.head?.sha !== mergeSha || !current.mergeable || current.draft || current.state !== 'open') continue;
+    await mergeIfCurrent({origin,repo,number,expectedBase:route.mergeBase,expectedBaseSha:baseSha,expectedHead:mergeSha,requireProtectedChecks:true});
   }
 }
 export default {
@@ -161,7 +158,7 @@ export default {
               return body ? true : response.json();
             });
           const guard = api.services.get('forgejo-atomic-merge');
-          const merge = guard?.version === 1 ? input => guard.implementation.mergeIfCurrent(input) : undefined;
+          const merge = guard?.version === 2 ? input => guard.implementation.mergeIfCurrent(input) : undefined;
           await syncRepository(route, request, publish, () => stopped, merge);
         } catch {
           console.warn('Forgejo project sync failed; check binding, permissions and remote state');

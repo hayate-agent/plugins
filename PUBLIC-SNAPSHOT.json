@@ -1,5 +1,5 @@
 {
-  "contentDigest": "c2ea37dcd26d6ae5afe91a9ba67290c4a0594080f520bf2b18a50f6012229d98",
+  "contentDigest": "6253c0b913547cf44757120a15e3b67030c27b3935c3c38298f9715fb9b17133",
   "coreSHA": "c2d361030035dde040c1d8defb57cf04168b7fdf",
   "files": [
     {
@@ -105,7 +105,7 @@
     {
       "mode": "100644",
       "path": "agent-link/enroll-prompt.mjs",
-      "sha256": "30ed675cd637011b144dbda383db329906ea6ffa5999c5293290f8fc1cba24bb"
+      "sha256": "2f628f8a2cc47ca04f0eb85c554a7e2eb31eedecc0d3e5102328232c70409686"
     },
     {
       "mode": "100644",
@@ -175,7 +175,7 @@
     {
       "mode": "100644",
       "path": "agent-link/test/enroll-prompt.test.mjs",
-      "sha256": "b3d1f19b1cfa23113d062c9e997b6e8174f9132741378a585639e56761c03cc3"
+      "sha256": "4cdd27edd45afd31cd7ff2ae13c89fe1dc1a57ed3fd4c8ae4634267813717d49"
     },
     {
       "mode": "100644",
@@ -2255,7 +2255,7 @@
     {
       "mode": "100644",
       "path": "work-items/FORGEJO.md",
-      "sha256": "bd060622fd5552818236c50ae98e2428605a37e95a5d1b62b8597b3746861fad"
+      "sha256": "0a715e107b62eab93d9c601b8f32438d74fbba32f7b6e052bb1952376a5d87a6"
     },
     {
       "mode": "100644",
@@ -2270,7 +2270,7 @@
     {
       "mode": "100644",
       "path": "work-items/atomic-merge.mjs",
-      "sha256": "43e18d3d8109e9fd02ce87d366152b34bcd9dcc2c2ca7fe0c51fdcf37fa7a59a"
+      "sha256": "fb5eb5bae677f782c52f83a7a012bfdb672d55ad6461a8ffc58a807e9d666069"
     },
     {
       "mode": "100644",
@@ -2300,7 +2300,7 @@
     {
       "mode": "100644",
       "path": "work-items/forgejo.mjs",
-      "sha256": "e59f9e97b5cac7ff4495e669bc34b04270df11576a6138eb7d44baa21265d488"
+      "sha256": "c2da1932fd33787dd5d3397d83052d6ddd1f5f1e6c34786519cfb781c3b401f0"
     },
     {
       "mode": "100644",
@@ -2310,7 +2310,7 @@
     {
       "mode": "100755",
       "path": "work-items/hayate-pre-receive",
-      "sha256": "dbcffe23bc310d4113af65405b35bcab46bbdb32f48681c7e5dc7cbe15c24deb"
+      "sha256": "b9fcd09ae7e13db41634020c08efabdfc32187e13301cb3438b18fa51cc3de56"
     },
     {
       "mode": "100644",
@@ -2350,7 +2350,7 @@
     {
       "mode": "100644",
       "path": "work-items/test/atomic-merge.test.mjs",
-      "sha256": "3ee9b40af16c48181ad6f6e423b15b44ffaf44d8b141247c33654d39a8525ad2"
+      "sha256": "3715417ff017f9e0403cb9970e6cdb54a4d8b7d7bf79a4a47390bfea0dace613"
     },
     {
       "mode": "100644",
@@ -2370,7 +2370,7 @@
     {
       "mode": "100644",
       "path": "work-items/test/forgejo-evidence.test.mjs",
-      "sha256": "933ec8a800ff0928fb232e706453c43d6a59b376de7105ed5e3bccf707d1b84b"
+      "sha256": "c90ab38ebe2b5d9b171f75fdb0ed4dcba3863d6d1c5bd76b953da2e944d16b5c"
     },
     {
       "mode": "100644",
@@ -2620,5 +2620,5 @@
   ],
   "historyPolicy": "fresh snapshot; no private source ancestry or author metadata",
   "schema": 1,
-  "sourceSHA": "bbdb625ee7b51be199e32ce97df94b812a405a90"
+  "sourceSHA": "84e30500513547d70c49503d0c7b28cac38cc3c8"
 }
