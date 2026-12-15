@@ -16,12 +16,13 @@ const original = 'original-message-1';
 async function open(t) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'ws-teams-'));
   t.after(() => rm(home, { recursive: true, force: true }));
-  const ws = new Workspace({ home, cwd: home, executionContexts: { async bind() {} } });
+  const bound = [];
+  const ws = new Workspace({ home, cwd: home, executionContexts: { async bind(sessionKey) { bound.push(sessionKey); } } });
   await ws.open();
   const delivered = [];
   await ws.channel.start(async input => { delivered.push(input); });
   t.after(() => ws.channel.stop());
-  return { ws, delivered, home };
+  return { ws, delivered, home, bound };
 }
 
 const message = (overrides = {}) => ({ key, id: sha(original), teamsMessageId: original, text: 'Please check the report.', title: 'Fixture thread', sender: 'Correspondent', target, ...overrides });
@@ -42,6 +43,22 @@ test('Teams ingress creates one private review chat and delivers once as untrust
   assert.equal(stream.origin, 'teams');
   assert.equal(stream.teamsKey, undefined, 'routing identity stays internal');
   assert.ok(stream.messages.every(m => m.teamsRoute === undefined && m.teamsTask === undefined));
+});
+
+test('verified channel mentions admit terse incidents once, never infer from chat text', async t => {
+  const { ws, delivered } = await open(t);
+  const thread = '19:bugs@thread.tacv2';
+  const text = '@Me DNS offline';
+  const channel = message({ text, key: sha(thread), teamsMessageId: undefined,
+    target: 'https://teams.cloud.microsoft/l/channel/' + encodeURIComponent(thread) + '/Bugs' });
+  assert.equal((await ws.receiveTeamsMessage(channel)).ignored, true);
+  assert.equal((await ws.receiveTeamsMessage(message({ text, channelMention: true, teamsMessageId: undefined }))).ignored, true);
+  const tagged = { ...channel, channelMention: true };
+  const accepted = await ws.receiveTeamsMessage(tagged);
+  assert.equal(accepted.accepted, true);
+  assert.deepEqual(await ws.receiveTeamsMessage(tagged), accepted);
+  assert.equal(delivered.length, 1);
+  assert.equal(ws.channel.literalInputFor(delivered[0]), true);
 });
 
 test('Teams ingress rejects foreign origins, mismatched threads and forged message identities', async t => {
@@ -109,14 +126,41 @@ const later = (number, text, overrides) => {
   return message({ id: sha(teamsMessageId), teamsMessageId, text, ...overrides });
 };
 
+test('routine Teams chatter is handled without chat, context binding, or agent turn', async t => {
+  const { ws, delivered, bound } = await open(t);
+  const noise = ['Hallo', 'Danke!', 'Wie geht es dir?', 'Wann gehen wir essen?', 'Morgen bin ich im Urlaub.', 'Das Update ist durch.',
+    'Update on DB-404: fixed', '@Hayate, OPS-129', 'OPS-129', 'https://example.test/task', '/stop', '> Please check the report.', '```\nPlease check the report.\n```'];
+  for (const [i, text] of noise.entries()) {
+    assert.deepEqual(await ws.receiveTeamsMessage(later(i + 2, text)), { ignored: true, reason: 'not_actionable' }, text);
+  }
+  assert.deepEqual(ws.snapshot('operator').streams, []);
+  assert.deepEqual(bound, []);
+  assert.deepEqual(delivered, []);
+  assert.deepEqual(ws.teamsReactionJobs(), []);
+});
+
+test('no automatic turn for a repeat of recent review text, even with a new Teams message id', async t => {
+  const { ws, delivered } = await open(t);
+  const { streamId } = await ws.receiveTeamsMessage(message({ text: 'Bitte OPS-129 prüfen.' }));
+  assert.deepEqual(await ws.receiveTeamsMessage(later(2, '  Bitte  OPS-129 PRÜFEN.  ')), { ignored: true, reason: 'not_actionable' });
+  assert.deepEqual(await ws.receiveTeamsMessage(later(3, 'Danke, passt!')), { ignored: true, reason: 'not_actionable' });
+  await ws.channel.send({ target: streamId }, 'Please check the runtime log.');
+  assert.deepEqual(await ws.receiveTeamsMessage(later(4, 'Please check the runtime log.')), { ignored: true, reason: 'not_actionable' });
+  assert.deepEqual(await ws.receiveTeamsMessage(later(5, 'Hallo, @Hayate: Wie kann ich OPS-129 reproduzieren?')), { accepted: true, streamId });
+  assert.equal(delivered.length, 2);
+});
+
 test('an exact ticket reference automatically reopens the sole related archived review', async t => {
   const { ws, delivered } = await open(t);
   const { streamId } = await ws.receiveTeamsMessage(message({ text: 'Please check OPS-129.' }));
   await ws.update('operator', 'stream', streamId, { archived: true });
-  assert.deepEqual(await ws.receiveTeamsMessage(later(2, 'Update on OPS-129')), { accepted: true, streamId });
+  assert.deepEqual(await ws.receiveTeamsMessage(later(2, 'Update on OPS-129')), { ignored: true, reason: 'not_actionable' });
+  assert.deepEqual(await ws.receiveTeamsMessage(later(5, 'Nachtrag zu OPS-129: Danke!')), { ignored: true, reason: 'not_actionable' });
+  assert.equal(ws.stream('operator', streamId).archived, true);
+  assert.deepEqual(await ws.receiveTeamsMessage(later(3, 'Update on OPS-129: Still fails after restart.')), { accepted: true, streamId });
   assert.equal(ws.stream('operator', streamId).archived, false);
   await ws.update('operator', 'stream', streamId, { archived: true });
-  assert.deepEqual(await ws.receiveTeamsMessage(later(2, 'Update on OPS-129')), { accepted: true, streamId });
+  assert.deepEqual(await ws.receiveTeamsMessage(later(3, 'Update on OPS-129: Still fails after restart.')), { accepted: true, streamId });
   assert.equal(ws.stream('operator', streamId).archived, true, 'a duplicate is not fresh intake');
   assert.equal(delivered.length, 2);
 });
@@ -130,7 +174,8 @@ test('same sender without an exact reference starts one new review; image and re
   const ref = { sessionKey, sha256: sha(bytes), size: bytes.length, name: 'teams-image.gif' };
   const dir = path.join(home, 'attachments', sha(sessionKey));
   await mkdir(dir, { recursive: true }); await writeFile(path.join(dir, ref.sha256), bytes);
-  const input = later(2, 'Different issue OPS-1290', { attachments: [ref] });
+  assert.deepEqual(await ws.receiveTeamsMessage(later(5, '', { attachments: [ref] })), { ignored: true, reason: 'not_actionable' });
+  const input = later(2, 'Könntest du bitte OPS-1290 prüfen?', { attachments: [ref] });
   const [first, retry] = await Promise.all([ws.receiveTeamsMessage(input), ws.receiveTeamsMessage(input)]);
   assert.deepEqual(first, retry);
   assert.notEqual(first.streamId, streamId);
@@ -138,25 +183,25 @@ test('same sender without an exact reference starts one new review; image and re
   assert.equal(delivered[1].attachments[0].sessionKey, `plugin:workspaces:${first.streamId}`);
   const image = await ws.imageChunk('operator', first.streamId, `teams:${input.id}`, 0);
   assert.deepEqual(Buffer.from(image.data, 'base64'), bytes);
-  assert.equal((await ws.receiveTeamsMessage(later(3, 'More about the new issue'))).streamId, first.streamId);
+  assert.equal((await ws.receiveTeamsMessage(later(3, 'Kannst du auch das Log vergleichen?'))).streamId, first.streamId);
   assert.equal(delivered.length, 3);
 });
 
 test('ambiguous ticket, deletion, and archived project never restore closed chats', async t => {
   const { ws, home } = await open(t);
-  const one = (await ws.receiveTeamsMessage(message({ text: 'OPS-129' }))).streamId;
+  const one = (await ws.receiveTeamsMessage(message({ text: 'Please investigate OPS-129.' }))).streamId;
   await ws.update('operator', 'stream', one, { archived: true });
-  const two = (await ws.receiveTeamsMessage(later(2, 'OPS-129 and DEV-222'))).streamId;
+  const two = (await ws.receiveTeamsMessage(later(2, 'Compare OPS-129 and DEV-222.'))).streamId;
   await ws.update('operator', 'stream', two, { archived: true });
-  const three = (await ws.receiveTeamsMessage(later(3, 'OPS-129'))).streamId;
+  const three = (await ws.receiveTeamsMessage(later(3, 'Why did OPS-129 fail?'))).streamId;
   assert.notEqual(three, one); assert.notEqual(three, two);
   await ws.update('operator', 'stream', three, { deleted: true });
-  const four = (await ws.receiveTeamsMessage(later(4, 'DB-404'))).streamId;
+  const four = (await ws.receiveTeamsMessage(later(4, 'Please check DB-404.'))).streamId;
   assert.notEqual(four, three); assert.equal(ws.stream('operator', three).deleted, true);
   const project = await ws.createProject('operator', { title: 'Archived project', cwd: home });
   await ws.update('operator', 'stream', four, { projectId: project.id, archived: true });
   await ws.update('operator', 'project', project.id, { archived: true });
-  const five = (await ws.receiveTeamsMessage(later(5, 'DB-404 follow-up'))).streamId;
+  const five = (await ws.receiveTeamsMessage(later(5, 'What is the status of DB-404?'))).streamId;
   assert.notEqual(five, four); assert.equal(ws.stream('operator', four).archived, true);
   assert.equal(ws.stream('operator', five).projectId, null);
 });
