@@ -18,4 +18,4 @@ parents=$(git --no-replace-objects show -s --format=%P "$new")
 read -r first second extra <<< "$parents"
 [[ $first == "$old" && $second =~ ^[0-9a-f]{40}$ && -z $extra ]] || reject
 subject=$(git --no-replace-objects show -s --format=%s "$new")
-[[ $subject == "Hayate-v1 $GITEA_PR_ID $base $second" ]] || reject
+[[ $subject == "Hayate-v2 $GITEA_PR_ID $base $old $second" ]] || reject
