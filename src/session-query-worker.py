@@ -478,7 +478,7 @@ def run_query(req):
     try:
         db.execute("PRAGMA temp_store=MEMORY")
         db.execute("PRAGMA trusted_schema=OFF")
-        db.execute("PRAGMA cache_size=-65536")
+        db.execute("PRAGMA cache_size=-8192")
         db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 512 << 20)
         db.setlimit(sqlite3.SQLITE_LIMIT_SQL_LENGTH, 8192)
         db.setlimit(sqlite3.SQLITE_LIMIT_COLUMN, 64)
@@ -503,8 +503,9 @@ def run_query(req):
         if op == "sessions":
             ref = args.get("sessionId")
             if ref:
-                rows = resolve(db, str(ref))[offset:offset + limit]
-                total = len(rows)
+                matches = resolve(db, str(ref))
+                total = len(matches)
+                rows = matches[offset:offset + limit]
             else:
                 total = db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0]
                 rows = db.execute("SELECT session_id,kind,conversation,native_id,title,created_at,updated_at FROM sessions ORDER BY updated_at DESC LIMIT ? OFFSET ?", (limit, offset)).fetchall()

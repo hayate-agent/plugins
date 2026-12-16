@@ -1,5 +1,5 @@
 {
-  "contentDigest": "170ddd6d0c80fb06848ff8b9e4128cce0bb6cc6afda7f4eb451202b5be9e3bb8",
+  "contentDigest": "c6d56734e6f1d7a491ce9d7c1b835703fa0cc875cc87e5991a515d0f428e27ff",
   "coreSHA": "42cf7b19e6991a9b059601e5a302c63dfaeff209",
   "files": [
     {
@@ -1785,12 +1785,12 @@
     {
       "mode": "100644",
       "path": "src/session-query-plugin.ts",
-      "sha256": "d474c54e4fe08bc9ffaad08e350cbf468b1c6f53d9ad2441e0105e76c3661bab"
+      "sha256": "6d1221571935d761a5306e2fef63c7e5a542e8b4ef8184f2b211154310b2b25a"
     },
     {
       "mode": "100644",
       "path": "src/session-query-worker.py",
-      "sha256": "d14617f1baa08c9635bdb285c30997ed5caf71ec3461b78dee02aed863f3ef89"
+      "sha256": "721b9aab97325cc1c4b3a30d27eba16fd2ccea6ae01da569fba9f9ea4c7415d9"
     },
     {
       "mode": "100644",
@@ -2059,8 +2059,13 @@
     },
     {
       "mode": "100644",
+      "path": "test/session-query-pages.test.mjs",
+      "sha256": "a668864377cd5f1e00d455aed28d00947244383bf32521c9926aff935ed69b64"
+    },
+    {
+      "mode": "100644",
       "path": "test/session-query-stop.test.mjs",
-      "sha256": "5d86ad5947ad5f7d239a1afb35d81ae30d2900ef918f67f8ac7435e40af51d20"
+      "sha256": "543981ee29077098bcfd4ec75c3a135e45b6a4b8052810e8e8b11e75efaf05a0"
     },
     {
       "mode": "100644",
@@ -2660,5 +2665,5 @@
   ],
   "historyPolicy": "fresh snapshot; no private source ancestry or author metadata",
   "schema": 1,
-  "sourceSHA": "c0544c0c88b726805fa3cf9f100663aaf980fc93"
+  "sourceSHA": "6ffd0d9c77e46fc2d5eda7d3c36ae98f424b8aac"
 }
