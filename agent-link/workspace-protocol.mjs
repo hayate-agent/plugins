@@ -269,7 +269,12 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
     if (input.action === 'submission-status') {
       if (typeof input.id !== 'string') throw deny();
       const prior = workspace.stream(owner, input.streamId).messages?.find(item => item.id === input.id && item.role === 'user');
-      return { status: prior ? (prior.accepted ? 'accepted' : 'unknown') : 'unknown' };
+      if (!prior?.accepted) return {status:'unknown'};
+      if (input.assignmentState === 1 && workspace.orders?.assignmentState) {
+        const state = workspace.orders.assignmentState('plugin:workspaces:'+input.streamId, input.id);
+        if (state) return {status:'accepted',assignmentState:state};
+      }
+      return {status:'accepted'};
     }
     // stream-delta-v1 fallback. Workspace streams publish no delta log yet, so a
     // client always resynchronizes by loading one bounded page (never a replay).

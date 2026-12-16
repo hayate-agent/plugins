@@ -92,6 +92,15 @@ test('machine grant: per-WebUI issue, roster, chat accepted vs the target\'s own
   const settled=eventId=>machine(route.replace('/assignment','/settled'),{method:'POST',token:grantA.token,body:{eventId,streamId:sent.json.streamId}});
   assert.deepEqual((await settled(payload.eventId)).json,{settled:true});
   assert.deepEqual((await settled(payload.eventId+10)).json,{settled:false});
+  const state={version:1,counts:{running:0,ready:0,paused:1,blocked:2,completed:0,cancelled:0},questions:1,held:0,assessments:0};
+  peers.workspace.orders={assignmentState:(parent,id)=>{
+    assert.equal(parent,'plugin:workspaces:'+sent.json.streamId);assert.equal(id,sent.json.messageId);
+    return {...state,private:'never relay'};
+  }};
+  const probe=eventId=>machine(route.replace('/assignment','/settled'),{method:'POST',token:grantA.token,body:{eventId,streamId:sent.json.streamId,assignmentState:1}});
+  assert.deepEqual((await probe(payload.eventId)).json,{settled:true,assignmentState:state});
+  assert.deepEqual((await probe(payload.eventId+1)).json,{settled:false});
+  delete peers.workspace.orders;
   assert.deepEqual(answered.messages.filter(m => m.text === text || m.text === 'Remote answer').map(m => m.text), [text, 'Remote answer']);
 
   // Lost answer -> retry with the same key: the same chat and message, nothing delivered twice.
