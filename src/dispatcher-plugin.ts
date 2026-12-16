@@ -74,6 +74,9 @@ export function dispatcherPlugin(get: () => Dispatcher | undefined): PluginModul
           if (input.requestId !== undefined && typeof input.requestId !== "string") throw Error("Invalid requestId");
           const rows = dispatcher.store.list(context.sessionKey).filter(row =>
             (input.id === undefined || row.id === input.id) && (input.requestId === undefined || row.requestId === input.requestId));
+          const viewsFor = (ids: string[]) => (dispatcher.store as {
+            dispatchViews?(key: string, ids: string[]): Record<string, unknown>;
+          }).dispatchViews?.(context.sessionKey, ids);
           if (input.field !== undefined) {
             if (!["input", "checkpoint", "result", "decisions"].includes(String(input.field)) || rows.length !== 1 || (!input.id && !input.requestId)) throw Error("Field retrieval requires one exact task");
             const charOffset = integer("charOffset", 0, Number.MAX_SAFE_INTEGER);
@@ -82,7 +85,7 @@ export function dispatcherPlugin(get: () => Dispatcher | undefined): PluginModul
             // An empty final result is not evidence that the execution is running.
             // Keep lifecycle evidence on every paginated field read, including
             // paused/blocked records whose useful outcome is in the checkpoint.
-            return JSON.stringify({ id: row.id, status: row.status, diagnostic: diagnostic(row),
+            return JSON.stringify({ id: row.id, status: row.status, dispatchStatus: viewsFor([row.id])?.[row.id], diagnostic: diagnostic(row),
               mandate: row.dependency ? { taskId: row.dependency.taskId, expiresAt: row.dependency.expiresAt ?? null } : null,
               checkpointAvailable: !!row.checkpoint, resultAvailable: !!row.result,
               field: input.field, charOffset, text: value.slice(charOffset, charOffset + 8000),
@@ -90,7 +93,9 @@ export function dispatcherPlugin(get: () => Dispatcher | undefined): PluginModul
           }
           const offset = integer("offset", 0, Number.MAX_SAFE_INTEGER), limit = integer("limit", 10, 20);
           if (!limit) throw Error("Invalid limit");
-          const tasks = rows.slice(offset, offset + limit).map(row => ({ id: row.id, requestId: row.requestId, status: row.status,
+          const page = rows.slice(offset, offset + limit);
+          const views = viewsFor(page.map(row => row.id));
+          const tasks = page.map(row => ({ id: row.id, requestId: row.requestId, status: row.status, dispatchStatus: views?.[row.id],
             mandate: row.dependency ? { taskId: row.dependency.taskId, expiresAt: row.dependency.expiresAt ?? null } : null,
             decisions: receipts(row).map(({ requestId, state, recordedAt, appliedAt }) => ({ requestId, state, recordedAt, appliedAt })),
             restarts: row.restarts, parentStopped: row.parentStopped, workerRetry: (row as { workerRetry?: { attempts: number; nextAt: number } }).workerRetry, diagnostic: diagnostic(row), taskContext: taskContextLabel(row.id, row.dependency?.anchor?.outputTags, !!row.dependency?.anchor), workerExecution: executionLabel(row.execution), classifier: row.classifier ? { kind: "dispatcher-classifier", requested: executionLabel(row.classifier.requested), actual: executionLabel(row.classifier.actual) } : null,

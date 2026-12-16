@@ -149,17 +149,27 @@ export class WorkItemsMachine {
     };
     requireActive();
     if (operation === 'settled') {
-      exactFields(input, ['eventId','streamId']);
+      exactFields(input, ['eventId','streamId','assignmentState']);
       if (!Number.isSafeInteger(input.eventId) || input.eventId < 1 || typeof input.streamId !== 'string' || !TASK_ID.test(input.streamId)) throw fail(400,'Invalid assignment receipt');
       if (!hub.list(grant.owner).some(a => a.id === agentId)) throw fail(404,'Agent not found');
       const key = `wi-assign-${grant.connection}-${agentId}-${input.eventId}`;
       const stream = await call(agentId,'messages',{action:'read',streamId:input.streamId});
       requireActive();
       // workspace.page spreads the stream metadata at top level; messages are paged.
-      if (stream?.creationKey !== stableUuid(key,'chat') || stream.busy || stream.activity || !['completed','failed','interrupted'].includes(stream.phase)) return json(res,200,{settled:false});
-      const receipt=await call(agentId,'messages',{action:'submission-status',streamId:input.streamId,id:stableUuid(key,'message')});
+      if (stream?.creationKey !== stableUuid(key,'chat')) return json(res,200,{settled:false});
+      const settled=!stream.busy && !stream.activity && ['completed','failed','interrupted'].includes(stream.phase);
+      if (!settled && input.assignmentState!==1) return json(res,200,{settled:false});
+      const receipt=await call(agentId,'messages',{action:'submission-status',streamId:input.streamId,id:stableUuid(key,'message'),...(input.assignmentState===1?{assignmentState:1}:{})});
       requireActive();
-      return json(res,200,{settled:receipt?.status==='accepted'});
+      if(receipt?.status!=='accepted')return json(res,200,{settled:false});
+      const state=receipt.assignmentState;
+      if(input.assignmentState===1 && state?.version===1){
+        const counts=Object.fromEntries(['running','ready','paused','blocked','completed','cancelled'].map(k=>[k,state.counts?.[k]]));
+        const {questions,held,assessments}=state;
+        if([...Object.values(counts),questions,held,assessments].every(n=>Number.isSafeInteger(n)&&n>=0&&n<=64))
+          return json(res,200,{settled,assignmentState:{version:1,counts,questions,held,assessments}});
+      }
+      return json(res,200,{settled});
     }
     if (operation === 'connect') {
       exactFields(input, ['connection', 'endpoint', 'code']);

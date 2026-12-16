@@ -301,6 +301,22 @@ export class Workspace {
     for (const run of Array.isArray(runs) ? runs.filter(item => item && typeof item === 'object' && Array.isArray(item.calls)) : []) {
       { const item = record(`run-${String(run.id).slice(0, 40)}`, run.stopped === true ? 'interrupted' : run.failed === true ? 'failed' : 'returned', run.goal, Number.isFinite(run.at) ? run.at : 0, run.calls, run); if (typeof run.orderId === 'string' && /^[A-Za-z0-9-]{1,70}$/.test(run.orderId)) item.order = run.orderId; records.push(item); }
     }
+    // The stream owner was checked above. Ask only for dispatches already visible
+    // in this chat; never expose another session's ledger or attach this to storage.
+    const ids = [...new Set(records.map(run => run.dispatchId).filter(Boolean))].slice(0, 64);
+    if (ids.length && this.orders?.dispatchViews) {
+      try {
+        const views = this.orders.dispatchViews('plugin:workspaces:' + streamId, ids);
+        for (const item of records) {
+          const view = item.dispatchId && views[item.dispatchId];
+          if (!view || !['checking','held','waiting','retry','paused','blocked','cancelled','verified','expired','stopped','unresolved'].includes(view.phase)) continue;
+          item.dispatchStatus = { phase: view.phase,
+            ...(Number.isSafeInteger(view.causeStep) && view.causeStep > 0 && view.causeStep <= 6 ? {causeStep:view.causeStep} : {}),
+            ...(Number.isSafeInteger(view.nextAt) && view.nextAt > 0 && view.nextAt < 8640000000000000 ? {nextAt:view.nextAt} : {}),
+            ...(view.hostRead === true ? {hostRead:true} : {}) };
+        }
+      } catch { /* Optional display capability, older hosts still work. */ }
+    }
     // The Dispatcher's whole plan (every sub-task with its role and what it does, also those not started yet) travels once per
     // dispatch, on its newest record. Display only; the Core derives it from its own checkpoint, never from worker text.
     const planned = new Set();
