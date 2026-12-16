@@ -120,8 +120,15 @@ export function sessionQueryPlugin(source: SessionHistorySource): PluginModule {
           let building = false;
           if (state.promise) {
             // Cold index: wait for completion so the answer is complete; give up (and say so) only after FIRST_BUILD_WAIT_MS.
-            const waited = await Promise.race([state.promise, new Promise<"late">(r => setTimeout(() => r("late"), FIRST_BUILD_WAIT_MS))]);
-            building = waited === "late";
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            const deadline = new Promise<"late">(resolve => {
+              timer = setTimeout(() => resolve("late"), FIRST_BUILD_WAIT_MS);
+            });
+            try {
+              building = await Promise.race([state.promise, deadline]) === "late";
+            } finally {
+              clearTimeout(timer);
+            }
           }
           signal.throwIfAborted();
           const outcome = state.result;

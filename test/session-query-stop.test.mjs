@@ -49,3 +49,31 @@ test('catalog failure does not block later calls', async () => {
  let calls = 0; const h = setup(async () => { if (calls++ === 0) throw Error('synthetic'); return cat(); });
  assert.equal((await h.invoke()).ok, false); assert.equal((await h.invoke()).ok, true); await h.stop();
 });
+
+for (const late of [false, true]) {
+ test(`first build wait releases its timer (deadline wins: ${late})`, async t => {
+  const schedule = globalThis.setTimeout;
+  const cancel = globalThis.clearTimeout;
+  const active = new Set();
+  let waits = 0;
+  t.mock.method(globalThis, 'setTimeout', (callback, ms, ...args) => {
+   if (ms !== 90_000) return schedule(callback, ms, ...args);
+   waits++;
+   const handle = schedule(callback, ms, ...args);
+   active.add(handle);
+   if (late) queueMicrotask(callback);
+   return handle;
+  });
+  t.mock.method(globalThis, 'clearTimeout', handle => {
+   active.delete(handle);
+   cancel(handle);
+  });
+  const h = setup(cat);
+  t.after(async () => { for (const handle of active) cancel(handle); await h.stop(); });
+  const result = await h.invoke();
+  assert.equal(waits, 1);
+  assert.equal(active.size, 0);
+  assert.equal(result.coverage.reasons.includes('index_building'), late);
+  if (!late) assert.equal(result.coverage.complete, true);
+ });
+}
