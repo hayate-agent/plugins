@@ -80,13 +80,17 @@ function settledPlan(plan, records) {
   const rank = { pending: 0, running: 1, done: 2, gap: 2 };
   return { ...plan, steps: plan.steps.map(step => {
     const own = records.filter(record => record.step === step.id && (plan.mode === 'parallel') === (record.parallel === true));
-    if (own.some(record=>record.state==='pending' && record.dispatchStatus?.reason)) return {...step,state:'pending'};
+    if (own.some(record => record.state === 'pending' && dispatchHeld(record.dispatchStatus))) return { ...step, state: 'pending' };
     if (own.some(record => ['active', 'queued', 'pending'].includes(record.state))) return step.state === 'pending' ? { ...step, state: 'running' } : step;
     const last = own.sort((a, b) => b.updatedAt - a.updatedAt)[0];
     if (!last) return step;
     const state = last.state === 'returned' ? 'done' : ['failed', 'interrupted'].includes(last.state) ? 'gap' : step.state;
     return rank[state] >= rank[step.state] ? { ...step, state } : step;
   }) };
+}
+
+function dispatchHeld(view) {
+  return view && view.phase !== 'checking' && (view.reason || ['blocked', 'unresolved', 'paused', 'stopped', 'cancelled', 'expired'].includes(view.phase));
 }
 
 export class Workspace {
@@ -316,14 +320,18 @@ export class Workspace {
         const views = this.orders.dispatchViews('plugin:workspaces:' + streamId, ids);
         for (const item of records) {
           const view = item.dispatchId && views[item.dispatchId];
-          if (!view || !['checking','held','waiting','retry','paused','blocked','cancelled','verified','expired','stopped','unresolved'].includes(view.phase)) continue;
+          if (!view || !['executing','checking','held','waiting','retry','paused','blocked','cancelled','verified','expired','stopped','unresolved'].includes(view.phase)) continue;
           const reason=['order_unresolved','order_closed','order_missing','generation_mismatch','binding_uncertain','binding_revoked',
             'manual_stop','effects_unknown','dependency','backoff','capacity','expired','parent_active','question','unavailable','technical_blocker'].includes(view.reason) ? view.reason : undefined;
-          if (reason && ['queued','active'].includes(item.state) && view.phase!=='checking') item.state='pending';
           item.dispatchStatus = { phase: view.phase,...(reason ? {reason} : {}),
+            ...(Number.isSafeInteger(view.lastWorkerReportAt) && view.lastWorkerReportAt > 0 && view.lastWorkerReportAt < 8640000000000000 ? {lastWorkerReportAt:view.lastWorkerReportAt} : {}),
+            ...(Number.isSafeInteger(view.lastMilestoneAt) && view.lastMilestoneAt > 0 && view.lastMilestoneAt < 8640000000000000 ? {lastMilestoneAt:view.lastMilestoneAt} : {}),
+            ...(view.previousReportHistorical === true ? {previousReportHistorical:true} : {}),
+            ...(typeof view.stalledTool === 'string' && /^[a-zA-Z0-9_.-]{1,128}$/.test(view.stalledTool) ? {stalledTool:view.stalledTool} : {}),
             ...(Number.isSafeInteger(view.causeStep) && view.causeStep > 0 && view.causeStep <= 6 ? {causeStep:view.causeStep} : {}),
             ...(Number.isSafeInteger(view.nextAt) && view.nextAt > 0 && view.nextAt < 8640000000000000 ? {nextAt:view.nextAt} : {}),
             ...(view.hostRead === true ? {hostRead:true} : {}) };
+          if (dispatchHeld(item.dispatchStatus) && ['queued','active'].includes(item.state)) item.state='pending';
         }
       } catch { /* Optional display capability, older hosts still work. */ }
     }

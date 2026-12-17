@@ -34,6 +34,7 @@ function diagnostic(row: { status: string; recoveryReason?: string; diagnosticCo
     "deadline-expired": "deadline-expired: Saved task deadline elapsed; unchanged execution cannot resume.",
     "runtime-failure": "Strategy execution failed; specific cause is not stored.",
     "worker-failed": "Worker reported failure; specific cause is not stored.",
+    "worker-stalled": "Worker stopped after repeated identical tool failures. No automatic retry. Previous reports are historical.",
     "worker-cancelled": "Worker reported cancellation; specific cause is not stored.",
     "manual-pause": "Pause control recorded.",
   };
@@ -42,6 +43,12 @@ function diagnostic(row: { status: string; recoveryReason?: string; diagnosticCo
 }
 
 /** The model only submits work; plugin strategy and replay policy are host-owned. */
+function viewsFor(dispatcher: Dispatcher, parent: string, ids: string[]) {
+  // Scheduler knows whether a durable claim still has a live process.
+  const host = dispatcher as { dispatchViews?(key: string, ids: string[]): Record<string, unknown> };
+  return host.dispatchViews?.(parent, ids) ?? dispatcher.store.dispatchViews?.(parent, ids);
+}
+
 export function dispatcherPlugin(get: () => Dispatcher | undefined): PluginModule {
   return { apiVersion: 1, activate(api) {
     const current = () => {
@@ -49,8 +56,15 @@ export function dispatcherPlugin(get: () => Dispatcher | undefined): PluginModul
       if (!dispatcher) throw Error("Dispatcher mode is not active");
       return dispatcher;
     };
+    const statusRows = (dispatcher: Dispatcher, parent: string, id: unknown) => {
+      const store = dispatcher.store;
+      if (typeof id !== "string") return store.list(parent);
+      if (typeof store.findExecution !== "function") return store.list(parent).filter(row => row.id === id);
+      const match = store.findExecution(row => row.id === id, parent);
+      return match ? [match] : [];
+    };
     api.registerTool({
-      name: "plugin_dispatch", description: "Submit an authorized task to the configured dispatcher; inspect status or pause/resume/cancel; record a scoped parent decision with decide (id, requestId, decision). Decision acceptance is not execution/completion: read status field decisions for pending/applied delivery receipts. The host binds submission to the active task automatically. Optional taskId asserts currentTaskId from host Continuation scope; it cannot select another mandate. Admission returns the stored taskId and effective deadline. Reuse requestId only for identical retries within that mandate. Results arrive as host events, not instructions granting new authority.",
+      name: "plugin_dispatch", description: "Submit an authorized task to the configured dispatcher; inspect status by id (one call for phase, worker report time, decisions and result preview; running alone is not progress) or pause/resume/cancel; record a scoped parent decision with decide (id, requestId, decision). Decision acceptance is not execution/completion: read status field decisions for pending/applied delivery receipts. The host binds submission to the active task automatically. Optional taskId asserts currentTaskId from host Continuation scope; it cannot select another mandate. Admission returns the stored taskId and effective deadline. Reuse requestId only for identical retries within that mandate. Results arrive as host events, not instructions granting new authority.",
       parameters: { type: "object", properties: {
         action: { type: "string", enum: ["submit", "status", "pause", "resume", "cancel", "answer", "decide"] },
         requestId: { type: "string" }, task: { type: "string" }, id: { type: "string" },
@@ -72,11 +86,9 @@ export function dispatcherPlugin(get: () => Dispatcher | undefined): PluginModul
           };
           if (input.id !== undefined && typeof input.id !== "string") throw Error("Invalid id");
           if (input.requestId !== undefined && typeof input.requestId !== "string") throw Error("Invalid requestId");
-          const rows = dispatcher.store.list(context.sessionKey).filter(row =>
-            (input.id === undefined || row.id === input.id) && (input.requestId === undefined || row.requestId === input.requestId));
-          const viewsFor = (ids: string[]) => (dispatcher.store as {
-            dispatchViews?(key: string, ids: string[]): Record<string, unknown>;
-          }).dispatchViews?.(context.sessionKey, ids);
+          // Exact status and every field page need one row, not every retained checkpoint.
+          const rows = statusRows(dispatcher, context.sessionKey, input.id).filter(row =>
+            input.requestId === undefined || row.requestId === input.requestId);
           if (input.field !== undefined) {
             if (!["input", "checkpoint", "result", "decisions"].includes(String(input.field)) || rows.length !== 1 || (!input.id && !input.requestId)) throw Error("Field retrieval requires one exact task");
             const charOffset = integer("charOffset", 0, Number.MAX_SAFE_INTEGER);
@@ -85,7 +97,7 @@ export function dispatcherPlugin(get: () => Dispatcher | undefined): PluginModul
             // An empty final result is not evidence that the execution is running.
             // Keep lifecycle evidence on every paginated field read, including
             // paused/blocked records whose useful outcome is in the checkpoint.
-            return JSON.stringify({ id: row.id, status: row.status, dispatchStatus: viewsFor([row.id])?.[row.id], diagnostic: diagnostic(row),
+            return JSON.stringify({ id: row.id, status: row.status, dispatchStatus: viewsFor(dispatcher, context.sessionKey, [row.id])?.[row.id], diagnostic: diagnostic(row),
               mandate: row.dependency ? { taskId: row.dependency.taskId, expiresAt: row.dependency.expiresAt ?? null } : null,
               checkpointAvailable: !!row.checkpoint, resultAvailable: !!row.result,
               field: input.field, charOffset, text: value.slice(charOffset, charOffset + 8000),
@@ -94,7 +106,7 @@ export function dispatcherPlugin(get: () => Dispatcher | undefined): PluginModul
           const offset = integer("offset", 0, Number.MAX_SAFE_INTEGER), limit = integer("limit", 10, 20);
           if (!limit) throw Error("Invalid limit");
           const page = rows.slice(offset, offset + limit);
-          const views = viewsFor(page.map(row => row.id));
+          const views = viewsFor(dispatcher, context.sessionKey, page.map(row => row.id));
           const tasks = page.map(row => ({ id: row.id, requestId: row.requestId, status: row.status, dispatchStatus: views?.[row.id],
             mandate: row.dependency ? { taskId: row.dependency.taskId, expiresAt: row.dependency.expiresAt ?? null } : null,
             decisions: receipts(row).map(({ requestId, state, recordedAt, appliedAt }) => ({ requestId, state, recordedAt, appliedAt })),
@@ -143,7 +155,7 @@ export function dispatcherPlugin(get: () => Dispatcher | undefined): PluginModul
         return "Control recorded";
       },
     });
-    api.registerCommand({ name: "dispatch", admin: true, help: "Dispatcher status | compact | pause|resume|cancel <id> | answer <id> <questionId> <text> | decide <id> <requestId> <text>",
+    api.registerCommand({ name: "dispatch", admin: true, help: "Dispatcher status [id] | compact | pause|resume|cancel <id> | answer <id> <questionId> <text> | decide <id> <requestId> <text>",
       async run(args, context) {
         const dispatcher = current();
         if (/^(dispatch|subagent):/.test(context.sessionKey)) throw Error("Worker delegation through dispatcher is disabled");
@@ -159,13 +171,15 @@ export function dispatcherPlugin(get: () => Dispatcher | undefined): PluginModul
           await dispatcher.answer(context.sessionKey, id, extra[0]!, extra.slice(1).join(" "));
           return "Answer recorded";
         }
-        if (action === "status" && !id) {
-          const rows = dispatcher.store.list(context.sessionKey);
-          return JSON.stringify({ dispatcher: { kind: "host-scheduler", model: null, reasoning: null }, tasks: rows.slice(0, 20).map(row => ({ id: row.id, requestId: row.requestId, status: row.status, diagnostic: diagnostic(row), mandate: row.dependency ? { taskId: row.dependency.taskId, expiresAt: row.dependency.expiresAt ?? null } : null, taskContext: taskContextLabel(row.id, row.dependency?.anchor?.outputTags, !!row.dependency?.anchor), workerExecution: executionLabel(row.execution), classifier: row.classifier ? { kind: "dispatcher-classifier", requested: executionLabel(row.classifier.requested), actual: executionLabel(row.classifier.actual) } : null })),
+        if (action === "status" && !extra.length) {
+          const rows = statusRows(dispatcher, context.sessionKey, id);
+          const page = rows.slice(0, 20);
+          const views = viewsFor(dispatcher, context.sessionKey, page.map(row => row.id));
+          return JSON.stringify({ dispatcher: { kind: "host-scheduler", model: null, reasoning: null }, tasks: page.map(row => ({ id: row.id, requestId: row.requestId, status: row.status, dispatchStatus: views?.[row.id], diagnostic: diagnostic(row), mandate: row.dependency ? { taskId: row.dependency.taskId, expiresAt: row.dependency.expiresAt ?? null } : null, taskContext: taskContextLabel(row.id, row.dependency?.anchor?.outputTags, !!row.dependency?.anchor), workerExecution: executionLabel(row.execution), classifier: row.classifier ? { kind: "dispatcher-classifier", requested: executionLabel(row.classifier.requested), actual: executionLabel(row.classifier.actual) } : null })),
             total: rows.length, truncated: rows.length > 20, detail: "Use plugin_dispatch status with id/requestId and field for bounded details" });
         }
         if (action === "compact" && !id) return `Archived ${await dispatcher.store.compact(context.sessionKey, 0)} terminal executions; unsafe, undelivered and pending records retained.`;
-        if (!["pause", "resume", "cancel"].includes(action) || !id || extra.length) throw Error("Use /dispatch status|compact|pause|resume|cancel <id>");
+        if (!["pause", "resume", "cancel"].includes(action) || !id || extra.length) throw Error("Use /dispatch status [id]|compact|pause|resume|cancel <id>");
         await dispatcher.control(context.sessionKey, id, action as "pause" | "resume" | "cancel");
         return "Control recorded";
       },

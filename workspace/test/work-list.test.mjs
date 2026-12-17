@@ -121,6 +121,12 @@ test('dispatcher runs carry what each sub-task does and the whole plan travels o
   const held=workspace.work('operator',stream.id).records.find(run=>run.id==='run-turn-666666666666');
   assert.equal(held.state,'pending');
   assert.equal(held.dispatchPlan.steps[1].state,'pending');
+  const blocked = {phase:'blocked', stalledTool:'plugin_dispatch_plan_history', lastWorkerReportAt:59, lastMilestoneAt:42, previousReportHistorical:true};
+  workspace.orders.dispatchViews = () => ({[dispatchId]:{...blocked, error:'private'}});
+  const stalled = workspace.work('operator',stream.id).records.find(run=>run.id==='run-turn-666666666666');
+  assert.equal(stalled.state, 'pending');
+  assert.deepEqual(stalled.dispatchStatus, blocked);
+  assert.equal(stalled.dispatchPlan.steps[1].state,'pending');
   workspace.orders=undefined;
   const records = workspace.work('operator', stream.id).records.filter(run => run.dispatchId === dispatchId);
   const running = records.find(run => run.id === 'run-turn-666666666666'), done = records.find(run => run.id === 'run-turn-555555555555');
