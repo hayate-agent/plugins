@@ -17,6 +17,11 @@ test('installed v1 host registers API decision bridge and evidence-bound reviewe
     const state = { root: dir, fingerprint: 'a'.repeat(64), worktreeFingerprint: 'work', targetFingerprint: 'target', paths: ['a'], commitPaths: ['old'], remote: 'origin', ref: 'refs/heads/topic', tree: 'b'.repeat(40) };
     const host = new PluginHost();
     await host.load([], { agent: 'test', home: dir, cwd: dir, executionContexts: { get: () => ({ cwd: dir, directories: [dir] }) } }, [], [], [createPlugin(undefined, async () => state)]);
+    const slash = host.commands.get('commit-and-push');
+    assert.equal(slash.admin,true);
+    const args = JSON.stringify({paths:['a'],remote:'origin',ref:state.ref,message:'change'});
+    const { requestId: previewId } = JSON.parse(await slash.run('--preview ' + args, {sessionKey:'chat',operatorAuthorized:true}));
+    assert.match(await host.commands.get('commit_push_decision').run('show ' + previewId,{sessionKey:'chat'}),/commitPaths/);
     const requestTool = host.tools.get('plugin_commit_and_push_request_decision');
     const command = host.commands.get('commit_push_decision');
     const service = host.services.get('commit-and-push-decisions').implementation;

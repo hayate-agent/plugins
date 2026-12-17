@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { request } from 'node:https';
 import { tlsFixture } from './tls-fixture.mjs';
 import { setup } from '../../agent-link/test/fixture.mjs';
-import { stableUuid } from '../work-items-machine.mjs';
+import { stableUuid, assignmentProjection } from '../work-items-machine.mjs';
 
 const CONNECTION_A = 'webui-0123456789abcdef', CONNECTION_B = 'webui-fedcba9876543210';
 async function until(fn, ms = 8000) { const end = Date.now() + ms; for (;;) { const v = await fn(); if (v) return v; if (Date.now() > end) throw Error('deadline'); await new Promise(r => setTimeout(r, 25)); } }
@@ -176,4 +176,11 @@ test('machine grant: reconcile adapter receipts by the exact target stream and m
   adapter = 'refused';
   assert.equal((await deliver(5)).status, 502);
   assert.equal(queries, 4, 'only ambiguous or ID-less receipts query the target');
+});
+
+test('v2 permits only bounded counts, typed causes and secret-free direct receipts',()=>{
+  const state={version:2,counts:{running:0,ready:0,blocked:0,paused:0,cancelled:0,completed:0},questions:0,held:0,assessments:0,answered:0,reasons:[],direct:{state:'unavailable',effects:'clear',capability:'wrong_account',recovered:true}};
+  assert.deepEqual(assignmentProjection({...state,private:'x',direct:{...state.direct,token:'private'}}),state);
+  assert.equal(assignmentProjection({...state,reasons:['secret']}),undefined);
+  assert.equal(assignmentProjection({...state,direct:{state:'interrupted'}}),undefined);
 });

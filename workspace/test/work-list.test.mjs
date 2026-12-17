@@ -117,6 +117,11 @@ test('dispatcher runs carry what each sub-task does and the whole plan travels o
   activity('turn-555555555555', 'completed', { id: 0, role: 'simple', index: 0, of: 3, title: 'Read the core repo' }, plan);
   await saved(workspace);
   activity('turn-666666666666', 'running', { id: 1, role: 'high', index: 1, of: 3, title: 'Find the\u001b root cause' }, plan);
+  workspace.orders={list:()=>[],dispatchViews:()=>({[dispatchId]:{phase:'held',reason:'order_unresolved'}})};
+  const held=workspace.work('operator',stream.id).records.find(run=>run.id==='run-turn-666666666666');
+  assert.equal(held.state,'pending');
+  assert.equal(held.dispatchPlan.steps[1].state,'pending');
+  workspace.orders=undefined;
   const records = workspace.work('operator', stream.id).records.filter(run => run.dispatchId === dispatchId);
   const running = records.find(run => run.id === 'run-turn-666666666666'), done = records.find(run => run.id === 'run-turn-555555555555');
   assert.equal(running.stepTitle, 'Find the  root cause'.replace(/\s+/g, ' ')); assert.equal(running.stepIndex, 1); assert.equal(running.stepOf, 3);
@@ -132,10 +137,10 @@ test('dispatcher runs carry what each sub-task does and the whole plan travels o
   await saved(workspace);
   workspace.orders = {list:()=>[],dispatchViews(key, ids){
     assert.equal(key,input.sessionKey);assert.deepEqual(ids,[dispatchId]);
-    return {[dispatchId]:{phase:'held',causeStep:1,unsafe:'not public'}};
+    return {[dispatchId]:{phase:'held',causeStep:1,reason:'order_unresolved',unsafe:'not public'}};
   }};
   const latest = workspace.work('operator', stream.id).records.find(run => run.dispatchId === dispatchId && run.dispatchPlan);
-  assert.deepEqual(latest.dispatchStatus,{phase:'held',causeStep:1});
+  assert.deepEqual(latest.dispatchStatus,{phase:'held',causeStep:1,reason:'order_unresolved'});
   assert.throws(()=>workspace.work('other',stream.id));
   workspace.orders=undefined;
   const settled = latest.dispatchPlan;

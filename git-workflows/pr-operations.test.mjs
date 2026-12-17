@@ -212,3 +212,20 @@ test('rejects invalid targets and exposes Forgejo merge limitations', () => {
   assert.deepEqual(JSON.parse(args[args.indexOf('--data') + 1]), { Do: 'squash', head_commit_id: common.expectedHead });
   assert.throws(() => commandFor({ ...common, provider: 'forgejo', operation: 'merge', number: 7, expectedBase: undefined }), /expectedBase/);
 });
+
+for(const status of ['wrong_account','missing_right','wrong_connector','unknown','verified']) test('exact assigned tea connector: '+status,async()=>{
+  const input={...common,provider:'forgejo',expectedHost:'https://forge.example',operation:'review',number:7,body:'checked',verdict:'approve'};
+  const reported=[],writes=[];
+  const assignment={requirement:{capability:'forgejo.review',account:'reviewer',repository:input.expectedHost+'/'+(status==='wrong_connector'?'other/repo':input.repo)},report:s=>reported.push(s)};
+  const run=async(exe,args)=>{
+    if(args[0]==='logins')return JSON.stringify([{name:input.login,url:input.expectedHost,token:'private'}]);
+    assert.equal(args[args.indexOf('--login')+1],input.login);
+    if(args.includes('--method')){writes.push(args);return 'submitted';}
+    if(args.at(-1)==='/user')return status==='unknown'?'invalid':JSON.stringify({login:status==='wrong_account'?'impostor':'reviewer'});
+    if(args.at(-1)==='/repos/'+input.repo)return JSON.stringify({full_name:input.repo,permissions:{pull:true,push:status!=='missing_right'}});
+    return JSON.stringify({state:'open',head:{sha:input.expectedHead},base:{sha:input.expectedBase}});
+  };
+  const result=runOperation(input,{assignment,run});
+  if(status==='verified') assert.equal(await result,'submitted'); else await assert.rejects(result,/not verified/);
+  assert.deepEqual(reported,[status]);assert.equal(writes.length,status==='verified'?1:0);
+});

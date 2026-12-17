@@ -15,7 +15,7 @@ import { Store } from '../shared/store.mjs';
 export const MACHINE_PREFIX = '/api/work-items-machine/v1';
 export const GRANTS_PATH = '/api/workspace/work-items/machine-grants';
 const TITLES = { install: 'Connect Work Items', assignment: 'Work Items assignment' };
-const PROBED = ['work-items-central-v1', 'async-chat-create-v1'];
+const PROBED = ['assignment-state-v2','work-items-central-v1', 'async-chat-create-v1'];
 const CONNECTION = /^webui-[0-9a-f]{16}$/, AGENT = /^[A-Za-z0-9_-]{1,128}$/;
 const ENROLLMENT_CODE = /^[A-Za-z0-9_-]{32}$/;
 const TASK_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -57,6 +57,23 @@ function assignmentMessage(connection, ref) {
   return `New Work Items assignment in ${connection}: ${ref}.
 
 Read this task using the Work Items get_task operation (native connection ${connection} or MCP server work-items-${connection}). If it is assigned to you, work on it and update it via Work Items. If it is no longer assigned to you or cannot be read, report that without acting on it.`;
+}
+
+const reasons = new Set(['order_unresolved','order_closed','order_missing','generation_mismatch','binding_uncertain','binding_revoked',
+  'manual_stop','effects_unknown','dependency','backoff','capacity','expired','parent_active','question','unavailable','technical_blocker']);
+// Closed projection: don't forward any model output, call/turn IDs, account names or errors.
+export function assignmentProjection(state) {
+  const counts=Object.fromEntries(['running','ready','paused','blocked','completed','cancelled'].map(k=>[k,state.counts?.[k]]));
+  const {questions,held,assessments,answered,direct:d}=state;
+  if (![...Object.values(counts),questions,held,assessments,answered].every(n=>Number.isSafeInteger(n)&&n>=0&&n<=64) ||
+      !Array.isArray(state.reasons) || state.reasons.length>reasons.size || !state.reasons.every(r=>reasons.has(r))) return;
+  const result={version:2,counts,questions,held,assessments,answered,reasons:state.reasons};
+  if (d!==undefined) {
+    if (!['running','result','failed','interrupted','unavailable','stopped'].includes(d?.state) || !['clear','unknown'].includes(d.effects)) return;
+    result.direct={state:d.state,effects:d.effects,...(d.recovered===true ? {recovered:true} : {}),
+      ...(['verified','wrong_account','missing_right','wrong_connector','unknown'].includes(d.capability) ? {capability:d.capability} : {})};
+  }
+  return result;
 }
 
 export class WorkItemsMachine {
@@ -158,11 +175,15 @@ export class WorkItemsMachine {
       // workspace.page spreads the stream metadata at top level; messages are paged.
       if (stream?.creationKey !== stableUuid(key,'chat')) return json(res,200,{settled:false});
       const settled=!stream.busy && !stream.activity && ['completed','failed','interrupted'].includes(stream.phase);
-      if (!settled && input.assignmentState!==1) return json(res,200,{settled:false});
-      const receipt=await call(agentId,'messages',{action:'submission-status',streamId:input.streamId,id:stableUuid(key,'message'),...(input.assignmentState===1?{assignmentState:1}:{})});
+      if (!settled && ![1,2].includes(input.assignmentState)) return json(res,200,{settled:false});
+      const receipt=await call(agentId,'messages',{action:'submission-status',streamId:input.streamId,id:stableUuid(key,'message'),...([1,2].includes(input.assignmentState)?{assignmentState:input.assignmentState}:{})});
       requireActive();
       if(receipt?.status!=='accepted')return json(res,200,{settled:false});
       const state=receipt.assignmentState;
+      if(input.assignmentState===2 && state?.version===2){
+        const projection = assignmentProjection(state);
+        return json(res,200,projection ? {settled,assignmentState:projection} : {settled:false});
+      }
       if(input.assignmentState===1 && state?.version===1){
         const counts=Object.fromEntries(['running','ready','paused','blocked','completed','cancelled'].map(k=>[k,state.counts?.[k]]));
         const {questions,held,assessments}=state;
@@ -181,7 +202,7 @@ export class WorkItemsMachine {
       if (result?.connected !== true || result.connection !== grant.connection) throw fail(502, 'The agent did not confirm Work Items setup');
       return json(res, 200, { status: 'accepted', connected: true, connection: grant.connection });
     }
-    let key, text;
+    let key, text, assignment;
     if (operation === 'install') {
       exactFields(input, ['code', 'day', 'async']);
       if (typeof input.code !== 'string' || !ENROLLMENT_CODE.test(input.code)) throw fail(400, 'Invalid enrollment code');
@@ -189,13 +210,20 @@ export class WorkItemsMachine {
       key = `wi-install-${grant.connection}-${agentId}-${input.day}`;
       text = installMessage(grant, input.code);
     } else {
-      exactFields(input, ['eventId', 'taskRef', 'async']);
+      exactFields(input, ['eventId', 'taskRef', 'async','binding','requirement']);
+      if (input.binding !== undefined && input.binding !== 2 || input.requirement !== undefined && input.binding !== 2) throw fail(400,'Invalid binding');
       if (!Number.isSafeInteger(input.eventId) || input.eventId < 1 || typeof input.taskRef !== 'string' || input.taskRef.length > 96) throw fail(400, 'Invalid Work Items assignment');
       const [kind, connection, encoded, ...extra] = input.taskRef.split('.');
       if (kind !== 'task' || !encoded || extra.length || !/^[A-Za-z0-9_-]{48}$/.test(encoded) || !TASK_ID.test(Buffer.from(encoded, 'base64url').toString('utf8'))) throw fail(400, 'Invalid Work Items task reference');
       if (connection !== grant.connection) throw fail(403, 'Foreign Work Items connection');
       key = `wi-assign-${grant.connection}-${agentId}-${input.eventId}`;
       text = assignmentMessage(grant.connection, input.taskRef);
+      if (input.binding === 2) {
+        const r = input.requirement;
+        if (r !== undefined && (!r || r.capability !== 'forgejo.review' || typeof r.account !== 'string' || !/^[A-Za-z0-9_.-]{1,100}$/.test(r.account) ||
+            typeof r.repository !== 'string' || !/^https:\/\/[A-Za-z0-9.-]+(?::[0-9]+)?\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(r.repository))) throw fail(400,'Invalid review requirement');
+        assignment={event:input.eventId,task:input.taskRef,...(r ? {requirement:{capability:r.capability,account:r.account,repository:r.repository}} : {})};
+      }
     }
     if (input.async !== undefined && typeof input.async !== 'boolean') throw fail(400, 'Invalid async flag');
     if (!hub.list(grant.owner).some(a => a.id === agentId)) throw fail(404, 'Agent not found');
@@ -210,7 +238,7 @@ export class WorkItemsMachine {
     requireActive();
     const address = { streamId: stream.id, id: messageId };
     let receipt, sendError;
-    try { receipt = await call(agentId, 'messages', { action: 'send', ...address, text }); }
+    try { receipt = await call(agentId, 'messages', { action: 'send', ...address, text, ...(assignment ? {assignment} : {}) }); }
     catch (error) { sendError = error; }
     // Hayate includes the caller's ID in its receipt. Pi and Hermes can omit it, or refuse to replay a
     // send after a lost response. In those cases ask the same target about this exact stream and ID.
@@ -218,7 +246,7 @@ export class WorkItemsMachine {
       if (sendError?.status === 404) throw sendError;
       if (receipt?.id !== undefined || receipt?.accepted === false || receipt?.refused) throw fail(502, 'The agent did not confirm receipt of this Work Items message');
       requireActive();
-      const status = await call(agentId, 'messages', { action: 'submission-status', ...address }, 5000).catch(() => null);
+      const status = await call(agentId, 'messages', { action: 'submission-status', ...address, ...(assignment ? {expectedAssignment:assignment} : {}) }, 5000).catch(() => null);
       if (status?.status !== 'accepted') throw sendError ?? fail(502, 'The agent did not confirm receipt of this Work Items message');
     }
     // Accepted = the agent took the message. Whether it acts on it is its answer, observed elsewhere.

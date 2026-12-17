@@ -14,6 +14,48 @@ export function createPlugin(workflowDependencies, preview = previewDecision) { 
       registerDecisionCommand(api, store);
       api.registerService('commit-and-push-decisions', 1, createDecisionService(store, api.executionContexts));
     }
+    async function requestDecision({ paths, remote, ref, noPush }, { sessionKey, signal }) {
+      const service = api.services?.get('commit-and-push-decisions');
+      if (service?.version !== 1 || typeof service.implementation?.requestDecision !== 'function') {
+        throw new Error('Commit-and-push decision request service unavailable.');
+      }
+      const state = await preview({ executionContexts: api.executionContexts, sessionKey, paths, remote, ref, noPush, signal });
+      return JSON.stringify(await service.implementation.requestDecision(state, { sessionKey, signal }));
+    }
+    const active = new Set();
+    api.registerCommand?.({
+      name: 'commit-and-push', admin: true,
+      help: 'Optional --preview requests a decision only. Review and commit selected paths. JSON: paths[], remote, ref, message, optional noPush.',
+      async run(args, context) {
+        if (!context?.operatorAuthorized || !context.sessionKey) throw Error('Operator required');
+        let input;
+        const previewOnly = /^--preview\s/.test(args);
+        try { input = JSON.parse(previewOnly ? args.slice(9) : args); } catch { /* usage below */ }
+        if (!Array.isArray(input?.paths) || !input.paths.length || !input.paths.every(p => typeof p === 'string' && p) ||
+            !['remote','ref','message'].every(key => typeof input[key] === 'string' && input[key].trim()) ||
+            Object.keys(input).some(key => !['paths','remote','ref','message','noPush'].includes(key)) ||
+            input.noPush !== undefined && typeof input.noPush !== 'boolean') {
+          context.reportProgress?.('Invalid arguments','blocked');
+          return 'Usage: /commit-and-push {"paths":["file"],"remote":"origin","ref":"refs/heads/branch","message":"…","noPush":true}';
+        }
+        if (active.has(context.sessionKey)) {
+          context.reportProgress?.('Already running','blocked');
+          return 'A commit workflow is already running in this session.';
+        }
+        active.add(context.sessionKey);
+        try {
+          if (previewOnly) {
+            context.reportProgress?.('Decision preview');
+            return await requestDecision(input,context);
+          }
+          const result = await runWorkflow(api,input,context,workflowDependencies);
+          return JSON.stringify(result);
+        } catch (error) {
+          context.reportProgress?.('Inspect Git before retrying',error?.effect === 'unknown' ? 'unknown' : 'failed');
+          return 'Commit workflow did not confirm success. Inspect Git and decisions before retrying.';
+        } finally { active.delete(context.sessionKey); }
+      },
+    });
     api.registerTool({
       name: 'plugin_commit_and_push',
       description: 'Review and validate the session changes, then commit and optionally push. Uses the PI reviewer and trusted decision service by default.',
@@ -49,14 +91,7 @@ export function createPlugin(workflowDependencies, preview = previewDecision) { 
       parameters: { type: 'object', additionalProperties: false, required: ['paths', 'remote', 'ref'], properties: {
         paths: { type: 'array', items: { type: 'string' }, minItems: 1 }, remote: { type: 'string' }, ref: { type: 'string' }, noPush: { type: 'boolean' },
       } },
-      async execute({ paths, remote, ref, noPush }, { sessionKey, signal }) {
-        const service = api.services?.get('commit-and-push-decisions');
-        if (service?.version !== 1 || typeof service.implementation?.requestDecision !== 'function') {
-          throw new Error('Commit-and-push decision request service unavailable.');
-        }
-        const state = await preview({ executionContexts: api.executionContexts, sessionKey, paths, remote, ref, noPush, signal });
-        return JSON.stringify(await service.implementation.requestDecision(state, { sessionKey, signal }));
-      },
+      execute: requestDecision,
     });
     api.registerTool({
       name: 'plugin_commit_and_push_inspect',

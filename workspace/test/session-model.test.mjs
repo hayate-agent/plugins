@@ -7,6 +7,17 @@ import { Workspace } from '../service.mjs';
 import { workspaceRequest } from '../../agent-link/workspace-protocol.mjs';
 import { validateAgentRead, WorkspaceHTTP } from '../../dashboard-api/workspace-http.mjs';
 
+test('command status projects through the authorized workspace stream without a model turn', async t => {
+  const {workspace,stream} = await chat(t);
+  const event = {runId:'job',seq:1,state:'running',command:'commit-and-push',phase:'Review'};
+  workspace.channel.commandStatus({target:stream.id},event);
+  const page = await workspaceRequest(workspace,{shareStandalone:true},'operator','messages',{action:'read',streamId:stream.id});
+  assert.equal(page.commands[0].phase,'Review');
+  assert.equal(page.busy,false);
+  const list = await workspaceRequest(workspace,{shareStandalone:true},'operator','streams',{action:'list'});
+  assert.equal(list.streams[0].command.runId,'job');
+});
+
 // The chat header of the WebUI picks model and reasoning for ONE chat (neutral feature `session-model-v1`), for Hayate agents like for PI hosts.
 const MODELS = [{ ref: 'anthropic/claude-sonnet', reasoning: ['off', 'low', 'high'] }, { ref: 'openai/gpt-x', reasoning: ['off'] }, { ref: 'local/qwen', reasoning: ['off', 'medium', 'xhigh', 'max'] }];
 async function chat(t, hostModels = { list: async () => MODELS }) {

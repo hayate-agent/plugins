@@ -26,6 +26,7 @@ export function createPlugin(overrides = {}) {
         let input;
         try { input = JSON.parse(args); } catch { throw Error('Expected a JSON object; see git-workflows README'); }
         if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('Expected a JSON object');
+        if (api.orders?.reviewRequirement?.(context.sessionKey)) throw Error('Review assignment cannot authorize a merge workflow');
         const work = api.foregroundWork(() => workflow(input, context));
         pending.add(work);
         try { return JSON.stringify(await work); } finally { pending.delete(work); }
@@ -44,7 +45,9 @@ export function createPlugin(overrides = {}) {
       }, required: ['action'], additionalProperties: false },
       async execute(input, context = {}) {
         if (closing) throw Error('Plugin is stopping');
-        const work = api.foregroundWork(() => reviewWorkflow(input, context));
+        const assignment=api.orders?.reviewRequirement?.(context.sessionKey);
+        if (assignment && input.action==='merge') throw Error('Review assignment cannot authorize merge');
+        const work = api.foregroundWork(() => reviewWorkflow(input, {...context,assignment}));
         pending.add(work);
         try { return await work; } finally { pending.delete(work); }
       },
@@ -68,9 +71,10 @@ export function createPlugin(overrides = {}) {
         },
         required: ['provider', 'operation', 'repo'], additionalProperties: false,
       },
-      async execute(input, { signal } = {}) {
+      async execute(input, { signal, sessionKey } = {}) {
         if (closing) throw Error('Plugin is stopping');
-        const work = api.foregroundWork(() => runOperation(input, { signal }));
+        const assignment = api.orders?.reviewRequirement?.(sessionKey);
+        const work = api.foregroundWork(() => runOperation(input, { signal, assignment }));
         pending.add(work);
         try { return await work; } finally { pending.delete(work); }
       },

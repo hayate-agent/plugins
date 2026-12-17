@@ -34,10 +34,14 @@ export function commandFor(input) {
   return ['tea', ['api', ...r, '--method', 'POST', '--data', JSON.stringify({ Do: strategy, head_commit_id: expectedHead }), `/repos/${repo}/pulls/${n}/merge`]];
 }
 
-export async function runOperation(input, { signal, run = runCommand } = {}) {
+export async function runOperation(input, { signal, run = runCommand, assignment } = {}) {
+  if (assignment && ['create','merge','checked-merge'].includes(input.operation)) throw Error('Review assignment cannot authorize this operation');
+  if (assignment && input.provider !== 'forgejo') {
+    await assignment.report('wrong_connector'); throw Error('Review connector mismatch');
+  }
   if (input.operation === 'review-snapshot') {
     if (input.provider === 'forgejo') {
-      const invoke = operation => runOperation({ ...input, operation }, { signal, run });
+      const invoke = operation => runOperation({ ...input, operation }, { signal, run, assignment });
       const parse = raw => {
         let pr;
         try { pr = JSON.parse(raw); } catch { throw Error('Cannot parse PR inspection'); }
@@ -100,9 +104,30 @@ export async function runOperation(input, { signal, run = runCommand } = {}) {
     const expected = normalize(input.expectedHost);
     let logins;
     try { logins = JSON.parse(await run('tea', ['logins', 'list', '--output', 'json'], { signal })); }
-    catch { throw Error('Cannot verify tea login host'); }
+    catch { await assignment?.report('unknown'); throw Error('Cannot verify tea login host'); }
     const matches = Array.isArray(logins) ? logins.filter(item => item?.name === input.login) : [];
-    if (matches.length !== 1 || typeof matches[0].url !== 'string' || normalize(matches[0].url) !== expected) throw Error('tea login does not match expectedHost');
+    if (matches.length !== 1 || typeof matches[0].url !== 'string' || normalize(matches[0].url) !== expected) {
+      await assignment?.report('wrong_connector'); throw Error('tea login does not match expectedHost');
+    }
+    if (assignment && ['review','inspect'].includes(input.operation)) {
+      const {requirement:r}=assignment;
+      let status='wrong_connector';
+      if (r.capability === 'forgejo.review' && r.repository === expected+'/'+input.repo) {
+        // Recheck the *same* tea login and repository, even after an earlier successful read.
+        const get=async path=>JSON.parse(await run('tea',['api','--repo',input.repo,'--login',input.login,path],{signal}));
+        try {
+          const user=await get('/user');
+          if (typeof user.login!=='string') status='unknown';
+          else if (user.login!==r.account) status='wrong_account';
+          else {
+            const repo=await get('/repos/'+input.repo);
+            status=repo.full_name!==input.repo ? 'wrong_connector' : repo.permissions?.push===true ? 'verified' : 'missing_right';
+          }
+        } catch { status='unknown'; }
+      }
+      await assignment.report(status);
+      if (input.operation==='review' && status!=='verified') throw Error('Review capability not verified: '+status);
+    }
     if (['review', 'merge'].includes(input.operation)) {
       const raw = await run('tea', ['api', '--repo', input.repo, '--login', input.login, `/repos/${input.repo}/pulls/${input.number}`], { signal });
       let pr;
