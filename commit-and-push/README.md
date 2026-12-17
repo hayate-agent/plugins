@@ -1,5 +1,19 @@
 # Commit-and-push: integration in progress
 
+## Operator slash command
+
+With this plugin installed, an authenticated operator can request the same
+decision preview as the tool, then run the guarded workflow in that session:
+
+    /commit-and-push --preview {"paths":["file.ts"],"remote":"origin","ref":"refs/heads/topic","message":"Change file"}
+    /commit_push_decision show <request-id>
+
+Inspect the preview and only if authorized use the existing decision command
+to approve that exact state. Then run the same JSON without `--preview`.
+The preview does not authorize or execute a commit. Set `"noPush":true` in
+both requests for commit only. An unknown outcome requires inspecting Git
+before retrying. No workflow is launched for missing or invalid arguments.
+
 ## Protected branches and reviewed destinations
 
 When starting on `main`, `master`, `trunk`, `develop`, `development`,

@@ -6,19 +6,19 @@ import { runOperation } from './pr-operations.mjs';
 export function createReviewWorkflow(run = runOperation, review) {
   const snapshots = new Map();
   const same = (a, b) => ['repo', 'number', 'head', 'base', 'baseOid', 'diffSha256'].every(key => a[key] === b[key]);
-  return async (input, { sessionKey, signal } = {}) => {
+  return async (input, { sessionKey, signal, assignment } = {}) => {
     if (!sessionKey) throw Error('A session key is required');
     const { action, repo, number, id, outcome, findings } = input;
     if (action === 'prepare') {
       const target = { provider: input.provider ?? 'github', repo, number, login: input.login, expectedHost: input.expectedHost };
-      const snap = JSON.parse(await run({ ...target, operation: 'review-snapshot' }, { signal }));
+      const snap = JSON.parse(await run({ ...target, operation: 'review-snapshot' }, { signal,assignment }));
       const reviewId = randomUUID();
       snapshots.set(reviewId, { sessionKey, target, snapshot: snap, outcome: null });
       return JSON.stringify({ reviewId, ...snap });
     }
     const record = snapshots.get(id);
     if (!record || record.sessionKey !== sessionKey) throw Error('Unknown review in this session');
-    const current = async () => JSON.parse(await run({ ...record.target, operation: 'review-snapshot' }, { signal }));
+    const current = async () => JSON.parse(await run({ ...record.target, operation: 'review-snapshot' }, { signal,assignment }));
     if (action === 'review') {
       if (typeof review !== 'function') throw Error('Independent reviewer is not configured');
       // Do not allow a prior result to survive a failed or overlapping review.

@@ -18,6 +18,33 @@ async function setup(t) {
   await service.open(); t.after(async () => { await service.stop(); await rm(home, { recursive: true, force: true }); });
   return { service, home, a, b, bindings };
 }
+test('trusted relay negotiates assignment v2 without giving paired peers a host stamp',async t=>{
+  const {service}=await setup(t),received=[];
+  const id=randomUUID(),streamId=(await service.createStream('operator',{title:'Assignment',idempotencyKey:randomUUID()})).id;
+  const relay={relay:{origin:'https://example.test'}},config={shareStandalone:true,capabilities:['messages']};
+  const ask=(type,input,options=relay)=>workspaceRequest(service,config,'operator',type,input,options);
+  assert.ok(!(await ask('streams',{action:'list'})).features.includes('assignment-state-v2'));
+  service.orders={list:()=>[],assignmentVersion:2,assignmentState:(key,message,version)=>{
+    assert.equal(key,'plugin:workspaces:'+streamId);assert.equal(message,id);return {version};
+  }};
+  assert.ok((await ask('streams',{action:'list'})).features.includes('assignment-state-v2'));
+  await service.channel.start(async input=>received.push(input));
+  const assignment={event:118,task:'task.webui-0123456789abcdef.'+'a'.repeat(48)};
+  const send={action:'send',id,streamId,text:'task',assignment};
+  await assert.rejects(ask('messages',send,{inbound:true}));
+  await ask('messages',send);await ask('messages',send);
+  assert.equal(received.length,1);assert.deepEqual(received[0].assignment,assignment);
+  await assert.rejects(ask('messages',{...send,assignment:{...assignment,event:119}}));
+  assert.deepEqual((await ask('messages',{action:'submission-status',streamId,id,assignmentState:2})).assignmentState,{version:2});
+  assert.equal(service.stream('operator',streamId).messages[0].assignment,undefined);
+  const query={action:'submission-status',streamId,id,answerReceipt:true};
+  assert.deepEqual(await ask('messages',{...query,expectedAssignment:assignment}),{status:'accepted'});
+  assert.deepEqual(await ask('messages',{...query,expectedAssignment:{...assignment,event:119}}),{status:'unknown'});
+  assert.deepEqual(await ask('messages',query),{status:'accepted'});
+  service.orders.answerReceipt=(key,message)=>key==='plugin:workspaces:'+streamId && message===id ? 'running':undefined;
+  assert.deepEqual(await ask('messages',query),{status:'accepted',answerPhase:'running'});
+  assert.deepEqual(await ask('messages',query,{inbound:true}),{status:'accepted'});
+});
 test('bind only the authenticated direct answer to a delivered, still open question in this chat', async t => {
   const { service } = await setup(t);
   const chat = await service.createStream('operator', { title: 'Decision' });

@@ -45,6 +45,23 @@ test('Teams ingress creates one private review chat and delivers once as untrust
   assert.ok(stream.messages.every(m => m.teamsRoute === undefined && m.teamsTask === undefined));
 });
 
+test('verified personal meeting mention admits a request after a greeting once, without an outbound route', async t => {
+  const { ws, delivered } = await open(t);
+  const thread = '19:meeting_synthetic@thread.v2';
+  const text = 'Hello guys\nExample, Ada, could you please help us with this?';
+  const meeting = message({ text, key: sha(thread), teamsMessageId: undefined,
+    target: 'https://teams.cloud.microsoft/l/chat/' + encodeURIComponent(thread) + '/conversations' });
+  assert.equal((await ws.receiveTeamsMessage(meeting)).ignored, true);
+  assert.equal((await ws.receiveTeamsMessage(message({ text, personalGroupMention: true }))).ignored, true);
+  const tagged = { ...meeting, personalGroupMention: true };
+  assert.throws(() => ws.receiveTeamsMessage({ ...tagged, target: tagged.target.replace('meeting_synthetic', '%zz') }), /Invalid Teams target/);
+  const accepted = await ws.receiveTeamsMessage(tagged);
+  assert.equal(accepted.accepted, true);
+  assert.deepEqual(await ws.receiveTeamsMessage(tagged), accepted);
+  assert.equal(delivered.length, 1);
+  assert.equal(ws.channel.literalInputFor(delivered[0]), true);
+});
+
 test('verified channel mentions admit terse incidents once, never infer from chat text', async t => {
   const { ws, delivered } = await open(t);
   const thread = '19:bugs@thread.tacv2';

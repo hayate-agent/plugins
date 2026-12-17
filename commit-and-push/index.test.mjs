@@ -98,7 +98,8 @@ test('registered tool integrates review and validation and blocks denied disclos
   };
   const tools = [], services = new Map();
   registerCommitAndPushProvider({ registerService: (name, version, implementation) => services.set(name, { version, implementation }) }, provider);
-  createPlugin(deps).activate({ registerTool: tool => tools.push(tool), services, executionContexts: {} });
+  let slash;
+  createPlugin(deps).activate({ registerCommand: command => { slash=command; }, registerTool: tool => tools.push(tool), services, executionContexts: {} });
   const input = { paths: ['a'], remote: 'origin', ref: 'refs/heads/feature/topic', message: 'x', noPush: false };
   assert.deepEqual(JSON.parse(await tools[0].execute(input, { sessionKey: 's' })), { simulated: true, validation: { status: 'passed', count: 1 } });
   assert.equal(reviews, 1); assert.equal(validations, 1); assert.equal(finalized, 1);
@@ -114,6 +115,12 @@ test('registered tool integrates review and validation and blocks denied disclos
   commitPaths = ['existing-file']; badValidation = true;
   await assert.rejects(tools[0].execute(input, { sessionKey: 's' }), /Commit-and-push workflow failed/);
   assert.equal(reviews, 3); assert.equal(validations, 2); assert.equal(finalized, 1);
+  badValidation = false;
+  const phases = [];
+  const result = await slash.run(JSON.stringify(input),{sessionKey:'s',operatorAuthorized:true,reportProgress:phase=>phases.push(phase)});
+  assert.equal(JSON.parse(result).simulated,true);
+  assert.deepEqual(phases,['Validation policy','Review and validation','Commit and push']);
+  assert.equal(reviews,4); assert.equal(validations,3); assert.equal(finalized,2);
 });
 
 test('registered workflow rejects uncontrolled worktree after read-only inspection', async () => {

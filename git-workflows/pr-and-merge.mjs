@@ -33,36 +33,44 @@ export function createPrAndMerge({ commitPush, findOrCreate, reviewWorkflow, ver
     const completed = [];
     let stage = 'commit-push';
     try {
+      context.reportProgress?.(stage);
       const push = await commitPush(input, context);
       if (!push || !push.head || !push.branch) throw Error('Commit/push did not return head and branch');
       completed.push({ stage, result: push });
       stage = 'pull-request';
+      context.reportProgress?.(stage);
       const pr = await findOrCreate({ ...input, push }, context);
       if (!pr || !Number.isInteger(pr.number) || pr.number < 1) throw Error('Pull request number missing');
       completed.push({ stage, result: pr });
       const target = { provider: input.provider, repo: input.repo, login: input.login, expectedHost: input.expectedHost, number: pr.number };
       stage = 'prepare';
+      context.reportProgress?.(stage);
       const snapshot = JSON.parse(await reviewWorkflow({ ...target, action: 'prepare' }, context));
       if (!snapshot.reviewId || snapshot.head !== push.head || snapshot.base !== input.base || snapshot.repo !== input.repo || snapshot.number !== pr.number) throw Error('PR identity does not match pushed commit, repository, number and base');
       completed.push({ stage, result: snapshot });
       stage = 'review';
+      context.reportProgress?.(stage);
       const review = JSON.parse(await reviewWorkflow({ action: 'review', id: snapshot.reviewId }, context));
       completed.push({ stage, result: review });
       if (review.outcome !== 'pass' || review.independent !== true) throw Error('Independent review did not pass');
       stage = 'merge';
+      context.reportProgress?.(stage);
       const merge = await reviewWorkflow({ action: 'merge', id: snapshot.reviewId, strategy: input.strategy }, context);
       completed.push({ stage, result: merge });
       stage = 'verify-merged';
+      context.reportProgress?.(stage);
       const verified = await verifyMerged({ ...target, head: snapshot.head }, context);
       if (!verified || verified.merged !== true || verified.head !== snapshot.head) throw Error('Merged PR and reviewed head not confirmed');
       completed.push({ stage, result: verified });
       if (input.cleanup) {
         stage = 'cleanup';
+        context.reportProgress?.(stage);
         const result = await cleanup(input, context);
         completed.push({ stage, result });
       }
       return { status: 'complete', completed };
     } catch (error) {
+      context.reportProgress?.(stage, ['commit-push','pull-request','merge','cleanup'].includes(stage) ? 'unknown' : 'blocked');
       return { status: 'stopped', stage, completed, error: String(error?.message ?? error), reconciliationRequired: ['commit-push', 'pull-request', 'merge', 'cleanup'].includes(stage) };
     }
   };

@@ -19,7 +19,7 @@ async function git(root, args, signal) {
 
 // Providers are trusted host-loaded services, never tool-supplied receipts.
 // This integration intentionally does not implement a worktree ownership policy.
-export async function runWorkflow(api, input, { sessionKey, signal }, deps = {}) {
+export async function runWorkflow(api, input, { sessionKey, signal, reportProgress }, deps = {}) {
   if (!input || !Array.isArray(input.paths) || !input.paths.length ||
       typeof input.remote !== 'string' || typeof input.ref !== 'string' ||
       typeof input.message !== 'string' || !input.message.trim() || input.message.includes('\0') ||
@@ -39,9 +39,11 @@ export async function runWorkflow(api, input, { sessionKey, signal }, deps = {})
   const review = createReviewerAdapter((payload, abort) => provider.review(
     payload.snapshot, payload.target, abort, payload.fingerprint,
     payload.commits, payload.worktree, payload.tree, payload.preparedEvidence));
+  reportProgress?.('Validation policy');
   const commands = await provider.validationCommands({ sessionKey, signal });
   const prepare = deps.prepare ?? prepareCommit;
   const finalize = deps.finalize ?? finalizeCommit;
+  reportProgress?.('Review and validation');
   const prepared = await prepare({ executionContexts: api.executionContexts, sessionKey, paths: input.paths,
     remote: input.remote, ref: input.ref, noPush: input.noPush === true, signal, validationCommands: commands,
     authorizeControl: (root, key, abort) => provider.authorizeControl(root, key, abort),
@@ -52,6 +54,7 @@ export async function runWorkflow(api, input, { sessionKey, signal }, deps = {})
         provider.authorizeEvidence(payload, abort, sessionKey);
     },
     review });
+  reportProgress?.(input.noPush ? 'Commit' : 'Commit and push');
   const result = await finalize({ prepared, message: input.message, push: input.noPush !== true, signal,
     inspect: inspectChanges, inspectTarget: inspectPushTarget,
     authorizeControl: root => provider.authorizeControl(root, sessionKey, signal),
