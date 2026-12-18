@@ -28,9 +28,29 @@ export function teamsIntakeText(text) {
   }).join('\n').trim().replace(greeting, '').replace(/^(?:@[^,!:;\n]{1,60}[,:!]|@[\p{L}\p{N}_.-]+)\s+/u, '');
 }
 
+// Check individual clauses as well as the first line. Keep routing and
+// permissions separate: a match only warrants a private review.
+const incident = /\b(?:outage|sev[ -]?[01]|production incident|störung|ausfall|produktionsausfall|datenverlust|sicherheitsvorfall|security incident|data loss|release blocker)\b|\b(?:prod(?:uction)?|produktion|deployment|pipeline|database|datenbank|vpn|api|service|login|gateway|backup|server|cluster|build)\b.{0,64}\b(?:down|offline|unavailable|blocked|broken|failing|failed|ausgefallen|blockiert|fehlgeschlagen|nicht erreichbar|funktioniert nicht|schlägt fehl)\b/iu;
+const resolved = /\b(?:resolved|fixed|restored|behoben|gelöst|entwarnung|wieder erreichbar|kein(?:e|en)? (?:störung|ausfall|produktionsausfall|datenverlust|sicherheitsvorfall)|no (?:(?:more|active|known|current) )?(?:outage|incident|data loss))\b/u;
+const urgent = /\b(?:urgent|asap|dringend|heute noch|bis heute|bis morgen|by tomorrow|by noon|due today)\b.{0,90}\b(?:need|please|bitte|brauchen|benötigen|freigabe|approval|prüfen|erledigen)\b/u;
+const addressed = /^(?:[\p{L}.'-]+(?:,?\s+[\p{L}.'-]+){0,4})[,!:]\s+/u;
+const appeal = /^(?:can|could|would) (?:anyone|somebody|someone)|^(?:kann|könnte) (?:jemand|wer)|^(?:wir brauchen|wir benötigen|we need)\s+(?:hilfe|support|freigabe|approval|assistance|zugriff|access)\b/u;
+function relevantClause(line, index, clauses) {
+  // teamsText normalizes case before all incident, resolution and request checks.
+  const value = teamsText(line).replace(/^\d{1,3}[.)]\s+/, '');
+  if (!value || /^[/>]/u.test(value) || social.test(value)) return false;
+  if (statusPrefix.test(value) && !incident.test(value)) return false;
+  const next = teamsText(clauses[index + 1] ?? '');
+  const cleared = text => resolved.test(text) && !/\b(?:not|nicht|never) (?:yet |mehr )?(?:fixed|resolved|restored|behoben|gelöst|wieder erreichbar)\b/u.test(text);
+  if (urgent.test(value) || (incident.test(value) && !cleared(value) && !cleared(next))) return true;
+  const body = value.replace(addressed, '');
+  return !social.test(body) && (appeal.test(body) || imperative.test(body) || request.test(body) || germanRequest.test(body) || question.test(body));
+}
+
 export function actionableTeamsText(content, { relatedTicket = false } = {}) {
   const value = teamsText(content);
   if (!value || /^[/>]/u.test(value) || social.test(value)) return false;
+  if (content.split(/\r?\n|(?<=[.!?])\s+/u).some(relevantClause)) return true;
   if (statusPrefix.test(value)) {
     // A heading or ticket ID by itself does not contain a useful update.
     const detail = teamsText(content.replace(ticketPattern, '')).replace(statusPrefix, '').replace(/^[\s:;,.–—-]+/u, '');
