@@ -45,10 +45,10 @@ test('Teams ingress creates one private review chat and delivers once as untrust
   assert.ok(stream.messages.every(m => m.teamsRoute === undefined && m.teamsTask === undefined));
 });
 
-test('verified personal meeting mention admits a request after a greeting once, without an outbound route', async t => {
+test('verified personal meeting mention admits an otherwise quiet FYI once, without an outbound route', async t => {
   const { ws, delivered } = await open(t);
   const thread = '19:meeting_synthetic@thread.v2';
-  const text = 'Hello guys\nExample, Ada, could you please help us with this?';
+  const text = 'Hello guys, FYI only.';
   const meeting = message({ text, key: sha(thread), teamsMessageId: undefined,
     target: 'https://teams.cloud.microsoft/l/chat/' + encodeURIComponent(thread) + '/conversations' });
   assert.equal((await ws.receiveTeamsMessage(meeting)).ignored, true);
@@ -143,9 +143,31 @@ const later = (number, text, overrides) => {
   return message({ id: sha(teamsMessageId), teamsMessageId, text, ...overrides });
 };
 
+test('untagged requests and incidents reach review across verified conversations, not casual replies', async t => {
+  const { ws, delivered } = await open(t);
+  const cases = [
+    ['19:meeting_example@thread.v2', 'Hello guys\nExample, Ada, could you please help us with this?'],
+    ['19:group@thread.v2', 'FYI. Die API ist nicht erreichbar.'],
+    ['19:team@thread.tacv2', 'Hallo zusammen\nKann jemand die Pipeline prüfen?'],
+    ['direct', 'Kurze Info: Wir brauchen Hilfe mit dem Deployment.'],
+    ['direct2', 'Keine Ahnung, aber die Datenbank ist down.'],
+    ['direct3', 'API outage. Not yet resolved.'],
+  ];
+  for (const [thread, text] of cases) {
+    const route = thread.endsWith('.tacv2') ? '/l/channel/' + encodeURIComponent(thread) + '/Support' : '/l/chat/' + encodeURIComponent(thread) + '/conversations';
+    const input = message({ key: sha(thread), text, teamsMessageId: undefined, target: 'https://teams.cloud.microsoft' + route });
+    const result = await ws.receiveTeamsMessage(input);
+    assert.equal(result.accepted, true, text);
+    await ws.receiveTeamsMessage(input);
+    assert.equal((await ws.receiveTeamsMessage({ ...input, id: sha('noise'), text: 'Danke!' })).ignored, true);
+  }
+  assert.equal(delivered.length, cases.length);
+  assert.ok(delivered.every(input => ws.channel.literalInputFor(input)));
+});
+
 test('routine Teams chatter is handled without chat, context binding, or agent turn', async t => {
   const { ws, delivered, bound } = await open(t);
-  const noise = ['Hallo', 'Danke!', 'Wie geht es dir?', 'Wann gehen wir essen?', 'Morgen bin ich im Urlaub.', 'Das Update ist durch.',
+  const noise = ['Hallo', 'Danke!', 'API outage resolved.', 'Keine Störung mehr.', 'Database was down. Already fixed.', 'Die API war down. Jetzt wieder erreichbar.', 'FYI. Danke!', 'Wie geht es dir?', 'Wann gehen wir essen?', 'Morgen bin ich im Urlaub.', 'Das Update ist durch.',
     'Update on DB-404: fixed', '@Hayate, OPS-129', 'OPS-129', 'https://example.test/task', '/stop', '> Please check the report.', '```\nPlease check the report.\n```'];
   for (const [i, text] of noise.entries()) {
     assert.deepEqual(await ws.receiveTeamsMessage(later(i + 2, text)), { ignored: true, reason: 'not_actionable' }, text);
