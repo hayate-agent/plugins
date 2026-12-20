@@ -125,7 +125,8 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
   // Assignment constraints are trusted only on the configured operator relay.
   // Paired peers and MCP principals retain their existing chat surface, never this stamp.
   const assignments = !inbound && owner === 'operator' && (operatorLocal || !!relay) && workspace.orders?.assignmentVersion === 2;
-  const features = [...(assignments ? ['assignment-state-v2'] : []), ...(versionsAllowed ? ['runtime-versions-v1'] : []), ...(relay && typeof workItemsConnect === 'function' && config.capabilities.includes('messages') ? ['work-items-central-v1'] : []), ...(agentOsTasks ? ['agentos-tasks-v1'] : []), ...(externalEnabled ? ['external-mcp-orders-v1'] : []), ...(externalTools ? ['external-mcp-tools-v1'] : []), 'read-markers', 'idempotent-stream-create', 'organize-streams', 'rename-streams', 'stream-lifecycle-v1', 'fork-streams', 'fork-from-message-v1', 'fork-at-message-v1', ...(workspace.rewindStream ? ['rewind-from-message-v1'] : []), ...(workspace.reactToMessage ? ['reactions-v1'] : []), 'timeline-outline-v1', 'turn-control-v1', 'work-list-v1', 'work-step-v1', 'order-control-v1', 'orders-list-v1', ...(!inbound && workspace.orders?.backgroundJobs === true ? ['background-jobs-v1'] : []), ...(workspace.cron ? ['cron-list-v1'] : []), ...(!inbound && workspace.mcpOAuth ? ['mcp-oauth-v1'] : []), ...(!inbound && workspace.agentSettings ? ['agent-settings-v1'] : []), ...(!inbound && workspace.workItemsDue ? ['work-items-due-v1'] : []), ...(workspace.hostModels ? ['session-model-v1'] : []), ...(allowed.size > 0 && typeof workspace.hostModels?.defaults === 'function' ? ['new-chat-model-v1'] : []), ...(config.shareStandalone === true ? ['standalone-chats', 'working-directory-v1', 'directory-create-v1', ...(typeof workspace.changeDirectory === 'function' && workspace.contexts?.change ? ['chat-directory-change-v1'] : []), ...(!inbound ? ['project-create-v1', 'project-manage-v1', 'stream-settings-v1', 'stream-convert-v1', 'workspace-settings-v1', ...(workspace.gitCatalog ? ['git-catalog-v1'] : []), ...(workspace.agentHub ? ['project-sync-v1'] : [])] : [])] : [])];
+  const voice = !inbound && owner === 'operator' && workspace.hostFinalReplyIdentity === true && typeof workspace.voiceStatus === 'function' && typeof workspace.voiceAvailable === 'function';
+  const features = [...(voice ? ['voice-turn-v1'] : []), ...(assignments ? ['assignment-state-v2'] : []), ...(versionsAllowed ? ['runtime-versions-v1'] : []), ...(relay && typeof workItemsConnect === 'function' && config.capabilities.includes('messages') ? ['work-items-central-v1'] : []), ...(agentOsTasks ? ['agentos-tasks-v1'] : []), ...(externalEnabled ? ['external-mcp-orders-v1'] : []), ...(externalTools ? ['external-mcp-tools-v1'] : []), 'read-markers', 'idempotent-stream-create', 'organize-streams', 'rename-streams', 'stream-lifecycle-v1', 'fork-streams', 'fork-from-message-v1', 'fork-at-message-v1', ...(workspace.rewindStream ? ['rewind-from-message-v1'] : []), ...(workspace.reactToMessage ? ['reactions-v1'] : []), 'timeline-outline-v1', 'turn-control-v1', 'work-list-v1', 'work-step-v1', 'order-control-v1', 'orders-list-v1', ...(!inbound && workspace.orders?.backgroundJobs === true ? ['background-jobs-v1'] : []), ...(workspace.cron ? ['cron-list-v1'] : []), ...(!inbound && workspace.mcpOAuth ? ['mcp-oauth-v1'] : []), ...(!inbound && workspace.agentSettings ? ['agent-settings-v1'] : []), ...(!inbound && workspace.workItemsDue ? ['work-items-due-v1'] : []), ...(workspace.hostModels ? ['session-model-v1'] : []), ...(allowed.size > 0 && typeof workspace.hostModels?.defaults === 'function' ? ['new-chat-model-v1'] : []), ...(config.shareStandalone === true ? ['standalone-chats', 'working-directory-v1', 'directory-create-v1', ...(typeof workspace.changeDirectory === 'function' && workspace.contexts?.change ? ['chat-directory-change-v1'] : []), ...(!inbound ? ['project-create-v1', 'project-manage-v1', 'stream-settings-v1', 'stream-convert-v1', 'workspace-settings-v1', ...(workspace.gitCatalog ? ['git-catalog-v1'] : []), ...(workspace.agentHub ? ['project-sync-v1'] : [])] : [])] : [])];
   const visibleStream = value => allowed.has(value.projectId) &&
     (value.origin !== 'mcp' || (owner === 'operator' && !inbound && (operatorLocal || config.shareExternalMcpOrders === true))) &&
     (value.origin !== 'agentos' || (owner === 'operator' && !inbound && (operatorLocal || config.shareStandalone === true))) &&
@@ -261,7 +262,10 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
   if (capability === 'messages') {
     stream(input.streamId);
     // Same bounded page as the PI connector (newest first, `before` cursor).
-    if (input.action === 'read') return workspace.page ? workspace.page(owner, input.streamId, { before: typeof input.before === 'string' ? input.before : undefined }) : workspace.stream(owner, input.streamId);
+    if (input.action === 'read') {
+      const page = workspace.page ? workspace.page(owner, input.streamId, { before: typeof input.before === 'string' ? input.before : undefined }) : workspace.stream(owner, input.streamId);
+      return voice ? { ...page, voiceAvailable: workspace.voiceAvailable(owner, input.streamId) } : page;
+    }
     // The whole chat's sent messages, and a window around one message (for the timeline rail): same owner scope as `read`.
     // What this agent is doing in the chat (neutral feature `work-list-v1`): the same record shape as the PI gateway.
     if (input.action === 'work') return workspace.work ? workspace.work(owner, input.streamId) : { records: [], total: 0 };
@@ -271,6 +275,7 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
     if (input.action === 'around') { if (!workspace.around || typeof input.messageId !== 'string') throw deny(); return workspace.around(owner, input.streamId, input.messageId); }
     if (input.action === 'submission-status') {
       if (typeof input.id !== 'string') throw deny();
+      if (input.voice === true) return voice && input.runId === input.id ? workspace.voiceStatus(owner, input.streamId, input.id) : { status: 'unavailable' };
       const prior = workspace.stream(owner, input.streamId).messages?.find(item => item.id === input.id && item.role === 'user');
       if (!prior?.accepted) return {status:'unknown'};
       if (input.expectedAssignment!==undefined && (!assignments || !workspace.matchesAssignment?.(owner,input.streamId,input.id,input.expectedAssignment))) return {status:'unknown'};
@@ -329,8 +334,9 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
     if (input.action === 'send') {
       if (input.assignment !== undefined && !assignments) throw deny();
       if (input.mode !== undefined && !['steer', 'followUp', 'idle'].includes(input.mode)) throw deny();
+      if (input.responseStyle !== undefined && (!voice || input.controlRef !== undefined || input.replyTo !== undefined)) throw deny();
       try {
-        return await workspace.submit(owner, input.streamId, { id: input.id, text: input.text, ...(input.attachments ? { attachments: input.attachments } : {}), ...(input.mode ? { mode: input.mode } : {}) }, { peer: inbound === true, classifyDelivery: true, ...(input.assignment !== undefined ? {assignment:input.assignment} : {}) });
+        return await workspace.submit(owner, input.streamId, { id: input.id, text: input.text, ...(input.attachments ? { attachments: input.attachments } : {}), ...(input.mode ? { mode: input.mode } : {}), ...(input.responseStyle !== undefined ? { responseStyle: input.responseStyle } : {}) }, { peer: inbound === true, classifyDelivery: true, ...(input.assignment !== undefined ? {assignment:input.assignment} : {}) });
       } catch (error) {
         if (error?.code === 'PRE_DELIVERY_REJECTED' || error?.code === 'MESSAGE_IDENTITY_CONFLICT') throw error;
         throw Object.assign(Error('Send outcome unknown', { cause: error }), { code: 'SEND_OUTCOME_UNKNOWN' });

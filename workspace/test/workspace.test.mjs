@@ -45,6 +45,38 @@ test('trusted relay negotiates assignment v2 without giving paired peers a host 
   assert.deepEqual(await ask('messages',query),{status:'accepted',answerPhase:'running'});
   assert.deepEqual(await ask('messages',query,{inbound:true}),{status:'accepted'});
 });
+test('Voice uses the ordinary agent inbox and only speaks the final answer to its exact submission', async t => {
+  const { service } = await setup(t), delivered = [];
+  const streamId = (await service.createStream('operator', { title: 'Voice' })).id;
+  const id = randomUUID(), cfg = { shareStandalone: true, capabilities: ['messages'] };
+  const ask = (capability, input, options = { relay: { origin: 'https://example.test' } }) => workspaceRequest(service, cfg, 'operator', capability, { streamId, ...input }, options);
+  await service.channel.start(async input => delivered.push(input));
+  assert.ok(!(await ask('streams', { action: 'list' })).features.includes('voice-turn-v1'), 'an older Core cannot attest the answer');
+  service.hostFinalReplyIdentity = true;
+  assert.ok((await ask('streams', { action: 'list' })).features.includes('voice-turn-v1'));
+  assert.equal((await ask('messages', { action: 'read' })).voiceAvailable, true);
+  const input = { action: 'send', text: 'Was ist fertig?', id, responseStyle: 'voice-brief' };
+  await assert.rejects(ask('messages', input, { inbound: true }));
+  for (let i = 0; i < 2; i++) assert.equal((await ask('messages', input)).admissionId, id);
+  assert.equal(delivered.length, 1);
+  assert.equal(delivered[0].text, input.text);
+  assert.match(delivered[0].turn.instructions, /two short plain-text sentences/);
+  const status = { action: 'submission-status', voice: true, id, runId: id };
+  const address = { target: streamId };
+  const finalReplyInputId = `plugin:workspaces:${streamId}:${id}`;
+  await service.channel.send(address, 'Unrelated answer', { finalReply: true, finalReplyInputId: `plugin:workspaces:${randomUUID()}:${id}` });
+  await service.channel.send(address, 'Interim status', { presentation: 'progress', finalReplyInputId });
+  assert.deepEqual(await ask('messages', status), { status: 'pending' });
+  await service.channel.send(address, 'Es ist fertig.', { finalReply: true, finalReplyInputId });
+  const text = await ask('messages', status);
+  assert.equal(text.text, 'Es ist fertig.');
+  assert.equal(text.status, 'completed');
+  assert.deepEqual(await ask('messages', { ...status, runId: randomUUID() }), { status: 'unavailable' });
+  assert.ok(service.stream('operator', streamId).messages.every(row => !('voiceSubmission' in row) && !('voiceReply' in row)));
+  await service.channel.send(address, 'Another final', { finalReply: true, finalReplyInputId });
+  assert.equal((await ask('messages', status)).status, 'unavailable');
+});
+
 test('bind only the authenticated direct answer to a delivered, still open question in this chat', async t => {
   const { service } = await setup(t);
   const chat = await service.createStream('operator', { title: 'Decision' });
