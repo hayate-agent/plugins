@@ -21,6 +21,7 @@ export default {
     if (config.agentOsTasks === true) workspace.agentOsTasks = agentOsTasks({ url: process.env.AGENTOS_URL, credentialFile: process.env.AGENTOS_AGENT_CREDENTIAL_FILE });
     workspace.deliveryModes = api.channelDeliveryModes === 1;
     workspace.hostInputStatus = api.channelInputStatus === 1;
+    workspace.hostFinalReplyIdentity = api.channelFinalReplyIdentity === 1;
     // Tools for generated dashboards (MCP servers of this agent); absent on a Core that does not offer them.
     // On for every agent by default; workspace.json "dashboardTools": "read" | "off" narrows it (see dashboard-tools-setting.mjs).
     const dashboard = dashboardToolsSetting(config, api.mcpTools);

@@ -1,5 +1,5 @@
 {
-  "contentDigest": "098dfb359c288ff6142ee36014295efb48fb5d3f186ed3fbb8545809f6233fd3",
+  "contentDigest": "af2f96b34cd21936524cac190b71e780a7905670dcd061f95a8b009fa0e77ac2",
   "coreSHA": "c99c57a1e61605d5de5ca597a7f174002845773c",
   "files": [
     {
@@ -225,7 +225,7 @@
     {
       "mode": "100644",
       "path": "agent-link/workspace-protocol.mjs",
-      "sha256": "68410800e76d65600daed16088d60154e3ed54415883b4aeb868a971b7c8abd6"
+      "sha256": "68c21c4523750cd707a62b56e986ca38bdb7a362277d1420b3f859c089c0407d"
     },
     {
       "mode": "100644",
@@ -2465,7 +2465,7 @@
     {
       "mode": "100644",
       "path": "workspace/index.mjs",
-      "sha256": "c8950fc362ba972eac56934adaba73f7b4ccae56586fd3f78915dab5d158073a"
+      "sha256": "9cf9e1d3ccd275129b47dd93edb565c69eb04f8f974df0be851b6a29de50da3b"
     },
     {
       "mode": "100644",
@@ -2500,7 +2500,7 @@
     {
       "mode": "100644",
       "path": "workspace/service.mjs",
-      "sha256": "e1e9abc6c4951060f7d7131ef3f8ef2b3bdad974aac321d298423ae9652adfee"
+      "sha256": "9f4121df6502d787bce08e49b1afd759351992b55d7f94f866e445557fd9e52a"
     },
     {
       "mode": "100644",
@@ -2665,10 +2665,10 @@
     {
       "mode": "100644",
       "path": "workspace/test/workspace.test.mjs",
-      "sha256": "e31d68f99bd4a6fce32e8e7e9247b39cab30ffb6224aa09d394cfd5db36a219a"
+      "sha256": "1babc41b49224dd4bf9f558823a86573cf2143c48b157a2637d88e1d6956531e"
     }
   ],
   "historyPolicy": "fresh snapshot; no private source ancestry or author metadata",
   "schema": 1,
-  "sourceSHA": "ab6cb1b1fe4ac49f54a91eb354285c4763bc0916"
+  "sourceSHA": "8440457c7c40757587f9e898e8674c01e170d3e1"
 }
