@@ -1,5 +1,5 @@
 {
-  "contentDigest": "e9d015f6f4a35f67b097f3d8333a4596c3f19237d80915b534034a8158df120c",
+  "contentDigest": "656ccdf7ed872c5a8cf741fbb4107493ffe6b3d802e37d10c24a30081287242d",
   "coreSHA": "ae8ab09f94bc9a026b9ffe7e94bb89012a973c31",
   "files": [
     {
@@ -1900,12 +1900,12 @@
     {
       "mode": "100644",
       "path": "src/session-query-plugin.ts",
-      "sha256": "6d1221571935d761a5306e2fef63c7e5a542e8b4ef8184f2b211154310b2b25a"
+      "sha256": "715b03af8740524cb75279fc9e38f67c87bf2ac183c8caa413446b20f6dec659"
     },
     {
       "mode": "100644",
       "path": "src/session-query-worker.py",
-      "sha256": "721b9aab97325cc1c4b3a30d27eba16fd2ccea6ae01da569fba9f9ea4c7415d9"
+      "sha256": "800d9eb884a8ca3e8f24aa80b4db51c06ea46431a3270f5b458b5b917a91fe04"
     },
     {
       "mode": "100644",
@@ -2166,6 +2166,11 @@
       "mode": "100644",
       "path": "test/review-workspace-context.test.mjs",
       "sha256": "71d32a50755f5baed0ae21d0d89fee59a9af4e0d6b8916376bb47e3cdf6dd368"
+    },
+    {
+      "mode": "100644",
+      "path": "test/session-query-compact.test.mjs",
+      "sha256": "201580e01a96c30456ea5a96b5ffc4227d4fce6990e5e4770d2635e853cdae05"
     },
     {
       "mode": "100644",
@@ -2780,5 +2785,5 @@
   ],
   "historyPolicy": "fresh snapshot; no private source ancestry or author metadata",
   "schema": 1,
-  "sourceSHA": "4a0fdee4032b89744fea5f93d645ab60785499f9"
+  "sourceSHA": "86b8312b1970d46d59dd7067b1e76bd30ad4c60c"
 }
