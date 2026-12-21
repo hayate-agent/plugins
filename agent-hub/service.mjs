@@ -29,6 +29,8 @@ export class AgentHub {
     if (!owner) throw Error('Agent principal required');
     return this.store.read().agents.filter(a => a.owner === owner).map(({ credential, owner, ...value }) => value);
   }
+  /** Principals that own at least one registered agent (no agent data, no credentials). */
+  owners() { return [...new Set(this.store.read().agents.map(a => a.owner).filter(Boolean))]; }
   adapters() { return [...this.#adapters.keys()]; }
   issueCode(owner, input) { return this.#owned(() => this.#issueCode(owner, input)); }
   async #issueCode(owner, { name, capabilities }) {
