@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type { PluginModule } from "./plugins.js";
@@ -14,12 +15,12 @@ type SessionHistorySource = CoreHistorySource & CatalogSource;
 const WORKER = fileURLToPath(new URL("./session-query-worker.py", import.meta.url));
 const OPS = ["schema", "status", "sessions", "sql", "search", "read"];
 const KEYS = ["op", "sql", "params", "search", "sessionId", "eventId", "limit", "offset", "fromSeq", "textOffset", "maxChars", "sessionOffset", "sessionLimit"];
-const SYNC_FRESH_MS = 0, FIRST_BUILD_WAIT_MS = 90000, QUERY_TIMEOUT_MS = 60000;
+const FIRST_BUILD_WAIT_MS = 90000, QUERY_TIMEOUT_MS = 60000;
 // Exclusions by operator/owner policy are an ACL decision, not a coverage gap.
 const ACL_ONLY = new Set(["other_operator_excluded"]);
 
 interface Run { ok?: boolean; error?: string; [k: string]: unknown }
-interface Sync { promise?: Promise<Run>; done?: number; result?: Run; progress?: { done: number; total: number }; started?: number }
+interface Sync { fingerprint?: string; verifiedAt?: number; promise?: Promise<Run>; done?: number; result?: Run; progress?: { done: number; total: number }; started?: number }
 
 /** Persistent, incremental, ACL-filtered session index. Core only resolves identity
  * and lists the authorized source files; SQLite lives exclusively in the Python worker.
@@ -31,6 +32,8 @@ export function sessionQueryPlugin(source: SessionHistorySource): PluginModule {
     let closed = false, tail: Promise<unknown> = Promise.resolve();
     const running = new Set<ReturnType<typeof spawn>>();
     const syncs = new Map<string, Sync>();
+    const configured = Number(process.env.HAYATE_HISTORY_INDEX_MIB);
+    const budgetMiB = Number.isSafeInteger(configured) && configured >= 16 && configured <= 1048576 ? configured : 1024;
     let lock: Promise<unknown> = Promise.resolve(); // one indexer at a time per process
     api.onStop(async () => {
       closed = true;
@@ -80,13 +83,31 @@ export function sessionQueryPlugin(source: SessionHistorySource): PluginModule {
       const state = syncs.get(id) ?? {};
       syncs.set(id, state);
       if (state.promise) return state;
-      if (state.done && Date.now() - state.done < SYNC_FRESH_MS) return state;
+      if (syncs.size > 64) for (const [key, old] of syncs) if (key !== id && !old.promise) syncs.delete(key);
+      // Content-addressed artifacts are immutable. Recheck mutable sessions,
+      // archives and providers on every call; never cache the ACL itself.
+      const files = catalog.files as Array<{ path: string; kind: string; dir: string }>;
+      const inventory = createHash("sha256");
+      for (const f of files) inventory.update(JSON.stringify([f.dir, f.kind, f.path]));
+      for (const item of catalog.inline as Array<{ dir: string; id: string }>) inventory.update(JSON.stringify([item.dir, item.id]));
+      const fingerprint = inventory.digest("hex");
+      const complete = catalog.reasons.every(r => ACL_ONLY.has(r));
+      const delta = complete && state.fingerprint === fingerprint && Date.now() - (state.verifiedAt ?? 0) < 60_000;
+      const changed = delta ? files.filter(f => f.kind !== "artifact") : files;
       state.started = Date.now();
       const run = lock.then(() => closed ? { ok: false, error: "unavailable" } as Run : worker(
-        { mode: "index", root: catalog.root, indexDir: catalog.indexDir, files: catalog.files, inline: catalog.inline },
+        { mode: "index", root: catalog.root, indexDir: catalog.indexDir, files: changed, inline: catalog.inline,
+          allowed: catalog.allowed, budgetMiB, delta, complete: complete && !delta },
         { maxBytes: 1 << 20, onProgress: p => { state.progress = p; } }));
       lock = run.catch(() => undefined);
-      state.promise = run.then(result => { state.result = result; if (result.ok) state.done = Date.now(); return result; })
+      state.promise = run.then(result => {
+        state.result = result;
+        if (result.ok) state.done = Date.now();
+        if (complete && result.ok && result.failedCount === 0 && !delta) {
+          state.fingerprint = fingerprint; state.verifiedAt = Date.now();
+        } else if (!result.ok || result.failedCount !== 0 || !complete) state.fingerprint = undefined;
+        return result;
+      })
         .finally(() => { state.promise = undefined; });
       return state;
     };
@@ -132,11 +153,12 @@ export function sessionQueryPlugin(source: SessionHistorySource): PluginModule {
           }
           signal.throwIfAborted();
           const outcome = state.result;
-          const result = await worker({ mode: "query", indexDir: catalog.indexDir, allowed: catalog.allowed, input: { ...input, offset: input.offset ?? input.sessionOffset, limit: input.limit ?? input.sessionLimit } },
+          const result = await worker({ mode: "query", root: catalog.root, budgetMiB, indexDir: catalog.indexDir, allowed: catalog.allowed, input: { ...input, offset: input.offset ?? input.sessionOffset, limit: input.limit ?? input.sessionLimit } },
             { signal, timeoutMs: QUERY_TIMEOUT_MS, maxBytes: 128 * 1024 });
           const gaps = catalog.reasons.filter(r => !ACL_ONLY.has(r));
           if (building) gaps.push("index_building");
-          if (!outcome?.ok && !building) gaps.push("index_update_failed");
+          if (!outcome?.ok && !building) gaps.push(outcome?.error === "history_index_budget_or_disk_full" ? outcome.error : "index_update_failed");
+          if (!result.ok) gaps.push("query_failed");
           if (typeof outcome?.failedCount === "number" && outcome.failedCount > 0) gaps.push("source_files_unreadable");
           if (typeof outcome?.unparseableLines === "number" && outcome.unparseableLines > 0) gaps.push("unparseable_lines_skipped");
           if (result.indexReady === false) gaps.push("index_not_ready");
