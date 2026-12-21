@@ -28,6 +28,49 @@ The optional settings tool remains an API/backend presentation contract for
 operator-controlled declarative settings and trusted module lifecycle; there are
 no browser renderers in this package.
 
+## Workspace read model
+
+With the `agent-hub` service installed, the gateway keeps a persistent read model
+of every registered agent (projects, chat summaries, messages) in a
+[WorkspaceStorage](workspace-storage/README.md) backend. The backend synchronizes it
+independently of any browser:
+
+- initial snapshot after start or registration, then a state comparison of the
+  live `streams list` / `projects list` answers with the stored copy; only changed
+  chats are re-read (`messages read`, bounded pages, at most 16 per round);
+- relay events: `entry.appended` is stored at once (deduplicated by stream
+  epoch/seq, also across restarts), gaps, `history.reset`, `message.status` and
+  unknown kinds re-read that chat; `changed`/`roster` trigger a reconciliation;
+- slow agents time out (20 s) and retry with exponential backoff; a disconnected
+  relay agent is not contacted and stays `offline` with its stored view intact;
+- removing an agent purges its partition; a re-registration starts with a fresh
+  snapshot. Live-only state (`activity`, busy spinners) is never persisted.
+
+The browser reads the stored view only through this API (capability
+`workspace-store-v1`); stored routes never contact an agent:
+
+| Route | Answer |
+| --- | --- |
+| `GET /api/workspace/stored/agents` | principal's agents with `stored`, `status`, `error`, `syncedAt`, `connected` |
+| `GET /api/workspace/stored/agents/:id` | stored `projects`, `streams`, `features` |
+| `GET /api/workspace/stored/agents/:id/messages?streamId&before&limit` | newest stored page (oldest first), `hasOlder`, `olderCursor` |
+
+Access follows the live grants: an agent of another principal answers 404, a
+revoked agent or one without the `messages` capability serves nothing stored.
+
+Configuration (optional) is `<agent home>/webui-storage.json`:
+
+```json
+{ "storage": { "provider": "sqlite", "sqlite": { "path": "data/workspace.db" } } }
+```
+
+Paths are relative to `<agent home>/webui`; the default is SQLite at
+`<agent home>/webui/data/workspace.db`. `postgres` (`connectionStringEnv`) and
+`memory` are the other providers; `{ "enabled": false }` turns the feature off.
+A provider that fails to open is logged, reported as
+`workspace-store-error` in the capabilities and disables only this feature; there
+is no fallback to another provider.
+
 ## MCP management
 
 With a Core version that provides native MCP user management, type `/mcp` in the
@@ -54,6 +97,7 @@ Do not remove retained history, credentials, approvals or execution contexts.
 
 ```sh
 npm test --prefix dashboard-api
+# incl. the browser-free read-model integration tests (test/workspace-read-model.test.mjs)
 node --import ./core/node_modules/tsx/dist/loader.mjs dashboard-api/test/host.mjs ./core
 ```
 

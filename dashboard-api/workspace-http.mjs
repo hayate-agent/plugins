@@ -25,8 +25,10 @@ const AGENT_ID = /^[A-Za-z0-9_-]{1,128}$/;
 export class WorkspaceHTTP {
   #events = new Set();
   #outboxListeners = new Set();
-  constructor(services, { localAgent = true, ledgerFile, ledger = createCommandLedger({ file: ledgerFile }), cache = createStreamCache(), outboxFile, outbox } = {}) {
+  constructor(services, { localAgent = true, ledgerFile, ledger = createCommandLedger({ file: ledgerFile }), cache = createStreamCache(), outboxFile, outbox, readModel } = {}) {
     this.services = services; this.localAgent = localAgent; this.ledger = ledger; this.cache = cache;
+    // Persistent read model (stored projects/chats/messages); attached by the channel after storage opened.
+    this.readModel = readModel;
     // Chat messages only: queued durably, retried under their stable id until the
     // agent's receipt. Every other command stays on the at-most-once ledger.
     this.outbox = outbox ?? createChatOutbox({ file: outboxFile,
@@ -105,7 +107,7 @@ export class WorkspaceHTTP {
   }
   capabilities() {
     const live = this.services?.get('agent-link-relay')?.implementation?.subscribe ? 1 : null;
-    return { 'runtime-version-history-v1': 1, 'browser-live-v1': live, 'browser-stream-v1': live, 'browser-commands-v1': live && this.services?.get('agent-hub')?.version === 1 ? 1 : null, 'chat-outbox-v1': this.outbox.durable && this.outbox.state === 'ready' ? 1 : null, serverTime: Date.now(), ...Object.fromEntries(['workspaces', 'credentials', 'agent-hub', 'git-catalog', 'agent-link-relay', 'agent-link-outbound'].map(name => [name, this.services?.get(name)?.version ?? null])), 'local-agent': this.localAgent, 'local-agent-protocol-v1': this.localAgent ? 1 : null, 'project-creation': this.localAgent, 'local-work-v1': this.localAgent && typeof this.services?.get('workspaces')?.implementation?.work === 'function' ? 1 : null, 'local-work-step-v1': this.localAgent && typeof this.services?.get('workspaces')?.implementation?.step === 'function' ? 1 : null, ...this.#localControls() };
+    return { 'runtime-version-history-v1': 1, 'workspace-store-v1': this.readModel ? 1 : null, ...(this.readModelError ? { 'workspace-store-error': this.readModelError } : {}), 'browser-live-v1': live, 'browser-stream-v1': live, 'browser-commands-v1': live && this.services?.get('agent-hub')?.version === 1 ? 1 : null, 'chat-outbox-v1': this.outbox.durable && this.outbox.state === 'ready' ? 1 : null, serverTime: Date.now(), ...Object.fromEntries(['workspaces', 'credentials', 'agent-hub', 'git-catalog', 'agent-link-relay', 'agent-link-outbound'].map(name => [name, this.services?.get(name)?.version ?? null])), 'local-agent': this.localAgent, 'local-agent-protocol-v1': this.localAgent ? 1 : null, 'project-creation': this.localAgent, 'local-work-v1': this.localAgent && typeof this.services?.get('workspaces')?.implementation?.work === 'function' ? 1 : null, 'local-work-step-v1': this.localAgent && typeof this.services?.get('workspaces')?.implementation?.step === 'function' ? 1 : null, ...this.#localControls() };
   }
   /** What this agent's OWN dashboard can control, announced like the neutral features a relayed agent announces: the client decides only by these. */
   #localControls() {
@@ -122,6 +124,7 @@ export class WorkspaceHTTP {
     if (!url.pathname.startsWith('/api/workspace')) return false;
     const route = url.pathname.slice('/api/workspace'.length);
     if (req.method === 'GET' && route === '/capabilities') { json(res, 200, this.capabilities()); return true; }
+    if (req.method === 'GET' && route.startsWith('/stored/')) { json(res, 200, await this.stored(principal, route, url)); return true; }
     if (req.method === 'GET' && route.startsWith('/git')) {
       const service = this.service('git-catalog');
       const match = /^\/git\/([a-z][a-z0-9_-]*)\/(organizations|repositories)$/.exec(route);
@@ -432,8 +435,19 @@ export class WorkspaceHTTP {
       const issued = await this.service('agent-hub').issueCode(principal, { name: 'Agent', capabilities: ['projects', 'streams', 'messages', 'activity'] });
       json(res, 201, { ...issued, endpoint: link.origin }); return true;
     }
-    if (route.startsWith('/agents/') && req.method === 'DELETE') { const agentId = route.slice('/agents/'.length); this.cache.dropAgent(principal, agentId); await this.service('agent-hub').remove(principal, agentId); this.cache.dropAgent(principal, agentId); json(res, 200, { ok: true }); return true; }
+    if (route.startsWith('/agents/') && req.method === 'DELETE') { const agentId = route.slice('/agents/'.length); this.cache.dropAgent(principal, agentId); await this.service('agent-hub').remove(principal, agentId); this.cache.dropAgent(principal, agentId); await this.readModel?.sweep(); json(res, 200, { ok: true }); return true; }
     throw Object.assign(Error('Workspace route not found'), { status: 404 });
+  }
+  /** Stored read model (served from WorkspaceStorage only, never contacts an agent). Principal-scoped like every agent route. */
+  async stored(principal, route, url) {
+    if (!this.readModel) throw Object.assign(Error('Workspace storage is not enabled'), { status: 409 });
+    if (route === '/stored/agents') return { agents: await this.readModel.agents(principal) };
+    const match = /^\/stored\/agents\/([^/]+)(\/messages)?$/.exec(route);
+    if (!match || !AGENT_ID.test(match[1])) throw Object.assign(Error('Workspace route not found'), { status: 404 });
+    if (!match[2]) return this.readModel.snapshot(principal, match[1]);
+    const limit = url.searchParams.has('limit') ? Number(url.searchParams.get('limit')) : undefined;
+    if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > 200)) throw Object.assign(Error('limit must be between 1 and 200'), { status: 400 });
+    return this.readModel.messages(principal, match[1], url.searchParams.get('streamId') ?? '', { before: url.searchParams.get('before') || undefined, limit });
   }
   prune() { for (const subscription of this.#events) if (!subscription.authorized()) subscription.res.end(); }
   stop() { for (const subscription of this.#events) { subscription.stop(); subscription.res.end(); } this.#events.clear(); }

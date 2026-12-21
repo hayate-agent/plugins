@@ -1,5 +1,5 @@
 {
-  "contentDigest": "af2f96b34cd21936524cac190b71e780a7905670dcd061f95a8b009fa0e77ac2",
+  "contentDigest": "e9d015f6f4a35f67b097f3d8333a4596c3f19237d80915b534034a8158df120c",
   "coreSHA": "abd968db1a864031bcc558f49bc9da147e8d1231",
   "files": [
     {
@@ -50,7 +50,7 @@
     {
       "mode": "100644",
       "path": "agent-hub/service.mjs",
-      "sha256": "3151bf2f95c733c66c152ec0a50ca41988eb9fe2e241978283e7905b3c16bcf6"
+      "sha256": "afc9026b251cf9966ac0021c8e290865776848774198e433058d5aac2a5f64db"
     },
     {
       "mode": "100644",
@@ -725,12 +725,12 @@
     {
       "mode": "100644",
       "path": "dashboard-api/Dockerfile",
-      "sha256": "686d1b025658312f08e0fa914c13ba2a253775a96c5351ee5edf8378fec162ac"
+      "sha256": "222fbb0dcc63bc0cf18053eaae06bab9d25bc3f4804de02aa3cf5340cda6d110"
     },
     {
       "mode": "100644",
       "path": "dashboard-api/README.md",
-      "sha256": "32656eb338e1a03639ee8996d1933896f2d32e42a24c63ebe281138b734b6e41"
+      "sha256": "f67ced8228300b5ea001cc0527c5804e318cae963aa1a1e83b547a80d44d89e0"
     },
     {
       "mode": "100644",
@@ -750,12 +750,17 @@
     {
       "mode": "100644",
       "path": "dashboard-api/index.mjs",
-      "sha256": "080389a36b1d5f023e012f5cd6039d5e601fc86df4c2c763b7e80d871b2fddbc"
+      "sha256": "d04e93567d179850c1f7b29ae388019762a3a32a81be78c83fe678ad69122ab7"
+    },
+    {
+      "mode": "100644",
+      "path": "dashboard-api/package-lock.json",
+      "sha256": "93e28cd2a5c04e267d32f80c3b8d6f69fc1ed22998f4f5891c5b576264e52ac6"
     },
     {
       "mode": "100644",
       "path": "dashboard-api/package.json",
-      "sha256": "44eb8271f3a6e77697358a526b8d52b7edd20dafda4d5071d284ea89df747fe7"
+      "sha256": "da605769f97bed411521710bff95accad3ca3209e7ce0a5692f31a35d8fbc99b"
     },
     {
       "mode": "100644",
@@ -910,7 +915,7 @@
     {
       "mode": "100644",
       "path": "dashboard-api/test/package-boundary.test.mjs",
-      "sha256": "73c1f94ebdc00029992156d013232751f9632922ea5a92e31f8748ff51d44302"
+      "sha256": "1f98610be541571a5c24e40df15e3f1abee9e28030acbda2cb8a34d8c8c223a5"
     },
     {
       "mode": "100644",
@@ -949,6 +954,21 @@
     },
     {
       "mode": "100644",
+      "path": "dashboard-api/test/support/postgres-server.mjs",
+      "sha256": "12b0ec8eb84577be5ca4901e43b99b665dbc7318170f070563831dba77cca3e0"
+    },
+    {
+      "mode": "100644",
+      "path": "dashboard-api/test/support/read-model-fixture.mjs",
+      "sha256": "a155b1e51711cecea712de1f06beed7a828254b1fcb048de21416c04c1f22d2e"
+    },
+    {
+      "mode": "100644",
+      "path": "dashboard-api/test/support/storage-crash-child.mjs",
+      "sha256": "a9ff1db480e91241f12137be1b305d3a8f93eaf72cda289b7019470cff655afc"
+    },
+    {
+      "mode": "100644",
       "path": "dashboard-api/test/title-surrogate.test.mjs",
       "sha256": "5c391c631c837870d17bbe445e7e51e9fd8a711196664eed0c43e11266b07c0e"
     },
@@ -984,6 +1004,36 @@
     },
     {
       "mode": "100644",
+      "path": "dashboard-api/test/workspace-read-model.test.mjs",
+      "sha256": "798c2f94c54b622963d1f43e13117f8ef0378918826155f124c29437633da442"
+    },
+    {
+      "mode": "100644",
+      "path": "dashboard-api/test/workspace-storage-config.test.mjs",
+      "sha256": "1cc345183c6f05e7671a2d4554bdd299dceda406b7ef6a8d493ee5ba80e583a4"
+    },
+    {
+      "mode": "100644",
+      "path": "dashboard-api/test/workspace-storage-memory.test.mjs",
+      "sha256": "063a92ae4de57858a850f2b9c1c512d8bc6561e26fcd5042bd7f9fc3b4962c79"
+    },
+    {
+      "mode": "100644",
+      "path": "dashboard-api/test/workspace-storage-postgres.test.mjs",
+      "sha256": "383fd062df2a4a57c2252d5a098b14ee7f47d170370cf227c0817d0614736437"
+    },
+    {
+      "mode": "100644",
+      "path": "dashboard-api/test/workspace-storage-sqlite.test.mjs",
+      "sha256": "1c6206c2e92f2c25bbabf50df2567f98364f10e9db39e08ff8fff03074044bef"
+    },
+    {
+      "mode": "100644",
+      "path": "dashboard-api/test/workspace-storage-sync.test.mjs",
+      "sha256": "c46455c4df67be069962fde16848c790bed2618f74cba465229e296cb5510818"
+    },
+    {
+      "mode": "100644",
       "path": "dashboard-api/ui.mjs",
       "sha256": "b4d5571c2e21e87a4c5c151c937ba8b279ec6b802e02192e2034d4fa605a04e8"
     },
@@ -995,7 +1045,67 @@
     {
       "mode": "100644",
       "path": "dashboard-api/workspace-http.mjs",
-      "sha256": "c57974061e4f7db47475a6353183c3d97ad728a4369792bfde3caac830f58880"
+      "sha256": "604021420aaef4b0338b0bc7ae93a731ed2f6d149b4f7b3582187761ba5b3331"
+    },
+    {
+      "mode": "100644",
+      "path": "dashboard-api/workspace-read-model.mjs",
+      "sha256": "1a29522ed62170071d107d2724e6e38fa8bea6f8290282dae921b1b6c3efac40"
+    },
+    {
+      "mode": "100644",
+      "path": "dashboard-api/workspace-storage/README.md",
+      "sha256": "c76252d239a1b60ba4dd4e9f30b37ba14f509694fed3af1c835b877918bfb22a"
+    },
+    {
+      "mode": "100644",
+      "path": "dashboard-api/workspace-storage/agent-source.mjs",
+      "sha256": "9d70e01db3590c9c4a3d58dce620ac5f0107ba3be6bb5c48b93691f68f1c95bf"
+    },
+    {
+      "mode": "100644",
+      "path": "dashboard-api/workspace-storage/config.mjs",
+      "sha256": "18247f29aa4b099c9e27b29f9263dce9671b98f1f6a0284253dccf68cf78fcd9"
+    },
+    {
+      "mode": "100644",
+      "path": "dashboard-api/workspace-storage/contract-suite.mjs",
+      "sha256": "5d438bc6e8a64874accedff0bfdcd1f006ea92ed079ace91143bc825c44d361e"
+    },
+    {
+      "mode": "100644",
+      "path": "dashboard-api/workspace-storage/contract.mjs",
+      "sha256": "ec88d18639e3ebcabb1aced6ae2beae71ebd598bb9db751c648ca86fd9f70d29"
+    },
+    {
+      "mode": "100644",
+      "path": "dashboard-api/workspace-storage/factory.mjs",
+      "sha256": "af1ae3256208c670f50e306eb4e8b3418893a31ffe7f3425b1e2e2804c5324d3"
+    },
+    {
+      "mode": "100644",
+      "path": "dashboard-api/workspace-storage/index.mjs",
+      "sha256": "b4f96356946810835db207a7637e0be3628ffbe386b6284830640f61f22d7d14"
+    },
+    {
+      "mode": "100644",
+      "path": "dashboard-api/workspace-storage/memory.mjs",
+      "sha256": "285b4b806eda352ebb4a4675eb7462e2cfb08c0d7d550fcb40c568b65fd1f2b6"
+    },
+    {
+      "mode": "100644",
+      "path": "dashboard-api/workspace-storage/postgres.mjs",
+      "sha256": "05129ce9ab76c0728a68db055ffb870b69c5ad58e0ad2521302c7a14a43dc424"
+    },
+    {
+      "mode": "100644",
+      "path": "dashboard-api/workspace-storage/sqlite.mjs",
+      "sha256": "250fe6b1d6b949c5689483c7f1158847d036adb725ac296f587e8be59623fcae"
+    },
+    {
+      "mode": "100644",
+      "path": "dashboard-api/workspace-storage/sync.mjs",
+      "sha256": "7bc137b914da195cecaa1749ee1709f56cf5ec147210f7600bd0c09d35ff9e10"
     },
     {
       "mode": "100644",
@@ -2670,5 +2780,5 @@
   ],
   "historyPolicy": "fresh snapshot; no private source ancestry or author metadata",
   "schema": 1,
-  "sourceSHA": "8440457c7c40757587f9e898e8674c01e170d3e1"
+  "sourceSHA": "4a0fdee4032b89744fea5f93d645ab60785499f9"
 }

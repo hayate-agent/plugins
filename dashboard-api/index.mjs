@@ -10,6 +10,8 @@ import { applyMessageStatus } from '../workspace/message-status.mjs';
 import { Preferences } from './preferences.mjs';
 import { dashboardRuntimeVersions } from './runtime-versions.mjs';
 import { WorkItemsMachine, MACHINE_PREFIX, GRANTS_PATH } from './work-items-machine.mjs';
+import { createWorkspaceStorage } from './workspace-storage/factory.mjs';
+import { createWorkspaceReadModel } from './workspace-read-model.mjs';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const fail = (status, message) => Object.assign(new Error(message), { status });
@@ -80,8 +82,10 @@ export class WebUIChannel {
   #localAgent;
   #networkConfig;
   #access;
-  constructor({ home, agent = 'Hayate', port = 3210, services, network, localAgent = true }) {
-    this.#services = services; this.#networkConfig = network; this.#localAgent = localAgent;
+  #readModel;
+  #readModelOptions;
+  constructor({ home, agent = 'Hayate', port = 3210, services, network, localAgent = true, readModel = {} }) {
+    this.#services = services; this.#networkConfig = network; this.#localAgent = localAgent; this.#readModelOptions = readModel;
     // Durable command journal: at-most-once execution survives restarts.
     // Durable chat outbox: accepted chat messages are retried under their stable id.
     this.#workspace = new WorkspaceHTTP(services, { localAgent, ledgerFile: home ? path.join(home, 'webui', 'command-ledger.json') : undefined, outboxFile: home ? path.join(home, 'webui', 'chat-outbox.json') : undefined });
@@ -307,6 +311,7 @@ export class WebUIChannel {
     if (!this.#localAgent) await this.#versions.activate().catch(() => console.error('[versions] dashboard gateway metadata unavailable'));
     // Resume chat messages accepted before a restart (same ids; the agent deduplicates).
     await this.#workspace.outbox.start();
+    await this.#openReadModel();
     if (key) process.send({ type: 'hayate-desktop', origin: this.#origin, key });
     this.#timer = setInterval(() => {
       this.#workspace.prune();
@@ -661,6 +666,32 @@ export class WebUIChannel {
     }
     this.#broadcast();
   }
+  /** Persistent workspace read model: stored agent lists and messages, synchronized by the backend
+   * independently of any browser. Configured by the optional `webui-storage.json` (WorkspaceStorage
+   * `storage` section; default SQLite under `webui/data`). A failing provider is reported loudly and
+   * disables only this feature (capability `workspace-store-v1` stays null); it never switches storage. */
+  async #openReadModel() {
+    const hub = this.#services?.get('agent-hub');
+    if (hub?.version !== 1 || !this.home || this.#readModelOptions === false) return;
+    let storage;
+    try {
+      const file = path.join(this.home, 'webui-storage.json');
+      let config;
+      try { const text = await readFile(file, 'utf8'); if (text.trim()) config = JSON.parse(text); }
+      catch (error) { if (error.code !== 'ENOENT') throw Error(`Invalid ${file}: ${error.message}`, { cause: error }); }
+      if (config?.enabled === false) return;
+      storage = this.#readModelOptions.storage ?? await createWorkspaceStorage(config?.storage, { baseDir: path.join(this.home, 'webui') });
+      const readModel = createWorkspaceReadModel({ storage, services: this.#services, ...this.#readModelOptions.sync,
+        log: (level, message) => { if (level !== 'debug') console[level === 'error' ? 'error' : 'warn'](message); } });
+      this.#readModel = readModel; this.#workspace.readModel = readModel; this.#workspace.readModelError = undefined;
+      await readModel.start();
+    } catch (error) {
+      this.#workspace.readModel = undefined; this.#workspace.readModelError = String(error?.message ?? error).slice(0, 300);
+      const readModel = this.#readModel; this.#readModel = undefined;
+      await (readModel ? readModel.stop() : storage?.close())?.catch(() => {});
+      console.error(`[read-model] workspace storage disabled: ${this.#workspace.readModelError}`);
+    }
+  }
   stop() {
     if (this.#stopping) return this.#stopping;
     // Fence synchronously, including requests paused in body parsing or persistence.
@@ -692,6 +723,8 @@ export class WebUIChannel {
       this.#server = undefined;
     }
     await Promise.allSettled([...this.#requests]);
+    const readModel = this.#readModel; this.#readModel = undefined; this.#workspace.readModel = undefined;
+    await readModel?.stop().catch(error => console.error(`[read-model] close failed: ${error?.message ?? error}`));
     await this.#workspace.outbox.close();
     await this.#workspace.ledger.close();
     await this.#refreshWork;
