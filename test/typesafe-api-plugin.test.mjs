@@ -1,5 +1,5 @@
 import test from 'node:test';
-import { PLANNING_BANK } from '../src/typesafe-question-banks.ts';
+import { PLANNING_BANK, PROGRESS_BANKS } from '../src/typesafe-question-banks.ts';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, rm, chmod, symlink } from 'node:fs/promises';
 import os from 'node:os';
@@ -18,7 +18,24 @@ const answer = () => ({ model: 'fixture', answers: { [COMPLETION_BANK.id]: { typ
   probabilities: { done: .7, more: .1, waiting: .1, blocked: .1, unknown: 0 } } } });
 const assess = api => api.choose(COMPLETION_BANK, 'bounded synthetic evidence', new AbortController().signal);
 
-for (const bank of [COMPLETION_BANK, DISPATCH_BANK, READY_BANK, PLANNING_BANK]) {
+test('progress questions share a single request; reject incomplete responses', async t => {
+  const env = await fixture(t);
+  let missing = false;
+  const network=t.mock.method(globalThis,'fetch',async (_, request)=>{
+    const {questions}=JSON.parse(request.body);
+    assert.deepEqual(Object.keys(questions),PROGRESS_BANKS.map(b=>b.id));
+    const answers=Object.fromEntries(PROGRESS_BANKS.map(b=>[b.id,{type:'choice',choice:'no',confidence:.95,probabilities:{no:.95,yes:.04,unknown:.01}}]));
+    if(missing)delete answers.approach_v1;
+    return Response.json({model:'fixture',answers});
+  });
+  const signal=new AbortController().signal;
+  assert.equal((await env.api.progress('worker evidence',signal)).outcome_v1.choice,'no');
+  assert.equal(network.mock.callCount(),1);
+  missing=true;
+  assert.equal(await env.api.progress('worker evidence',signal),undefined);
+});
+
+for (const bank of [COMPLETION_BANK, DISPATCH_BANK, READY_BANK, PLANNING_BANK, ...PROGRESS_BANKS]) {
   for (const [name, invalid] of [
     ['unknown bank ID', { ...bank, id: 'foreign_application_v1' }],
     ['unknown bank version', { ...bank, id: bank.id.replace(/_v1$/, '_v999') }],

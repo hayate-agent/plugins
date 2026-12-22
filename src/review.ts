@@ -307,7 +307,7 @@ export class ReviewService {
       const blockers = previous?.findings?.filter(f => f.severity === "P0" || f.severity === "P1") ?? [];
       if (blockers.some(f => !previous!.assessment.some(a => a.id === f.id))) throw new Error("Critically assess previous P0/P1 findings before requesting another review");
       const prompt = reviewPrompt(change, state.rounds);
-      const selection = await this.execution?.httpSelection?.(this.config.model, this.config.thinking);
+      const selection = await this.execution?.httpSelection?.(this.config.model, this.config.thinking, sessionKey);
       const round: ReviewRound = { fingerprint: change.fingerprint, assessment: [], ...(selection ? {
         httpAssessment: { id: randomUUID(), promptDigest: createHash("sha256").update(prompt).digest("hex"),
           sessionKey, ...structuredClone(selection) },
