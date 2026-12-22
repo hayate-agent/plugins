@@ -7,7 +7,7 @@ import path from 'node:path';
 import { sessionQueryPlugin } from '../src/session-query-plugin.ts';
 
 test('compact index restores real bytes, nested calls, snippets, revisions and removal without touching v2', async t => {
-  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'history-v3-')));
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'history-v4-')));
   const files = ['session','archive','artifact'].map(kind => ({kind, key:'k', dir:'d', path:path.join(root,kind)}));
   const legacy = path.join(root,'index.sqlite');
   await writeFile(legacy,'v2-placeholder');
@@ -29,13 +29,15 @@ test('compact index restores real bytes, nested calls, snippets, revisions and r
   const status = await call({op:'status'});
   assert.equal(status.coverage.complete,true,JSON.stringify(status));
   assert.ok(status.indexBudgetBytes > 0);
+  assert.equal(status.indexWarningPercent,0);
+  assert.equal(status.indexDaysLeft,null,'no fabricated forecast before second daily sample');
   assert.equal((await sql('SELECT text FROM tool_results')).rows[0].text, output);
   assert.equal((await sql("SELECT arguments FROM tool_calls WHERE call_id='y'")).rows[0].arguments,JSON.stringify({second:argument}));
   assert.equal((await sql("SELECT text FROM events WHERE role='thinking'")).rows[0].text,argument);
   assert.equal((await sql("SELECT history_value('d','x',1,1,1,1,1,1)")).ok,false);
   assert.match((await search('"Exact needle"')).rows[0].snippet,/\[Exact needle\]/);
   for(const term of ['storedarti*','archivephrase']) assert.equal((await search(term)).rows.length,1);
-  const db = await readFile(path.join(root,'compact-v3.sqlite'));
+  const db = await readFile(path.join(root,'compact-v4.sqlite'));
   assert.equal(db.includes(Buffer.from(output.slice(0,200))),false);
   assert.equal(await readFile(legacy,'utf8'),'v2-placeholder');
   await appendFile(files[0].path,json({type:'message',id:'c',message:{role:'user',content:'appended'}}));
@@ -43,6 +45,40 @@ test('compact index restores real bytes, nested calls, snippets, revisions and r
   await writeFile(files[0].path,session('replaced '.repeat(80)));
   assert.equal((await search('needle')).rows.length,0);
   assert.equal((await search('replaced')).rows.length,1);
+  const copy = {...files[0],path:path.join(root,'copy')};
+  const duplicate = 'longduplicatetoken '.repeat(200);
+  await writeFile(copy.path,session(duplicate).replace('native','second'));
+  await writeFile(files[0].path,session(duplicate));
+  files.push(copy);
+  assert.equal((await search('longduplicatetoken')).rows.length,1);
+  const scoped = await call({op:'search',search:'longduplicatetoken',sessionId:'second'});
+  assert.equal(scoped.rows.length,1,JSON.stringify(scoped));
+  assert.equal(scoped.rows[0].session_id,(await call({op:'sessions',sessionId:'second'})).rows[0].session_id);
+  assert.equal((await sql('SELECT count(*) AS n FROM tool_results')).rows[0].n,2);
+  await writeFile(files[0].path,session('rotated'));
+  assert.equal((await search('longduplicatetoken')).rows.length,1,'duplicate promoted after original rewrite');
+  await writeFile(files[0].path,session(duplicate));
+  assert.equal((await search('longduplicatetoken')).rows.length,1);
+  // The copy is now canonical. Remove it and simultaneously rewrite the
+  // remaining duplicate; the old byte locator must not block reconciliation.
+  files.pop();
+  await rm(copy.path);
+  await writeFile(files[0].path,session('newafterrotation'));
+  const rewritten = await search('newafterrotation');
+  assert.equal(rewritten.coverage.complete,true,JSON.stringify(rewritten));
+  assert.equal(rewritten.rows.length,1);
+  assert.equal((await search('longduplicatetoken')).rows.length,0);
+  await writeFile(files[0].path,session(duplicate));
+  await writeFile(copy.path,session(duplicate).replace('native','second'));
+  files.push(copy);
+  assert.equal((await search('longduplicatetoken')).rows.length,1);
+  const original = files.shift();
+  files.pop();
+  await rm(original.path);
+  await rm(copy.path);
+  const after = await search('longduplicatetoken');
+  assert.equal(after.coverage.complete,true,JSON.stringify(after));
+  assert.equal(after.rows.length,0);
   files.pop();
   assert.equal((await search('storedartifact')).rows.length,0);
 });

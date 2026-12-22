@@ -139,6 +139,9 @@ export class AgentRelay {
     // boundary, so a replacement session without the opt-in never receives a replay.
     if (durableChat === true && (capability !== 'messages' || input?.action !== 'send' || session.durableChat !== true)) throw Object.assign(Error('Agent session does not support durable chat; no work sent'), { code: 'DURABLE_CHAT_UNSUPPORTED' });
     if (this.#pending.size >= 128) throw Error('Relay request limit reached');
+    if (!session.routing && capability === 'messages' && input?.action === 'send' && Object.hasOwn(input,'routing')) {
+      const { routing, ...legacy } = input; input=legacy;
+    }
     const id = randomUUID(), frame = JSON.stringify({ type: 'request', id, capability, input });
     if (Buffer.byteLength(frame) > 250000 || session.socket.bufferedAmount > 500000) throw Error('Relay request/backpressure limit reached');
     return new Promise((resolve, reject) => {
@@ -197,7 +200,7 @@ export class AgentRelay {
         const previous = this.#sessions.get(id); if (previous) { this.#disconnect(id, previous); previous.socket.close(4001, 'Connection replaced'); }
         const instance = req.headers['x-hayate-instance-id'];
         const advertised = String(req.headers['x-hayate-agent-features'] ?? '').split(',').map(value => value.trim());
-        const session = { socket: ws, token, alive: true, instanceId: validInstanceId(instance) ? instance : undefined, workItems: advertised.includes('work-items-central-v1'), durableChat: advertised.includes('durable-chat-v1') }; this.#sessions.set(id, session);
+        const session = { socket: ws, token, routing: advertised.includes('routing-v1'), alive: true, instanceId: validInstanceId(instance) ? instance : undefined, workItems: advertised.includes('work-items-central-v1'), durableChat: advertised.includes('durable-chat-v1') }; this.#sessions.set(id, session);
         this.#changed(this.#record(id).owner);
         // Durable chat dedup (same-id resend returns the stored receipt) is a property of
         // the agent build, remembered across disconnects so an offline agent stays

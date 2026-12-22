@@ -3,7 +3,7 @@
 
 mode "index": incrementally indexes the host-authorized source files into one
 SQLite database (WAL) under the host-provided indexDir. Streams line by line, so
-there is no file, event or window limit. Everything is stored in full.
+there is no file, event or window limit. Long file-backed values are resolved on demand.
 mode "query": opens that database, exposes ONLY the host-authorized
 conversation directories through temp views and runs one read-only operation.
 """
@@ -18,9 +18,9 @@ import sqlite3
 import sys
 import time
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 # Never mutate the old generation: a previous runtime can still be reading it.
-INDEX_NAME = "compact-v3.sqlite"
+INDEX_NAME = "compact-v4.sqlite"
 MAX_OUTPUT = 24576
 DEDUPE_MIN = 2000          # identical long texts per conversation are stored once
 ARTIFACT_CHUNK = 1 << 20   # artifacts are split at line boundaries
@@ -40,7 +40,7 @@ PUBLIC = {
 FUNCTIONS = {"count", "sum", "avg", "min", "max", "total", "lower", "upper", "length", "substr", "coalesce", "nullif", "like",
              "glob", "round", "abs", "instr", "replace", "trim", "ltrim", "rtrim", "ifnull", "iif", "typeof", "group_concat",
              "date", "datetime", "strftime", "json_extract", "json_valid"}
-RAW = ("raw_files", "raw_sessions", "raw_events", "raw_tool_calls", "raw_tool_results", "raw_dedupe", "raw_paths", "allowed", "event_fts")
+RAW = ("raw_files", "raw_sessions", "raw_events", "raw_tool_calls", "raw_tool_results", "raw_dedupe", "raw_paths", "raw_refs", "allowed", "event_fts")
 
 
 def sha256(s):
@@ -50,6 +50,7 @@ def sha256(s):
 # ---------------------------------------------------------------- index ----
 def open_index(path):
     db = sqlite3.connect(path, timeout=120, isolation_level=None)
+    db.execute("PRAGMA auto_vacuum=INCREMENTAL")
     db.execute("PRAGMA journal_mode=WAL")
     db.execute("PRAGMA synchronous=NORMAL")
     db.execute("PRAGMA cache_size=-65536")
@@ -57,7 +58,6 @@ def open_index(path):
     if version not in (0, SCHEMA_VERSION):
         raise ValueError("unsupported_index_generation")
     db.execute("PRAGMA journal_size_limit=8388608")
-    db.execute("PRAGMA auto_vacuum=INCREMENTAL")
     db.executescript("""
 CREATE TABLE IF NOT EXISTS raw_files(path TEXT PRIMARY KEY, dir TEXT, kind TEXT, size INTEGER, mtime_ns INTEGER,
   offset INTEGER, head TEXT, session_id TEXT, seq INTEGER DEFAULT 0, bad INTEGER DEFAULT 0, indexed_at TEXT);
@@ -66,19 +66,21 @@ CREATE TABLE IF NOT EXISTS raw_sessions(session_id TEXT PRIMARY KEY, dir TEXT, k
 CREATE INDEX IF NOT EXISTS raw_sessions_dir ON raw_sessions(dir, id_hash);
 CREATE TABLE IF NOT EXISTS usage_sample(day INTEGER PRIMARY KEY, bytes INTEGER);
 CREATE TABLE IF NOT EXISTS raw_paths(id INTEGER PRIMARY KEY, path TEXT UNIQUE);
-CREATE TABLE IF NOT EXISTS raw_events(id INTEGER PRIMARY KEY AUTOINCREMENT, dir TEXT, file INTEGER, session_id TEXT, event_id TEXT, parent_id TEXT,
+CREATE TABLE IF NOT EXISTS raw_refs(id INTEGER PRIMARY KEY, session_id TEXT, dir TEXT, UNIQUE(session_id,dir));
+CREATE TABLE IF NOT EXISTS raw_events(id INTEGER PRIMARY KEY AUTOINCREMENT, file INTEGER, ref INTEGER, event_id TEXT, parent_id TEXT,
   seq INTEGER, timestamp TEXT, role TEXT, kind TEXT, chars INTEGER, text BLOB, dup_of INTEGER, pos INTEGER, span INTEGER, part INTEGER, fingerprint BLOB);
-CREATE INDEX IF NOT EXISTS raw_events_session ON raw_events(session_id, seq);
-CREATE INDEX IF NOT EXISTS raw_events_ref ON raw_events(session_id, event_id);
+CREATE INDEX IF NOT EXISTS raw_events_session ON raw_events(ref, seq);
+CREATE INDEX IF NOT EXISTS raw_events_ref ON raw_events(ref, event_id);
 CREATE INDEX IF NOT EXISTS raw_events_file ON raw_events(file);
-CREATE INDEX IF NOT EXISTS raw_events_dup ON raw_events(dup_of);
-CREATE TABLE IF NOT EXISTS raw_tool_calls(dir TEXT, file INTEGER, session_id TEXT, event_id TEXT, call_id TEXT, tool_name TEXT, arguments BLOB, pos INTEGER, span INTEGER, part INTEGER, fingerprint BLOB);
-CREATE INDEX IF NOT EXISTS raw_tool_calls_s ON raw_tool_calls(session_id, event_id);
+CREATE INDEX IF NOT EXISTS raw_events_dup ON raw_events(dup_of) WHERE dup_of IS NOT NULL;
+CREATE TABLE IF NOT EXISTS raw_tool_calls(file INTEGER, ref INTEGER, event_id TEXT, call_id TEXT, tool_name TEXT, arguments BLOB, pos INTEGER, span INTEGER, part INTEGER, fingerprint BLOB);
+CREATE INDEX IF NOT EXISTS raw_tool_calls_s ON raw_tool_calls(ref, event_id);
 CREATE INDEX IF NOT EXISTS raw_tool_calls_f ON raw_tool_calls(file);
-CREATE TABLE IF NOT EXISTS raw_tool_results(dir TEXT, file INTEGER, session_id TEXT, event_id TEXT, call_id TEXT, tool_name TEXT, is_error INTEGER, event INTEGER);
-CREATE INDEX IF NOT EXISTS raw_tool_results_s ON raw_tool_results(session_id, event_id);
+CREATE TABLE IF NOT EXISTS raw_tool_results(file INTEGER, ref INTEGER, event_id TEXT, call_id TEXT, tool_name TEXT, is_error INTEGER, event INTEGER);
+CREATE INDEX IF NOT EXISTS raw_tool_results_s ON raw_tool_results(ref, event_id);
 CREATE INDEX IF NOT EXISTS raw_tool_results_f ON raw_tool_results(file);
-CREATE TABLE IF NOT EXISTS raw_dedupe(dir TEXT, h TEXT, id INTEGER, PRIMARY KEY(dir, h));
+CREATE TABLE IF NOT EXISTS raw_dedupe(dir TEXT, h BLOB, id INTEGER, PRIMARY KEY(dir, h)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS raw_dedupe_id ON raw_dedupe(id);
 """)
     # Older SQLite can read the original contentless format but cannot delete
     # without the old source. Never recycle rowids, even after source rotation.
@@ -113,7 +115,9 @@ class Writer:
     def __init__(self, db, f, sid):
         db.execute("INSERT OR IGNORE INTO raw_paths(path) VALUES(?)", (f["path"],))
         self.f = db.execute("SELECT id FROM raw_paths WHERE path=?", (f["path"],)).fetchone()[0]
-        self.db, self.sid, self.dir = db, sid, f["dir"]
+        self.db, self.dir = db, f["dir"]
+        db.execute("INSERT OR IGNORE INTO raw_refs(session_id,dir) VALUES(?,?)", (sid,self.dir))
+        self.ref = db.execute("SELECT id FROM raw_refs WHERE session_id=? AND dir=?", (sid,self.dir)).fetchone()[0]
         self.events = 0
         self.locate(None, None)
 
@@ -126,20 +130,20 @@ class Writer:
             return zlib.compress(text.encode(), 3) if len(text) >= 48 else text
         return None
 
-    def event(self, eid, parent, seq, ts, role, kind, text, sid=None):
+    def event(self, eid, parent, seq, ts, role, kind, text):
         db, text = self.db, text or ""
         dup = None
         if len(text) >= DEDUPE_MIN:
-            h = hashlib.sha1(text.encode("utf-8", "replace")).hexdigest()
+            h = fingerprint(text)
             row = db.execute("SELECT id FROM raw_dedupe WHERE dir=? AND h=?", (self.dir, h)).fetchone()
             if row:
                 dup = row[0]
-        cur = db.execute("INSERT INTO raw_events(dir,file,session_id,event_id,parent_id,seq,timestamp,role,kind,chars,text,dup_of,pos,span,part,fingerprint) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                         (self.dir, self.f, sid or self.sid, eid, parent, seq, ts, role, kind, len(text), self.payload(text), dup,
+        cur = db.execute("INSERT INTO raw_events(file,ref,event_id,parent_id,seq,timestamp,role,kind,chars,text,dup_of,pos,span,part,fingerprint) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                         (self.f, self.ref, eid, parent, seq, ts, role, kind, len(text), self.payload(text), dup,
                           self.pos, self.span, self.parts, fingerprint(text)))
         self.parts += 1
         rid = cur.lastrowid
-        if text:
+        if text and not dup:
             db.execute("INSERT INTO event_fts(rowid,text) VALUES(?,?)", (rid, text))
             if len(text) >= DEDUPE_MIN:
                 db.execute("INSERT OR IGNORE INTO raw_dedupe VALUES(?,?,?)", (self.dir, h, rid))
@@ -147,12 +151,12 @@ class Writer:
         return rid
 
     def call(self, eid, call_id, name, args):
-        self.db.execute("INSERT INTO raw_tool_calls VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                        (self.dir, self.f, self.sid, eid, call_id, name, self.payload(args), self.pos, self.span, self.calls, fingerprint(args)))
+        self.db.execute("INSERT INTO raw_tool_calls VALUES(?,?,?,?,?,?,?,?,?,?)",
+                        (self.f, self.ref, eid, call_id, name, self.payload(args), self.pos, self.span, self.calls, fingerprint(args)))
         self.calls += 1
 
     def result(self, eid, call_id, name, err, rid):
-        self.db.execute("INSERT INTO raw_tool_results VALUES(?,?,?,?,?,?,?,?)", (self.dir, self.f, self.sid, eid, call_id, name, err, rid))
+        self.db.execute("INSERT INTO raw_tool_results VALUES(?,?,?,?,?,?,?)", (self.f, self.ref, eid, call_id, name, err, rid))
 
 
 def add_entry(w, e, seq, state):
@@ -199,14 +203,40 @@ def add_entry(w, e, seq, state):
         w.event(eid, parent, seq, ts, str(t), str(t), dumps(rest) if rest else "")
 
 
-def reset_file(db, path):
+def reset_file(db, path, root):
     row = db.execute("SELECT id FROM raw_paths WHERE path=?", (path,)).fetchone()
     if row:
         fid = row[0]
         schema = db.execute("SELECT sql FROM sqlite_master WHERE name='event_fts'").fetchone()[0]
+        # A duplicate in another source keeps its own locator. Promote one
+        # before retiring the indexed original; never read the removed file.
+        rows = db.execute("SELECT DISTINCT o.dup_of FROM raw_events o JOIN raw_events t ON t.id=o.dup_of "
+                          "WHERE t.file=? AND o.file!=?", (fid,fid)).fetchall()
+        for (old,) in rows:
+            candidates = db.execute("SELECT e.id,s.dir,p.path,e.pos,e.span,e.part,e.fingerprint,e.text,"
+                                    "CASE WHEN e.kind='tool-result' AND e.role='artifact' THEN 'artifact' ELSE 'event' END "
+                                    "FROM raw_events e JOIN raw_refs s ON s.id=e.ref JOIN raw_paths p ON p.id=e.file "
+                                    "WHERE e.dup_of=? AND e.file!=? ORDER BY e.id", (old,fid))
+            for candidate in candidates:
+                new, directory, source = candidate[:3]
+                try:
+                    text = resolver(root, {directory})(*candidate[1:])
+                except (OSError, ValueError, TypeError, LookupError, AttributeError, EOFError, zlib.error, RecursionError):
+                    # Changed since the last sync. Force a full source refresh,
+                    # even for same-size rewrites, and never publish stale FTS.
+                    # A failed or deferred refresh must keep coverage incomplete.
+                    db.execute("UPDATE raw_files SET mtime_ns=-1,head=NULL,offset=-1 WHERE path=?", (source,))
+                    continue
+                break
+            else:
+                continue
+            candidates.close()
+            db.execute("INSERT INTO event_fts(rowid,text) VALUES(?,?)", (new,text))
+            db.execute("UPDATE raw_events SET dup_of=NULL WHERE id=?", (new,))
+            db.execute("UPDATE raw_events SET dup_of=? WHERE dup_of=?", (new,old))
+            db.execute("UPDATE raw_dedupe SET id=? WHERE dir=? AND h=?", (new,directory,fingerprint(text)))
         if 'contentless_delete' in schema:
-            db.execute("DELETE FROM event_fts WHERE rowid IN (SELECT id FROM raw_events WHERE file=? AND chars>0)", (fid,))
-        db.execute("UPDATE raw_events SET dup_of=NULL WHERE dup_of IN (SELECT id FROM raw_events WHERE file=?)", (fid,))
+            db.execute("DELETE FROM event_fts WHERE rowid IN (SELECT id FROM raw_events WHERE file=? AND chars>0 AND dup_of IS NULL)", (fid,))
         db.execute("DELETE FROM raw_dedupe WHERE id IN (SELECT id FROM raw_events WHERE file=?)", (fid,))
         for table in ("raw_events", "raw_tool_calls", "raw_tool_results"):
             db.execute("DELETE FROM %s WHERE file=?" % table, (fid,))
@@ -265,10 +295,10 @@ def index_jsonl(db, f, root):
         offset, sid, seq, bad = 0, None, 0, 0
         if row:
             # The head hash covers the first min(HEAD_BYTES, indexed offset) bytes: appends keep it valid, rewrites break it.
-            if row[0] < st.st_size and head_hash(fd, row[0]) == row[1]:
+            if 0 <= row[0] < st.st_size and head_hash(fd, row[0]) == row[1]:
                 offset, sid, seq, bad = row[0], row[2], row[3], row[4]
             else:
-                db.execute("BEGIN"); reset_file(db, f["path"]); db.execute("COMMIT")
+                db.execute("BEGIN"); reset_file(db, f["path"], root); db.execute("COMMIT")
         if sid and offset == st.st_size:
             return 0
         fh.seek(offset)
@@ -344,7 +374,7 @@ def index_archive(db, f, root):
     db.execute("BEGIN")
     try:
         if row:
-            reset_file(db, f["path"])
+            reset_file(db, f["path"], root)
         db.execute("INSERT OR REPLACE INTO raw_sessions VALUES(?,?,?,?,?,?,?,?,?)",
                    (sid, f["dir"], "archive", aid, sha256(aid), "Archive " + aid, data.get("createdAt") or "", data.get("createdAt") or "", f.get("rel") or f["path"]))
         w = Writer(db, f, sid)
@@ -380,7 +410,7 @@ def index_artifact(db, f, root):
         db.execute("BEGIN")
         try:
             if row:
-                reset_file(db, f["path"])
+                reset_file(db, f["path"], root)
             w = Writer(db, f, sid)
             chunk, size, n, start = [], 0, 0, 0
             for line in fh:
@@ -403,7 +433,7 @@ def index_artifact(db, f, root):
     return 1
 
 
-def index_inline(db, item):
+def index_inline(db, item, root):
     """Provider-backed conversation: entries arrive inline (no file), revision-checked."""
     path = "inline:%s:%s" % (item["dir"], item["id"])
     row = db.execute("SELECT head FROM raw_files WHERE path=?", (path,)).fetchone()
@@ -413,7 +443,7 @@ def index_inline(db, item):
     db.execute("BEGIN")
     try:
         if row:
-            reset_file(db, path)
+            reset_file(db, path, root)
         f = {"path": path, "dir": item["dir"]}
         w, state, seq = Writer(db, f, sid), {"title": item.get("title") or "", "updated": item.get("updated") or ""}, 1
         db.execute("INSERT OR REPLACE INTO raw_sessions VALUES(?,?,?,?,?,?,?,?,?)",
@@ -452,9 +482,17 @@ def run_index(req):
         db.executemany("INSERT OR IGNORE INTO live VALUES(?)", ((f["path"],) for f in files))
         db.executemany("INSERT OR IGNORE INTO live VALUES(?)", (("inline:%s:%s" % (i["dir"], i["id"]),) for i in req.get("inline", [])))
         missing = db.execute("SELECT path FROM raw_files WHERE dir IN scope AND path NOT IN live").fetchall()
+        # If both the original and a duplicate were removed, the latter
+        # cannot safely be read to promote it. Drop obsolete duplicate rows
+        # before choosing replacements among surviving sources.
+        if missing:
+            db.execute("DELETE FROM raw_events WHERE dup_of IS NOT NULL AND file IN "
+                       "(SELECT p.id FROM raw_paths p JOIN raw_files f ON p.path=f.path WHERE f.dir IN scope AND f.path NOT IN live)")
         for (path,) in missing:
-            reset_file(db, path)
+            reset_file(db, path, root)
             db.execute("DELETE FROM raw_paths WHERE path=?", (path,))
+        if missing:
+            db.execute("DELETE FROM raw_refs WHERE dir IN scope AND NOT EXISTS (SELECT 1 FROM raw_events WHERE ref=raw_refs.id)")
         db.execute("COMMIT")
     order = {"session": 0, "archive": 1, "artifact": 2}
     files.sort(key=lambda f: order.get(f["kind"], 9))
@@ -475,16 +513,24 @@ def run_index(req):
             print(json.dumps({"progress": {"done": n + 1, "total": len(files)}}), flush=True)
     for item in req.get("inline", []):
         try:
-            indexed += index_inline(db, item)
+            indexed += index_inline(db, item, root)
         except Exception as exc:
+            if getattr(exc, "sqlite_errorcode", 0) == sqlite3.SQLITE_FULL:
+                raise ValueError("history_index_budget_or_disk_full") from exc
             failed.append({"file": "inline:" + item["dir"], "error": type(exc).__name__})
             if db.in_transaction:
                 db.execute("ROLLBACK")
+    # A delta may omit an invalidated artifact. Trigger a complete sync next
+    # time without leaking names or failures from other conversations.
+    allowed = set(req.get("allowed", []))
+    if any(d in allowed for d, in db.execute("SELECT DISTINCT dir FROM raw_files WHERE offset=-1")):
+        failed.append({"error": "source_refresh_required"})
     bad = db.execute("SELECT COALESCE(SUM(bad),0) FROM raw_files").fetchone()[0]
     db.execute("PRAGMA incremental_vacuum(128)")
     day = int(time.time() // 86400)
     db.execute("DELETE FROM usage_sample WHERE day < ?", (day - 30,))
-    db.execute("INSERT OR REPLACE INTO usage_sample VALUES(?, ?)", (day, os.stat(os.path.join(req["indexDir"], INDEX_NAME)).st_size))
+    logical = db.execute("PRAGMA page_count").fetchone()[0] * db.execute("PRAGMA page_size").fetchone()[0]
+    db.execute("INSERT OR REPLACE INTO usage_sample VALUES(?, ?)", (day, logical))
     db.execute("PRAGMA wal_checkpoint(PASSIVE)")
     db.close()
     return {"total": len(files), "indexedFiles": indexed, "failed": failed[:50], "failedCount": len(failed), "unparseableLines": bad}
@@ -562,18 +608,18 @@ def prepare(db, allowed, root):
     db.executescript("""
 CREATE TEMP VIEW sessions AS SELECT session_id, kind, dir AS conversation, native_id, title, created_at, updated_at, source
   FROM raw_sessions WHERE dir IN (SELECT dir FROM allowed);
-CREATE TEMP VIEW events AS SELECT e.session_id, e.event_id, e.parent_id, e.seq, e.timestamp, e.role, e.kind, e.chars,
-  history_value(e.dir,p.path,e.pos,e.span,e.part,e.fingerprint,e.text,
+CREATE TEMP VIEW events AS SELECT s.session_id, e.event_id, e.parent_id, e.seq, e.timestamp, e.role, e.kind, e.chars,
+  history_value(s.dir,p.path,e.pos,e.span,e.part,e.fingerprint,e.text,
     CASE WHEN e.kind='tool-result' AND e.role='artifact' THEN 'artifact' ELSE 'event' END) AS text,
   e.dup_of IS NOT NULL AS duplicate, 0 AS truncated
-  FROM raw_events e JOIN raw_paths p ON p.id=e.file WHERE e.dir IN (SELECT dir FROM allowed);
-CREATE TEMP VIEW tool_calls AS SELECT c.session_id,c.event_id,c.call_id,c.tool_name,
-  history_value(c.dir,p.path,c.pos,c.span,c.part,c.fingerprint,c.arguments,'arguments') AS arguments
-  FROM raw_tool_calls c JOIN raw_paths p ON p.id=c.file WHERE c.dir IN (SELECT dir FROM allowed);
-CREATE TEMP VIEW tool_results AS SELECT r.session_id,r.event_id,r.call_id,r.tool_name,r.is_error,
-  history_value(e.dir,p.path,e.pos,e.span,e.part,e.fingerprint,e.text,'event') AS text
-  FROM raw_tool_results r JOIN raw_events e ON r.event=e.id AND r.dir=e.dir JOIN raw_paths p ON p.id=e.file
-  WHERE r.dir IN (SELECT dir FROM allowed);
+  FROM raw_events e JOIN raw_refs s ON s.id=e.ref JOIN raw_paths p ON p.id=e.file WHERE s.dir IN (SELECT dir FROM allowed);
+CREATE TEMP VIEW tool_calls AS SELECT s.session_id,c.event_id,c.call_id,c.tool_name,
+  history_value(s.dir,p.path,c.pos,c.span,c.part,c.fingerprint,c.arguments,'arguments') AS arguments
+  FROM raw_tool_calls c JOIN raw_refs s ON s.id=c.ref JOIN raw_paths p ON p.id=c.file WHERE s.dir IN (SELECT dir FROM allowed);
+CREATE TEMP VIEW tool_results AS SELECT s.session_id,r.event_id,r.call_id,r.tool_name,r.is_error,
+  history_value(s.dir,p.path,e.pos,e.span,e.part,e.fingerprint,e.text,'event') AS text
+  FROM raw_tool_results r JOIN raw_events e ON r.event=e.id AND r.ref=e.ref JOIN raw_refs s ON s.id=e.ref JOIN raw_paths p ON p.id=e.file
+  WHERE s.dir IN (SELECT dir FROM allowed);
 CREATE TEMP TABLE search_hits(session_id TEXT, event_id TEXT, rank REAL);
 """)
 
@@ -583,13 +629,23 @@ def quote_terms(q):
 
 
 def fts_rows(db, q, where, params, limit, offset, snippets=True):
-    sql = ("SELECT r.session_id,r.event_id,r.role,r.timestamp,bm25(event_fts) AS rank,r.id "
-           "FROM event_fts JOIN raw_events r ON r.id=event_fts.rowid "
-           "WHERE event_fts MATCH ? AND r.dup_of IS NULL AND r.dir IN (SELECT dir FROM allowed)" + where +
-           " ORDER BY rank,r.id LIMIT ? OFFSET ?")
+    # A session filter can select a duplicate while excluding its canonical
+    # source. Return the first matching locator inside the requested scope.
+    if where:
+        sql = ("SELECT s.session_id,r.event_id,r.role,r.timestamp,bm25(event_fts) AS rank,r.id "
+               "FROM event_fts JOIN raw_events c ON c.id=event_fts.rowid JOIN raw_refs a ON a.id=c.ref "
+               "JOIN raw_events r ON r.id=(SELECT min(x.id) FROM raw_events x JOIN raw_refs s ON s.id=x.ref "
+               "WHERE (x.id=c.id OR x.dup_of=c.id) AND s.dir=a.dir" + where + ") "
+               "JOIN raw_refs s ON s.id=r.ref WHERE event_fts MATCH ? AND a.dir IN (SELECT dir FROM allowed) "
+               "ORDER BY rank,r.id LIMIT ? OFFSET ?")
+    else:
+        sql = ("SELECT s.session_id,r.event_id,r.role,r.timestamp,bm25(event_fts) AS rank,r.id "
+               "FROM event_fts JOIN raw_events r ON r.id=event_fts.rowid JOIN raw_refs s ON s.id=r.ref "
+               "WHERE event_fts MATCH ? AND r.dup_of IS NULL AND s.dir IN (SELECT dir FROM allowed) "
+               "ORDER BY rank,r.id LIMIT ? OFFSET ?")
     for query in (q, quote_terms(q)):
         try:
-            hits = db.execute(sql, [query, *params, limit, offset]).fetchall()
+            hits = db.execute(sql, [*params, query, limit, offset]).fetchall()
             break
         except sqlite3.OperationalError:
             continue
@@ -602,9 +658,9 @@ def fts_rows(db, q, where, params, limit, offset, snippets=True):
     db.execute("CREATE VIRTUAL TABLE temp.preview USING fts5(text, tokenize='unicode61 remove_diacritics 2')")
     out = []
     for hit in hits:
-        db.execute("INSERT INTO preview SELECT history_value(e.dir,p.path,e.pos,e.span,e.part,e.fingerprint,e.text,"
+        db.execute("INSERT INTO preview SELECT history_value(s.dir,p.path,e.pos,e.span,e.part,e.fingerprint,e.text,"
                    "CASE WHEN e.kind='tool-result' AND e.role='artifact' THEN 'artifact' ELSE 'event' END) "
-                   "FROM raw_events e JOIN raw_paths p ON p.id=e.file WHERE e.id=? AND e.dir IN (SELECT dir FROM allowed)", (hit[5],))
+                   "FROM raw_events e JOIN raw_refs s ON s.id=e.ref JOIN raw_paths p ON p.id=e.file WHERE e.id=? AND s.dir IN (SELECT dir FROM allowed)", (hit[5],))
         row = db.execute("SELECT substr(snippet(preview,0,'[',']',' … ',40),1,400) FROM preview WHERE preview MATCH ?", (query,)).fetchone()
         if not row:
             raise ValueError("source_changed")
@@ -671,11 +727,12 @@ def run_query(req):
             budget = int(req.get("budgetMiB", 1024)) * (1 << 20)
             first = db.execute("SELECT day,bytes FROM usage_sample ORDER BY day LIMIT 1").fetchone()
             days = int(time.time() // 86400) - first[0] if first else 0
-            growth = round((size-first[1])/days) if days > 0 else None
+            logical = db.execute("PRAGMA page_count").fetchone()[0] * db.execute("PRAGMA page_size").fetchone()[0]
+            growth = round((logical-first[1])/days) if days > 0 else None
             return {"engine": "sqlite-persistent-fts5", "indexBudgetBytes": budget,
-                    "indexWarningPercent": max((n for n in (70,85,95) if size >= budget*n/100), default=0),
+                    "indexWarningPercent": max((n for n in (70,85,95) if logical >= budget*n/100), default=0),
                     "indexGrowthBytesPerDay": growth,
-                    "indexDaysLeft": max(0, (budget-size)//growth) if growth and growth > 0 else None, "sqliteVersion": sqlite3.sqlite_version, "indexBytes": size,
+                    "indexDaysLeft": max(0, (budget-logical)//growth) if growth and growth > 0 else None, "sqliteVersion": sqlite3.sqlite_version, "indexBytes": size,
                     "conversations": len(req["allowed"]), "sessions": c("sessions"), "events": c("events"),
                     "toolCalls": c("tool_calls"), "toolResults": c("tool_results"),
                     "files": {k: {"count": n, "bytes": b, "pendingBytes": p} for k, n, b, p in files},
@@ -700,7 +757,7 @@ def run_query(req):
             where, params = "", []
             if args.get("sessionId"):
                 ids = [r[0] for r in resolve(db, str(args["sessionId"]))]
-                where, params = " AND r.session_id IN (%s)" % ",".join("?" * len(ids)), ids
+                where, params = " AND s.session_id IN (%s)" % ",".join("?" * len(ids)), ids
             found = fts_rows(db, q, where, params, limit + 1, offset)
             cols = ["session_id", "event_id", "role", "timestamp", "rank", "snippet"]
             items = [dict(zip(cols, r)) for r in found[:limit]]

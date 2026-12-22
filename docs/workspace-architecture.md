@@ -118,14 +118,16 @@ retried. External-agent support should implement these adapters, not fork the UI
 
 ### Teams review intake
 
-The private Teams adapter still verifies the incoming conversation and sender and excludes
-its own Teams rows. Before binding a Workspace execution context, opening a review chat,
-or starting a turn, Workspace checks whether the message contains an explicit request or
-question, or a substantive update with one ticket matching an existing review in the same
-Teams conversation. The local rule set covers common English and German wording; it does
-not consult a model or infer intent from an attachment, a bare mention or a ticket alone.
-If a legitimate message is skipped, a concrete request such as “Bitte OPS-129 prüfen” or
-“Can you investigate the error in this screenshot?” makes the intent explicit.
+The private Teams adapter checks conversation and sender identity and excludes own rows.
+Before binding an execution context or creating a visible chat, Workspace sends new verified
+Teams text (even without a mention), conversation type and mention/attachment flags to the
+host-selected Pi model. This is a separate tool-free classification, not a chat turn. It uses
+the configured HTTPS OpenAI-compatible provider in the agent's pi/models.json with the
+$MODEL_API_KEY binding. No sender names, route IDs, history or image bytes are added.
+Only an explicit QUIET verdict suppresses routine text. Verified mentions, attachments,
+unknown verdicts, timeouts and missing configuration default to private review. A failed
+classification logs a generic warning without the input. Ticket patterns serve routing only.
+Deploy through the managed plugins source revision, never by editing an active release.
 
 Routine chatter and recent matching text echoes (same conversation and attachment hashes,
 within 15 minutes) do not notify the agent. The poller consumes an ignored delivery rather

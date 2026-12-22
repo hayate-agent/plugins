@@ -31,6 +31,8 @@ try {
   await harness.start();
   // Use the gateway's registered service with the real Workspace host channel.
   const review = host.services.get('workspace-teams-review').implementation;
+  const configured = workspace.classifyTeams;
+  workspace.classifyTeams = async ({ text }) => ['Danke!', 'Alles klar!'].includes(text) ? 'QUIET' : 'REVIEW';
   const hash = value => createHash('sha256').update(value).digest('hex');
   const thread = '19:fixture@thread.v2', key = hash(thread);
   const target = `https://teams.microsoft.com/l/chat/${encodeURIComponent(thread)}/conversations`;
@@ -43,6 +45,11 @@ try {
   assert.equal(runtime.sessions.get(`plugin:workspaces:${accepted.streamId}`).prompts.length, 1);
   assert.deepEqual(await review.receive(input('noise', 'Alles klar!')), { ignored: true, reason: 'not_actionable' });
   assert.equal(runtime.sessions.get(`plugin:workspaces:${accepted.streamId}`).prompts.length, 1);
+  workspace.classifyTeams = configured;
+  // No model in this temporary home: a new message must reach private review.
+  assert.equal((await review.receive(input('unconfigured', 'An indirect work blocker'))).accepted, true);
+  await harness.drained();
+  assert.equal(runtime.sessions.get(`plugin:workspaces:${accepted.streamId}`).prompts.length, 2);
   const message = { id: randomUUID(), streamId: stream.id, text: 'Headless delegated context' };
   await command.run('send ' + JSON.stringify(message), { sessionKey: 'console:local' }); await harness.drained();
   await command.run('send ' + JSON.stringify(message), { sessionKey: 'console:local' }); await harness.drained();

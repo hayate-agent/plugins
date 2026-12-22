@@ -2,7 +2,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { mkdir, writeFile, open, realpath, link, unlink } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { createMediaStore, validatePromptImages, inspectImage, MAX_IMAGE_BYTES } from './media.mjs';
-import { actionableTeamsText, teamsIntakeText, teamsText, teamsTickets } from './teams-intake.mjs';
+import { needsTeamsReview, teamsIntakeText, teamsText, teamsTickets } from './teams-intake.mjs';
 const IMAGE_CHUNK_BYTES = 60000;
 /** The relay closes a connection on an answer above 250 000 bytes. An outline stays under 150 000: previews get shorter first (every
  * sent message keeps its circle), only then are the oldest marks dropped. */
@@ -71,9 +71,9 @@ function dispatchPlan(plan) {
   if (!plan || typeof plan !== 'object' || !['sequential', 'parallel'].includes(plan.mode) || !Array.isArray(plan.steps)) return undefined;
   const steps = plan.steps.filter(step => step && typeof step === 'object' && Number.isSafeInteger(step.id) && step.id >= 0 && step.id < 1e6 &&
     Number.isSafeInteger(step.index) && step.index >= 0 && step.index < 1e6 && ['simple', 'medium', 'high'].includes(step.role) && ['done', 'running', 'pending', 'gap'].includes(step.state))
-    .slice(0, 20).map(step => ({ id: step.id, index: step.index, role: step.role, title: planText(step.title, 300), state: step.state }));
+    .slice(0, 20).map(step => ({ id: step.id, index: step.index, role: step.role, title: planText(step.title, 300), state: step.state, ...(typeof step.plannedModel === 'string' ? {plannedModel:planText(step.plannedModel,200)} : {}) }));
   const earlier = Number.isSafeInteger(plan.completedEarlier) && plan.completedEarlier > 0 && plan.completedEarlier < 1e6 ? { completedEarlier: plan.completedEarlier } : {};
-  return steps.length ? { title: planText(plan.title, 160), mode: plan.mode, ...earlier, steps } : undefined;
+  return steps.length ? { title: planText(plan.title, 160), mode: plan.mode, ...earlier, steps, ...Object.fromEntries(['planner','validator','classification','strategy'].filter(k=>typeof plan[k]==='string').map(k=>[k,planText(plan[k],200)])) } : undefined;
 }
 /** The plan as the operator should see it now: a step whose own worker run already finished is settled from that run
  * (completed = done, stopped/failed = gap), whatever older plan copy was kept; a newer plan copy never goes back. */
@@ -729,7 +729,7 @@ export class Workspace {
     // destination is a different review generation. Do not publish an empty chat.
     return `plugin:workspaces:${streamId}`;
   }
-  #teamsDestination(data, key, messageId, content, attachments, at, channelMention) {
+  #teamsDestination(data, key, messageId, text, attachments, at) {
     const baseId = teamsStreamId(key);
     const matches = data.streams.filter(stream => stream.teamsKey === key);
     const assertIdentity = stream => {
@@ -741,24 +741,20 @@ export class Workspace {
     const retained = matches.filter(stream => stream.messages.some(message => message.id === messageId));
     if (retained.length > 1) throw Error('Teams message identity conflict');
     if (retained.length) return { streamId: retained[0].id, stream: retained[0] };
-    // Most chatter can be skipped without searching ticket history.
-    const request = channelMention || actionableTeamsText(content);
-    if (!request && !actionableTeamsText(content, { relatedTicket: true })) return undefined;
     const active = matches.filter(stream => this.#teamsActive(data, stream)).at(-1);
     // Only an explicit ticket in this Teams conversation can establish context.
-    const refs = teamsTickets(content);
+    const refs = teamsTickets(teamsIntakeText(text));
     const [ticket] = refs;
     const related = refs.size === 1 ? matches.filter(stream => stream.messages.some(message =>
       message.role === 'user' && typeof message.text === 'string' && teamsTickets(teamsIntakeText(message.text)).has(ticket))) : [];
     const prior = related.length === 1 && this.#teamsAvailable(data, related[0]) ? related[0] : undefined;
-    if (!request && (!prior || (active && active !== prior))) return undefined;
-    const normalized = teamsText(content);
+    const normalized = teamsText(text);
     const media = refs => (refs ?? []).map(ref => ref?.sha256).join(':');
     const digest = media(attachments);
     if (matches.some(stream => stream.messages.slice(-30).some(message =>
       (message.role === 'user' || message.role === 'assistant') && !message.progress &&
       at - message.at >= 0 && at - message.at < TEAMS_ECHO_WINDOW_MS && typeof message.text === 'string' &&
-      media(message.attachments) === digest && teamsText(teamsIntakeText(message.text)) === normalized))) return undefined;
+      media(message.attachments) === digest && teamsText(message.text) === normalized))) return undefined;
     if (active) return { streamId: active.id, stream: active };
     if (prior?.archived) return { streamId: prior.id, stream: prior, reopen: true };
     const streamId = matches.length ? teamsStreamId(createHash('sha256').update(`${key}:${messageId}`).digest('hex')) : baseId;
@@ -835,8 +831,14 @@ export class Workspace {
     // Serialize by Teams identity even after one conversation has multiple reviews.
     return this.#serializeStream(baseId, async () => {
       if (this.#stopping || !this.#deliver) throw Error('Workspace ingress is not running');
-      const at = Date.now(), content = teamsIntakeText(text);
-      const destination = this.#teamsDestination(this.store.read(), key, messageId, content, attachments, at, channelMention || groupMention);
+      const retained = this.store.read().streams.some(stream => stream.teamsKey === key && stream.messages.some(m => m.id === messageId));
+      if (!retained && !await needsTeamsReview(this.classifyTeams, {
+        text, mentioned: channelMention || groupMention, hasAttachments: attachments.length > 0,
+        conversation: url.pathname.startsWith('/l/channel/') ? 'channel' : groupId.endsWith('@thread.v2') ? 'group' : 'direct',
+      })) return { ignored: true, reason: 'not_actionable' };
+      if (this.#stopping || !this.#deliver) throw Error('Workspace ingress stopping');
+      const at = Date.now();
+      const destination = this.#teamsDestination(this.store.read(), key, messageId, text, attachments, at);
       if (!destination) return { ignored: true, reason: 'not_actionable' };
       const { streamId } = destination, sessionKey = `plugin:workspaces:${streamId}`;
       const scoped = await Promise.all(attachments.map(ref => this.#teamsAttachment(ref, sessionKey)));
@@ -844,7 +846,7 @@ export class Workspace {
       if (cwd) await this.contexts.bind(sessionKey, { cwd, directories: [cwd] });
       let created, createdStream = false;
       const entry = await this.store.change(data => {
-        const current = this.#teamsDestination(data, key, messageId, content, attachments, at, channelMention || groupMention);
+        const current = this.#teamsDestination(data, key, messageId, text, attachments, at);
         if (!current || current.streamId !== streamId || current.reopen !== destination.reopen) throw Error('Teams review changed during ingress; retry');
         let stream = current.stream;
         if (current.reopen) stream.archived = false;
@@ -1425,7 +1427,7 @@ export class Workspace {
     const row = matches[0];
     return { status: 'completed', messageId: row.id, text: row.text.length > 240 ? 'Die ausführliche Antwort steht im Chat.' : row.text };
   }
-  async #submit(principal, streamId, message, { peer = false, classifyDelivery = false, assignment } = {}) {
+  async #submit(principal, streamId, message, { peer = false, classifyDelivery = false, assignment, routing } = {}) {
     let phase = 'before-delivery', priorUnaccepted = false;
     try {
     if (!id(message.id)) throw Error('A stable message UUID and text are required');
@@ -1520,7 +1522,7 @@ export class Workspace {
     const input = { ...(assignment ? {assignment:structuredClone(assignment)} : {}), session: streamId, target: streamId, sender: peer ? `peer:${principal}` : principal, id: `${streamId}:${message.id}`, text: message.text.trim(), ...(attachments.length ? { attachments } : {}),
       turn: Object.fromEntries(Object.entries({ model, thinking, instructions }).filter(([, value]) => value !== undefined)) };
     const work = (async () => {
-      let created, sentAt, answerCommand;
+      let created, sentAt, answerCommand, boundRouting;
       const turn = await this.store.change(next => {
         created = undefined;
         const current = this.#stream(next, principal, streamId);
@@ -1531,7 +1533,7 @@ export class Workspace {
           if (classifyDelivery) { phase = 'identity-conflict'; Object.assign(error, { status: 409, code: 'MESSAGE_IDENTITY_CONFLICT' }); }
           throw error;
         }
-        if (!existing) { current.updatedAt = Date.now(); created = { id: message.id, role: 'user', text: input.text, accepted: false, at: current.updatedAt }; current.messages.push({ id: message.id, role: 'user', text: input.text, uploadRefs, ...(voice ? { voiceSubmission: true } : {}), ...(assignment ? {assignment:structuredClone(assignment)} : {}), ...(attachments.length ? { attachments } : {}), ...(message.mode !== undefined ? { deliveryMode: message.mode } : {}), turn: input.turn, accepted: false, at: current.updatedAt }); }
+        if (!existing) { current.updatedAt = Date.now(); created = { id: message.id, role: 'user', text: input.text, accepted: false, at: current.updatedAt }; current.messages.push({ id: message.id, role: 'user', text: input.text, uploadRefs, ...(routing && !peer ? {routing:structuredClone(routing)} : {}), ...(voice ? { voiceSubmission: true } : {}), ...(assignment ? {assignment:structuredClone(assignment)} : {}), ...(attachments.length ? { attachments } : {}), ...(message.mode !== undefined ? { deliveryMode: message.mode } : {}), turn: input.turn, accepted: false, at: current.updatedAt }); }
         // Bind once with the durable user message; never retarget a retry.
         const saved = existing ?? current.messages.at(-1);
         if (!existing && !voice && !peer && principal === 'operator' && !stream.legacy && !stream.origin && !attachments.length && !this.#live.has(streamId)) {
@@ -1548,6 +1550,7 @@ export class Workspace {
               saved.answerCommand = `/jobs answer ${binding.jobId} ${binding.questionId} ${body}`;
           }
         }
+        boundRouting = saved.routing;
         answerCommand = saved.answerCommand;
         // Original send time: first durable record of this message id (stable across retries/replays).
         sentAt = (existing ?? current.messages.find(m => m.id === message.id))?.at;
@@ -1568,7 +1571,7 @@ export class Workspace {
         // External literal turns remain isolated. Ordinary operator input to
         // a Teams review chat queues behind them on this same session.
         const mode = message.mode ?? (stream.origin === 'teams' ? 'idle' : undefined);
-        try { await this.#deliver({ ...input, ...(answerCommand && !peer && principal === 'operator' ? { text: answerCommand } : mode !== undefined ? { deliveryMode: mode } : {}), turn, ...(Number.isSafeInteger(sentAt) && sentAt > 0 ? { sentAt } : {}) }); }
+        try { await this.#deliver({ ...input, ...(boundRouting && !peer ? {routing:boundRouting} : {}), ...(answerCommand && !peer && principal === 'operator' ? { text: answerCommand } : mode !== undefined ? { deliveryMode: mode } : {}), turn, ...(Number.isSafeInteger(sentAt) && sentAt > 0 ? { sentAt } : {}) }); }
         catch (error) {
           if (error?.code === 'PRE_DELIVERY_REJECTED') { phase = 'rejected'; throw Object.assign(Error('Input was not delivered.'), { status: 409, code: 'PRE_DELIVERY_REJECTED' }); }
           throw error;

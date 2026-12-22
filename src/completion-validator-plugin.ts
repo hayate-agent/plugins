@@ -6,10 +6,19 @@ import type { PluginModule } from "./plugins.js";
 /** Existing LLM judge, now a replaceable concrete provider. No endpoint or model policy. */
 export const legacyLLMProvider: ValidatorProvider = {
   apiVersion: 1, name: "legacy-llm", version: 1,
-  async assess({ backend, signal, model, promptText }) {
+  async assess(request) {
+    const { backend, signal, model, promptText } = request;
     const raw = await backend.review(promptText, model, "low", signal);
-    if (typeof raw !== "string" || raw.length > 8000) return undefined;
-    try { return JSON.parse(raw); } catch { return undefined; }
+    // Shared with dispatch decisions: only the completion adapter opts into
+    // envelope normalization. Never mine a verdict out of prose or multiple blocks.
+    const malformed = (request as ValidatorRequest & { malformed?: (shape: Shape) => void }).malformed;
+    if (typeof raw !== "string") return malformed?.("not_text");
+    if (raw.length > 8000) return malformed?.("oversize");
+    const text = raw.trim();
+    if (!text) return malformed?.("empty");
+    const fence = malformed && /^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```$/i.exec(text);
+    try { return JSON.parse(fence ? fence[1] : malformed ? text : raw); }
+    catch { malformed?.("json_syntax"); return undefined; }
   },
 };
 
@@ -24,7 +33,10 @@ export const validatorPlugin: PluginModule = { apiVersion: 1,
 
 /** Additive safe projection: older hosts may accept only the category.
  * Never include exception messages, stacks, URLs, headers, prompts or responses. */
+const shapes = ["not_text", "oversize", "empty", "json_syntax", "not_object", "state", "next", "context_preparation"] as const;
+type Shape = typeof shapes[number];
 interface FailureDetail {
+  shape?: Shape;
   cause: "timeout" | "provider_error" | "invalid_shape";
   code?: "ECONNRESET" | "ECONNREFUSED" | "ETIMEDOUT" | "ENOTFOUND" | "EAI_AGAIN" | "UND_ERR_CONNECT_TIMEOUT" | "UND_ERR_SOCKET";
   status?: number;
@@ -79,12 +91,17 @@ export async function assessCompletion(backend: ReviewBackend, input: Inbound, r
       if (cause !== "timeout" && cause !== "provider_error") return;
       reportedFailure = { ...providerFailure(detail), cause };
     };
-    const result = await Promise.race([provider.assess({ backend, input, reply, authorization,
-      signal: controller.signal, model, now, prompt: promptStrategy, promptText: prompt, reportFailure } as ValidatorRequest & { reportFailure(detail: unknown): void }), timeout]);
+    let malformed: Shape | undefined;
+    const request = { backend, input, reply, authorization,
+      signal: controller.signal, model, now, prompt: promptStrategy, promptText: prompt, reportFailure,
+      malformed(shape: Shape) { if (shapes.includes(shape)) malformed = shape; } };
+    const result = await Promise.race([provider.assess(request), timeout]);
     if (signal.aborted || controller.signal.aborted || (authorization.expiresAt !== undefined && authorization.expiresAt <= now()) || input.continuation !== checkpoint) return;
     if (reportedFailure) { diagnostic?.("technical", reportedFailure); return; }
     failure = "invalid_response";
-    if (!result || typeof result !== "object" || Array.isArray(result)) { diagnostic?.(failure, { cause: "invalid_shape" }); return; }
+    const invalid = (shape: Shape) => diagnostic?.("invalid_response", { cause: "invalid_shape",
+      ...(provider.name === "legacy-llm" ? { shape } : {}) });
+    if (malformed || !result || typeof result !== "object" || Array.isArray(result)) { invalid(malformed ?? "not_object"); return; }
     const answer = result as Record<string, any>;
     if (answer?.state === "uncertain") { diagnostic?.("inconclusive"); return; }
     const progress = answer?.progress && typeof answer.progress.advanced === "boolean" &&
@@ -97,8 +114,9 @@ export async function assessCompletion(backend: ReviewBackend, input: Inbound, r
       Array.isArray(answer.taskPlan.todos) && answer.taskPlan.todos.length <= 48
       ? { basisEventId: answer.taskPlan.basisEventId, todos: answer.taskPlan.todos } : undefined;
     if (["completed", "waiting", "blocked"].includes(answer.state)) return { state: answer.state, ...(progress ? { progress } : {}), ...(taskPlan ? { taskPlan } : {}) };
-    if (answer.state !== "continue" || typeof answer.next !== "string" || !answer.next.trim() || answer.next.length > 4000) { diagnostic?.(failure, { cause: "invalid_shape" }); return; }
-    if (answer.contextPreparation !== undefined && !["compact", "handover"].includes(answer.contextPreparation)) { diagnostic?.(failure, { cause: "invalid_shape" }); return; }
+    if (answer.state !== "continue") { invalid("state"); return; }
+    if (typeof answer.next !== "string" || !answer.next.trim() || answer.next.length > 4000) { invalid("next"); return; }
+    if (answer.contextPreparation !== undefined && !["compact", "handover"].includes(answer.contextPreparation)) { invalid("context_preparation"); return; }
     return { state: "continue", next: answer.next.trim(), ...(progress ? { progress } : {}), ...(taskPlan ? { taskPlan } : {}), ...(answer.contextPreparation ? { contextPreparation: answer.contextPreparation } : {}), ...(authorization.expiresAt !== undefined ? { expiresAt: authorization.expiresAt } : {}) };
   } catch (error) {
     // Cancellation/expiry is not a provider fault, and never grants follow-up.

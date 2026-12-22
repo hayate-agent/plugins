@@ -3,6 +3,12 @@
 `src/completion-validator-plugin.ts` owns completion assessment orchestration,
 strict answer interpretation and the legacy LLM judge. This is separate from the
 code-review policy engine and from the prompt-only completion strategy.
+For legacy completion checks, one JSON document may be wrapped in a single
+Markdown code fence (json or unlabelled). The 8000-character limit applies
+before unwrapping. Prose and multiple documents are rejected. Technical
+invalid_shape details include a fixed shape code, never the reply or parse
+exception. Dispatch planning still requires bare JSON.
+
 Core owns the API-version-1 `ValidatorProvider` contract, per-host registry,
 prompt budgeting, authorization and execution/worker precedence fences. The
 existing completion prompt and step prompt are unchanged.

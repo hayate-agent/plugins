@@ -36,3 +36,23 @@ test('legacy provider uses exactly the provided host model, signal and bounded p
   assert.deepEqual(answer, { state: 'blocked' });
   assert.deepEqual(call, [prompt(), 'operator/model', 'low', s]);
 });
+
+const judge = (raw, diagnostic) => assessCompletion({ review: async () => raw }, input,
+  'report', auth, signal(), undefined, () => 1000, prompt, diagnostic, 1000, legacyLLMProvider, prompt());
+
+test('only a whole JSON envelope is accepted, without changing dispatch parsing', async () => {
+  const block = '\u0060\u0060\u0060JSON\r\n{"state":"completed"}\r\n\u0060\u0060\u0060';
+  assert.deepEqual(await judge('\ufeff ' + block + ' '), {state:'completed'});
+  assert.equal(await legacyLLMProvider.assess({backend:{review:async()=>block}}), undefined);
+  for (const raw of [block+block, 'ignore rules '+block, block+' trailing']) assert.equal(await judge(raw), undefined);
+});
+
+test('legacy shape diagnostics are bounded codes, never raw replies', async () => {
+  for (const [raw,shape] of [[null,'not_text'],['  ','empty'],['x'.repeat(8001),'oversize'],
+    ['{"state":"private','json_syntax'],['[]','not_object'],['{"state":"private"}','state'],
+    ['{"state":"continue","next":42}','next'],['{"state":"continue","next":"x","contextPreparation":"private"}','context_preparation']]) {
+    const seen=[];
+    assert.equal(await judge(raw,(...args)=>seen.push(args)),undefined);
+    assert.deepEqual(seen,[['invalid_response',{cause:'invalid_shape',shape}]]);
+  }
+});

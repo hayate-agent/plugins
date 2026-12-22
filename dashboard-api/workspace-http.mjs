@@ -107,7 +107,7 @@ export class WorkspaceHTTP {
   }
   capabilities() {
     const live = this.services?.get('agent-link-relay')?.implementation?.subscribe ? 1 : null;
-    return { 'runtime-version-history-v1': 1, 'workspace-store-v1': this.readModel ? 1 : null, ...(this.readModelError ? { 'workspace-store-error': this.readModelError } : {}), 'browser-live-v1': live, 'browser-stream-v1': live, 'browser-commands-v1': live && this.services?.get('agent-hub')?.version === 1 ? 1 : null, 'chat-outbox-v1': this.outbox.durable && this.outbox.state === 'ready' ? 1 : null, serverTime: Date.now(), ...Object.fromEntries(['workspaces', 'credentials', 'agent-hub', 'git-catalog', 'agent-link-relay', 'agent-link-outbound'].map(name => [name, this.services?.get(name)?.version ?? null])), 'local-agent': this.localAgent, 'local-agent-protocol-v1': this.localAgent ? 1 : null, 'project-creation': this.localAgent, 'local-work-v1': this.localAgent && typeof this.services?.get('workspaces')?.implementation?.work === 'function' ? 1 : null, 'local-work-step-v1': this.localAgent && typeof this.services?.get('workspaces')?.implementation?.step === 'function' ? 1 : null, ...this.#localControls() };
+    return { 'routing-settings-v1': this.services?.get('agent-hub')?.implementation?.routing ? 1 : null, 'runtime-version-history-v1': 1, 'workspace-store-v1': this.readModel ? 1 : null, ...(this.readModelError ? { 'workspace-store-error': this.readModelError } : {}), 'browser-live-v1': live, 'browser-stream-v1': live, 'browser-commands-v1': live && this.services?.get('agent-hub')?.version === 1 ? 1 : null, 'chat-outbox-v1': this.outbox.durable && this.outbox.state === 'ready' ? 1 : null, serverTime: Date.now(), ...Object.fromEntries(['workspaces', 'credentials', 'agent-hub', 'git-catalog', 'agent-link-relay', 'agent-link-outbound'].map(name => [name, this.services?.get(name)?.version ?? null])), 'local-agent': this.localAgent, 'local-agent-protocol-v1': this.localAgent ? 1 : null, 'project-creation': this.localAgent, 'local-work-v1': this.localAgent && typeof this.services?.get('workspaces')?.implementation?.work === 'function' ? 1 : null, 'local-work-step-v1': this.localAgent && typeof this.services?.get('workspaces')?.implementation?.step === 'function' ? 1 : null, ...this.#localControls() };
   }
   /** What this agent's OWN dashboard can control, announced like the neutral features a relayed agent announces: the client decides only by these. */
   #localControls() {
@@ -144,6 +144,17 @@ export class WorkspaceHTTP {
         try { json(res, 200, { settings: await settings.set(input) }); }
         catch (error) { throw Object.assign(error, { status: 400 }); }
       } else return false;
+      return true;
+    }
+    if (route === '/routing') {
+      if (!operatorAuthenticated() || principal !== 'operator') throw Object.assign(Error('Operator session required'), {status:403});
+      const hub = this.service('agent-hub');
+      if (req.method === 'GET') json(res,200,hub.routing(principal));
+      else if (req.method === 'POST') {
+        const value = await body(req);
+        if (!operatorAuthenticated() || !authorized()) throw Object.assign(Error('Session expired'), {status:403});
+        json(res,200,await hub.setRouting(principal,value));
+      } else throw Object.assign(Error('Method not allowed'),{status:405});
       return true;
     }
     if (route === '/agent-relay') {
