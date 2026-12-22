@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { PLANNING_BANK } from '../src/typesafe-question-banks.ts';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, rm, chmod, symlink } from 'node:fs/promises';
 import os from 'node:os';
@@ -17,7 +18,7 @@ const answer = () => ({ model: 'fixture', answers: { [COMPLETION_BANK.id]: { typ
   probabilities: { done: .7, more: .1, waiting: .1, blocked: .1, unknown: 0 } } } });
 const assess = api => api.choose(COMPLETION_BANK, 'bounded synthetic evidence', new AbortController().signal);
 
-for (const bank of [COMPLETION_BANK, DISPATCH_BANK, READY_BANK]) {
+for (const bank of [COMPLETION_BANK, DISPATCH_BANK, READY_BANK, PLANNING_BANK]) {
   for (const [name, invalid] of [
     ['unknown bank ID', { ...bank, id: 'foreign_application_v1' }],
     ['unknown bank version', { ...bank, id: bank.id.replace(/_v1$/, '_v999') }],

@@ -25,7 +25,7 @@ test('failure detail is fixed-vocabulary, excludes arbitrary exception propertie
 });
 test('timeout, invalid shape, inconclusive and unavailable remain distinct and never become continue', async () => {
   assert.deepEqual(await run(() => new Promise(() => {}), 5), [['technical', { cause: 'timeout' }]]);
-  assert.deepEqual(await run(async () => ({ state: 'continue', next: '' })), [['invalid_response', { cause: 'invalid_shape' }]]);
+  assert.deepEqual(await run(async () => ({ state: 'continue', next: '' })), [['invalid_response', { cause: 'invalid_shape', shape: 'next' }]]);
   assert.deepEqual(await run(async () => ({ state: 'uncertain' })), [['inconclusive']]);
   assert.deepEqual(await run(async () => ({}), 5, { task: '' }), [['unavailable']]);
   assert.deepEqual(await run(() => new Promise(() => {}), 1000, { task: 'authorized task', expiresAt: 1001 }, () => 1000), [['unavailable']]);

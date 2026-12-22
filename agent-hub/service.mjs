@@ -1,5 +1,6 @@
 import { randomBytes, createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
+import { changeRouting, routingInput, routingView } from './routing.mjs';
 import { Store } from '../shared/store.mjs';
 import { validInstanceId } from '../agent-link/instance-id.mjs';
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -21,6 +22,8 @@ export class AgentHub {
     this.store = new Store(path.join(home, 'agent-hub/state.json'), { version: 1, agents: [], codes: [] });
   }
   async open() { await this.store.load(); }
+  routing(owner) { return routingView(this.store.read(), owner); }
+  setRouting(owner, input) { return this.#owned(() => this.store.change(data => changeRouting(data, owner, input))); }
   registerAdapter(name, adapter) {
     if (!/^[a-z][a-z0-9_-]*$/.test(name) || this.#adapters.has(name) || ['pair', 'request'].some(k => typeof adapter?.[k] !== 'function')) throw Error('Invalid or duplicate agent adapter');
     this.#adapters.set(name, adapter);
@@ -124,7 +127,7 @@ export class AgentHub {
       signal?.throwIfAborted();
       return this.credentials.withSecret(owner, agent.credential, token => {
         signal?.throwIfAborted();
-        return adapter.request({ endpoint: agent.endpoint, token, capability, input, signal, ...(durableChat === true ? { durableChat: true } : {}) });
+        return adapter.request({ endpoint: agent.endpoint, token, capability, input: routingInput(this.store.read(), owner, agent, capability, input), signal, ...(durableChat === true ? { durableChat: true } : {}) });
       });
     });
   }

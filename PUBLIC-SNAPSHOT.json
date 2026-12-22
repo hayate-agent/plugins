@@ -1,6 +1,6 @@
 {
-  "contentDigest": "656ccdf7ed872c5a8cf741fbb4107493ffe6b3d802e37d10c24a30081287242d",
-  "coreSHA": "ae8ab09f94bc9a026b9ffe7e94bb89012a973c31",
+  "contentDigest": "ab827886b491997a7f021cb3fe60bb10d75445bdfbfb359f37346433d9926497",
+  "coreSHA": "88c8cadc1d4988dff05b2d90348fb48431f56e7f",
   "files": [
     {
       "mode": "100644",
@@ -49,8 +49,13 @@
     },
     {
       "mode": "100644",
+      "path": "agent-hub/routing.mjs",
+      "sha256": "d09a7129eb658f264955218887a75e1ce73d2648045b539bb510c6c310a7a515"
+    },
+    {
+      "mode": "100644",
       "path": "agent-hub/service.mjs",
-      "sha256": "afc9026b251cf9966ac0021c8e290865776848774198e433058d5aac2a5f64db"
+      "sha256": "e40b3c18b84442137833a6ae58fe771639b56784dbfc3c157debb2e7d33dd421"
     },
     {
       "mode": "100644",
@@ -91,6 +96,11 @@
       "mode": "100644",
       "path": "agent-hub/test/revocation-cleanup.test.mjs",
       "sha256": "af5360acd9579880c9bc1c044a1a1452b9ee2463c0a8c8c6d432ad7f9661359f"
+    },
+    {
+      "mode": "100644",
+      "path": "agent-hub/test/routing.test.mjs",
+      "sha256": "9f6877653462eeabb5e505e7e810d96da128a9a250e8acbac920f197c17bb769"
     },
     {
       "mode": "100644",
@@ -215,17 +225,17 @@
     {
       "mode": "100644",
       "path": "agent-link/websocket-client.mjs",
-      "sha256": "c33fe8e849693383c123ac5d2bc51c5be2905624b6fe330911e5b92f4a1a228a"
+      "sha256": "2a0198d6e2eadc92b501d6a694dad1368fb4812a631405363100f39af1de124b"
     },
     {
       "mode": "100644",
       "path": "agent-link/websocket-relay.mjs",
-      "sha256": "fa822ca18d3c92c329a7294014b69eb06212b3d33f1e933d96de4462040c2506"
+      "sha256": "e4cc81fe22d47c33cb457090322b8811efaff79ca0e6022f86b9c30da9197bbd"
     },
     {
       "mode": "100644",
       "path": "agent-link/workspace-protocol.mjs",
-      "sha256": "68c21c4523750cd707a62b56e986ca38bdb7a362277d1420b3f859c089c0407d"
+      "sha256": "fe4dcf56280110f27bb09ac02082a222400f9898010f5dfce8e10231e61a2dec"
     },
     {
       "mode": "100644",
@@ -1045,7 +1055,7 @@
     {
       "mode": "100644",
       "path": "dashboard-api/workspace-http.mjs",
-      "sha256": "604021420aaef4b0338b0bc7ae93a731ed2f6d149b4f7b3582187761ba5b3331"
+      "sha256": "ec197b1add2e6736997f654698fbc18ed54ee3f27a588c78fcac1e90e7e298e3"
     },
     {
       "mode": "100644",
@@ -1135,7 +1145,7 @@
     {
       "mode": "100644",
       "path": "docs/completion-validator.md",
-      "sha256": "44500b6d457e7ac43779ccbafc82bd3f3660ade73740b1ceb6dca1167a96d487"
+      "sha256": "46be39803f86b3e248d8ec5e1120efc200dad415c120448a569236b6ebd383ab"
     },
     {
       "mode": "100644",
@@ -1175,7 +1185,7 @@
     {
       "mode": "100644",
       "path": "docs/session-query-integration.md",
-      "sha256": "21d733cd7faf3c17921191d1f464ca67b009e2db2c1a308c7687db9b616e150a"
+      "sha256": "5a6965038ba7197e74ec6f808ad5280e03dd90546c6fab3010479d7529d982dc"
     },
     {
       "mode": "100644",
@@ -1195,7 +1205,7 @@
     {
       "mode": "100644",
       "path": "docs/workspace-architecture.md",
-      "sha256": "950d98eb3b80ea484d48b87fd3f47914646015bd37dba480cc3f7d86b24f811c"
+      "sha256": "cce0106c6a98084d6ab5b8bc26d77a33dcf43ca01f8b033d02ddd36c2d110eb6"
     },
     {
       "mode": "100644",
@@ -1660,7 +1670,7 @@
     {
       "mode": "100644",
       "path": "src/boundary-assessor.ts",
-      "sha256": "50673771d39126c132829704b5b2ab6172092e867245f8edca8c9b0eb71615cb"
+      "sha256": "8854e3cec6bbf9de39c2de224cdceec1b398e22830ca9752d3cb63518f5f87d3"
     },
     {
       "mode": "100644",
@@ -1670,7 +1680,7 @@
     {
       "mode": "100644",
       "path": "src/completion-prompt.ts",
-      "sha256": "c1aaab17c37efc24e8139f095fe090c8bb165d15ebfa4608235a56a6beebc0ea"
+      "sha256": "f9e7e6ede5ed4a456cc352fefcdb665de074485abfd0b6aa78797a59a2818610"
     },
     {
       "mode": "100644",
@@ -1680,7 +1690,7 @@
     {
       "mode": "100644",
       "path": "src/completion-validator-plugin.ts",
-      "sha256": "02cf75e600fd1133410c5e8ae843ef28222a28e3d845cdfdcf0776c63a30f5ea"
+      "sha256": "074f522df61e72abac15784feb1edf798d9aa0326b5e02ed983af7056e0553ba"
     },
     {
       "mode": "100644",
@@ -1710,7 +1720,7 @@
     {
       "mode": "100644",
       "path": "src/cron-report-processing.ts",
-      "sha256": "c2dd4c396ffd53066ae26de5eac7158b4d0bcd0d8bb3a23c0d873c0af37814c2"
+      "sha256": "08a7c26fe17c9f775d7b92bce0d330f852eb8f0ead3b6628675a3869592a9ba5"
     },
     {
       "mode": "100644",
@@ -1905,7 +1915,7 @@
     {
       "mode": "100644",
       "path": "src/session-query-worker.py",
-      "sha256": "800d9eb884a8ca3e8f24aa80b4db51c06ea46431a3270f5b458b5b917a91fe04"
+      "sha256": "8ef96900c6d7f31d468b2cdd96e936d07e8a6f99fd6044b688ad6f89ea625115"
     },
     {
       "mode": "100644",
@@ -1950,7 +1960,7 @@
     {
       "mode": "100644",
       "path": "src/typesafe-question-banks.ts",
-      "sha256": "40bfe4fa9d58c19eb80b92bd1fa15b00d58edd5b81ecfe9691f384fcc12324e6"
+      "sha256": "ec3c0593cfef8376e9f01f4817eb7b8394a47462c771a7f9ccab38a778dfe34f"
     },
     {
       "mode": "100644",
@@ -1980,17 +1990,17 @@
     {
       "mode": "100644",
       "path": "test/completion-failure-detail.test.mjs",
-      "sha256": "03d31642a44bd0363952b8cec9704451c23e7b4d0891c8ef606304867232ef3c"
+      "sha256": "da260a6f856aa215da7be60c4f9f2d5fdece2530ab974759d1a9d69359298e78"
     },
     {
       "mode": "100644",
       "path": "test/completion-prompt.test.mjs",
-      "sha256": "28bd1b91a39a46b9eb4891e39d6b653ad2f3805ae06439f20a185941b37d2953"
+      "sha256": "2d80890ead326873a2b46ef48359553733dca82d98299a3b8f0177c944d5a368"
     },
     {
       "mode": "100644",
       "path": "test/completion-validator.test.mjs",
-      "sha256": "16dfbe62bcbbbf877e13b8cfb98c0bf904daaa7f12eb79918b6edf6d93604073"
+      "sha256": "d1f9cb9777a37c2cf590501c32365566fac9768b5bf7f3bbf5e503d4368f57cf"
     },
     {
       "mode": "100644",
@@ -2170,7 +2180,7 @@
     {
       "mode": "100644",
       "path": "test/session-query-compact.test.mjs",
-      "sha256": "201580e01a96c30456ea5a96b5ffc4227d4fce6990e5e4770d2635e853cdae05"
+      "sha256": "491734c8685c221d5a7e17c8a06bf1a232a4f0f9772d638bbb3fbe80a488b9f5"
     },
     {
       "mode": "100644",
@@ -2295,7 +2305,7 @@
     {
       "mode": "100644",
       "path": "test/typesafe-api-plugin.test.mjs",
-      "sha256": "94023fded52d628a4ed7654187b1e180967c649e8dc61bde63e1cd537aedd9fc"
+      "sha256": "7b482304c6fd0f2f5dea55bf7b75d29d10d4f8a1ddd916720353e6312ea3dec5"
     },
     {
       "mode": "100644",
@@ -2580,7 +2590,7 @@
     {
       "mode": "100644",
       "path": "workspace/index.mjs",
-      "sha256": "9cf9e1d3ccd275129b47dd93edb565c69eb04f8f974df0be851b6a29de50da3b"
+      "sha256": "c7853ba416927f1ab81add8be8233c154d67bdf879c4c8bf1e8bfe9846b3ea40"
     },
     {
       "mode": "100644",
@@ -2615,12 +2625,12 @@
     {
       "mode": "100644",
       "path": "workspace/service.mjs",
-      "sha256": "9f4121df6502d787bce08e49b1afd759351992b55d7f94f866e445557fd9e52a"
+      "sha256": "caa65ceb3b9ddf1bb136518dffba684b237ab5ab60603510d2d280c571b90a75"
     },
     {
       "mode": "100644",
       "path": "workspace/teams-intake.mjs",
-      "sha256": "2c7c464e21df02f3b6a00ca0b69da75ad1dffd4c21968260752f4de4d8ec71a2"
+      "sha256": "fabc73ffa8f1b533d181f7b011345ce5017c25223a77ea21a0b1599800999811"
     },
     {
       "mode": "100644",
@@ -2685,7 +2695,7 @@
     {
       "mode": "100644",
       "path": "workspace/test/host.mjs",
-      "sha256": "d6bf93ea3c967e5afff560583ef3a51f01bc91c8322c2fbfc8ac89567d30c4d0"
+      "sha256": "3fe5e449757d8b204da6fdd2e48919c037c5c02cebaf2b9c4defd079c33d466b"
     },
     {
       "mode": "100644",
@@ -2765,7 +2775,7 @@
     {
       "mode": "100644",
       "path": "workspace/test/teams.test.mjs",
-      "sha256": "91c57e7642c428461e4e713ccb7f3bda6fa05508a3cae2fcca7b2b03f1442547"
+      "sha256": "95379e3fd9d7a61d155428c9bb93aaf07a9058fcb776cce4a9c56ee3f22dba13"
     },
     {
       "mode": "100644",
@@ -2785,5 +2795,5 @@
   ],
   "historyPolicy": "fresh snapshot; no private source ancestry or author metadata",
   "schema": 1,
-  "sourceSHA": "86b8312b1970d46d59dd7067b1e76bd30ad4c60c"
+  "sourceSHA": "e51156dc9c33b93c074c18cafda11187867281e5"
 }

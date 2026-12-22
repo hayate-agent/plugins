@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { dashboardToolsSetting } from './dashboard-tools-setting.mjs';
 import path from 'node:path';
+import { teamsClassifier } from './teams-intake.mjs';
 import { Workspace } from './service.mjs';
 import { agentOsTasks } from './agentos-tasks.mjs';
 export { Workspace };
@@ -31,6 +32,7 @@ export default {
     workspace.cron = api.cron;
     // The usable models with their reasoning levels, read-only (model picker); absent on a Core that does not offer them.
     workspace.hostModels = api.models;
+    workspace.classifyTeams = teamsClassifier(api.home, api.models);
     workspace.hostSlashCommands = api.slashCommands;
     const lifecycle = api.services.get('agent-lifecycle');
     if (lifecycle?.version === 1 && typeof lifecycle.implementation.snapshot === 'function') workspace.lifecycle = () => lifecycle.implementation.snapshot();

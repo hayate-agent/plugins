@@ -94,6 +94,7 @@ export class OutboundAgentLink {
         if (this.#closing || this.#blocked || !this.#allowed(connection.endpoint)) return;
         const features = [];
         if (connection.capabilities.includes('messages') && this.config.capabilities.includes('messages')) {
+          if (this.workspace.agentSettings?.routing && this.config.shareStandalone === true) features.push('routing-v1');
           if (typeof this.workspace.events?.subscribe === 'function') features.push('stream-delta-v1');
           if (typeof this.connectWorkItems() === 'function') features.push('work-items-central-v1');
           // durable-chat-v1: `send` persists the stable message id before admission and a

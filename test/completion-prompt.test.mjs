@@ -17,7 +17,14 @@ const prompt = () => completionPrompt(input, reply, { task }, now);
 
 test('prompt exposes optional closed context preparation on continue only', () => {
   const text = prompt();
-  assert.match(text, /Return JSON only: .*"contextPreparation":"compact"\|"handover"/);
+  assert.match(text, /Return JSON only: one object/);
+  assert.match(text, /only allowed values are "compact" and "handover"/);
+  assert.doesNotMatch(text, /"\|"|true\|false/);
+  const examples = text.split('\n').filter(line => line.startsWith('{"reason":')).map(line => JSON.parse(line));
+  assert.deepEqual(examples.map(x => x.state), ['completed','continue']);
+  assert.deepEqual(Object.keys(examples[1].acceptance), ['contractVersion','criterionId','observed','missing']);
+  assert.match(completionPrompt({...input,doneContract:{version:'v'}},reply,{task},now), /For continue, acceptance is mandatory/);
+  assert.match(text, /No frozen contract supplied: omit acceptance/);
   assert.match(text, /contextPreparation is optional and valid only with state="continue"/);
   assert.match(text, /Omit contextPreparation when no context relief is needed; never emit null/);
   assert.match(text, /next must name the concrete authorized work step, not just maintenance/);
