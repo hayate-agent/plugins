@@ -1,7 +1,7 @@
 import { open } from "node:fs/promises";
 import { constants } from "node:fs";
 import type { PluginModule } from "./plugins.js";
-import { registeredBank, type ChoiceBank } from "./typesafe-question-banks.js";
+import { PROGRESS_BANKS, registeredBank, type ChoiceBank } from "./typesafe-question-banks.js";
 export type { ChoiceBank } from "./typesafe-question-banks.js";
 
 /** Declared SystemOne choice dialect; server acceptance remains a separate live gate.
@@ -17,7 +17,9 @@ export interface TypeSafeTransportFailure {
   cause: "timeout" | "provider_error";
   status?: number;
 }
+export type ProgressAnswers = Record<string, {choice: string; confidence: number}>;
 export interface TypeSafeAPI {
+  progress?(state: string, signal: AbortSignal): Promise<ProgressAnswers | undefined>;
   choose(bank: ChoiceBank, state: string, signal: AbortSignal, failure?: (detail: TypeSafeTransportFailure) => void,
     uncertainty?: (detail: { reason: "low_confidence" | "model_uncertain"; choice: string; confidence: number }) => void): Promise<string | undefined>;
 }
@@ -56,13 +58,10 @@ export function createTypeSafeAPI(config: TypeSafeAPIConfig): TypeSafeAPI {
       !(url.protocol === "https:" || (url.protocol === "http:" && ["127.0.0.1", "[::1]"].includes(url.hostname))) ||
       (typeof model !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}$/.test(model)) || (typeof bearerTokenFile !== "string" || !bearerTokenFile.startsWith("/")) ||
       !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000) throw Error("Invalid TypeSafe API configuration");
-  return { async choose(bank, state, signal, failure, uncertainty) {
+  async function ask(banks: readonly ChoiceBank[], state: string, signal: AbortSignal, failure?: (detail: TypeSafeTransportFailure) => void): Promise<ProgressAnswers | undefined> {
     const report = (detail: TypeSafeTransportFailure) => { try { failure?.(detail); } catch { /* diagnostic observers cannot alter transport behavior */ } };
     if (signal.aborted || Buffer.byteLength(state) > TYPESAFE_STATE_BYTES || !state.trim()) return;
-    const canonical = registeredBank(bank);
-    if (!canonical) return; // Unknown version/size/policy: uncertain, no I/O or fallback.
-    bank = canonical;
-    const keys = Object.keys(bank.choices);
+    const questions = Object.fromEntries(banks.map(bank => [bank.id, {type:'choice', instructions:bank.instructions, criteria:bank.choices}]));
     const controller = new AbortController();
     const abort = () => controller.abort();
     signal.addEventListener("abort", abort, { once: true });
@@ -77,9 +76,7 @@ export function createTypeSafeAPI(config: TypeSafeAPIConfig): TypeSafeAPI {
         if (signal.aborted || controller.signal.aborted || state.includes(token)) return;
         response = await fetch(endpoint, { method: "POST", redirect: "error", signal: controller.signal,
           headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-          body: JSON.stringify({ model, state, samples: 1, questions: { [bank.id]: {
-            type: "choice", instructions: bank.instructions, criteria: bank.choices,
-          } } }) });
+          body: JSON.stringify({ model, state, samples: 1, questions }) });
         if (!response.ok) { report({ cause: "provider_error", ...(response.status >= 400 && response.status <= 599 ? { status: response.status } : {}) }); return; }
         if (!/^application\/json(?:;|$)/i.test(response.headers.get("content-type") ?? "")) return;
         const reader = response.body?.getReader();
@@ -97,12 +94,15 @@ export function createTypeSafeAPI(config: TypeSafeAPIConfig): TypeSafeAPI {
             (raw.id !== undefined && typeof raw.id !== "string") ||
             (raw.provider !== undefined && typeof raw.provider !== "string") ||
             typeof raw.model !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}$/.test(raw.model) ||
-            !record(raw.answers) || Object.keys(raw.answers).length !== 1 || !Object.hasOwn(raw.answers, bank.id)) return;
+            !record(raw.answers) || Object.keys(raw.answers).length !== banks.length) return;
         if (raw.usage !== undefined && (!record(raw.usage) || !exact(raw.usage, ["input_tokens", "output_tokens", "cost", "is_byok", "cost_details"]) ||
             [raw.usage.input_tokens, raw.usage.output_tokens].some(v => v !== undefined && (!Number.isSafeInteger(v) || (v as number) < 0)) ||
             (raw.usage.cost !== undefined && (typeof raw.usage.cost !== "number" || !Number.isFinite(raw.usage.cost) || raw.usage.cost < 0)) ||
             (raw.usage.is_byok !== undefined && typeof raw.usage.is_byok !== "boolean") ||
             (raw.usage.cost_details !== undefined && !record(raw.usage.cost_details)))) return;
+        const answers: ProgressAnswers = {};
+        for (const bank of banks) {
+        const keys = Object.keys(bank.choices);
         const answer = raw.answers[bank.id];
         if (!record(answer) || !exact(answer, ["type", "choice", "confidence", "probabilities"]) || answer.type !== "choice" ||
             typeof answer.choice !== "string" || !Object.hasOwn(bank.choices, answer.choice) || !unit(answer.confidence) ||
@@ -114,10 +114,9 @@ export function createTypeSafeAPI(config: TypeSafeAPIConfig): TypeSafeAPI {
         // model and credential remain fixed; this is not model discovery/fallback.
         // Confidence and probabilities are separate upstream values. A valid low
         // confidence response is uncertainty, never malformed data or permission.
-        if (answer.confidence < 0.9 || answer.choice === "unknown" || answer.choice === "none") {
-          try { uncertainty?.({ reason: answer.confidence < 0.9 ? "low_confidence" : "model_uncertain", choice: answer.choice, confidence: answer.confidence }); } catch { /* observers cannot change the decision */ }
+        answers[bank.id] = {choice:answer.choice, confidence:answer.confidence};
         }
-        return answer.confidence < 0.9 ? "unknown" : answer.choice;
+        return answers;
       };
       const result = await Promise.race([operation().catch(() => { if (!signal.aborted && !controller.signal.aborted) report({ cause: "provider_error" }); return undefined; }), cancelled]);
       if (timedOut && !signal.aborted) report({ cause: "timeout" });
@@ -128,7 +127,20 @@ export function createTypeSafeAPI(config: TypeSafeAPIConfig): TypeSafeAPI {
       if (stopped) controller.signal.removeEventListener("abort", stopped);
       void response?.body?.cancel().catch(() => {});
     }
-  } };
+  }
+  return {
+    progress: (state, signal) => ask(PROGRESS_BANKS, state, signal),
+    async choose(bank, state, signal, failure, uncertainty) {
+      const canonical = registeredBank(bank);
+      if (!canonical) return;
+      const answer = (await ask([canonical], state, signal, failure))?.[canonical.id];
+      if (!answer) return;
+      if (answer.confidence < 0.9 || answer.choice === 'unknown' || answer.choice === 'none') {
+        try { uncertainty?.({reason:answer.confidence < 0.9 ? 'low_confidence' : 'model_uncertain', ...answer}); } catch { /* diagnostic only */ }
+      }
+      return answer.confidence < 0.9 ? 'unknown' : answer.choice;
+    },
+  };
 }
 
 export function createTypeSafeAPIPlugin(config: TypeSafeAPIConfig): PluginModule {

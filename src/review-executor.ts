@@ -39,7 +39,7 @@ export interface ReviewExecutionReceipt {
 /** Host supplies execution capabilities; plugin owns mandatory routing policy. */
 export interface DedicatedReviewExecution {
   dispatcherEnabled(): boolean;
-  httpSelection?(model: string | undefined, thinking: string): Promise<{ requested: ReviewModelPair; defaults: ReviewModelPair } | undefined>;
+  httpSelection?(model: string | undefined, thinking: string, sessionKey?: string): Promise<{ requested: ReviewModelPair; defaults: ReviewModelPair } | undefined>;
   dispatcherWorker?(request: ReviewExecutionRequest): Promise<ReviewExecutionReceipt>;
   subagent?(request: ReviewExecutionRequest): Promise<ReviewExecutionReceipt>;
   handoverWorktree?(request: ReviewExecutionRequest): Promise<ReviewExecutionReceipt>;
