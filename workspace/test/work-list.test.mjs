@@ -16,6 +16,15 @@ async function chat(t) {
   const stream = await workspace.createStream('operator', { title: 'Work' });
   return { workspace, stream, to: { target: stream.id } };
 }
+test('decision answers use the exact operator chat, never a peer or a read',async t=>{
+ const {workspace,stream}=await chat(t);const calls=[];
+ workspace.orders={answerDispatch:async(...args)=>{calls.push(args);return {state:'pending'}}};
+ const input={action:'dispatch-answer',streamId:stream.id,dispatchId:'12345678-1111-2222-3333-444444444444',ref:'a'.repeat(64),text:' Kitsoft übernimmt. '};
+ const send=options=>workspaceRequest(workspace,{shareStandalone:true},'operator','messages',input,options);
+ assert.throws(()=>validateAgentRead('messages',input));await assert.rejects(send({inbound:true}));await assert.rejects(send({}));
+ assert.deepEqual(await send({operatorLocal:true}),{state:'pending'});
+ assert.deepEqual(calls,[[`plugin:workspaces:${stream.id}`,input.dispatchId,input.ref,'Kitsoft übernimmt.']]);
+});
 const tool = (phase, name, extra = {}) => ({ type: 'tool', phase, name, ...extra });
 // Queue behind the actual durable write, not a 40ms guess that fails on CI disks.
 const saved = workspace => workspace.store.change(() => {});

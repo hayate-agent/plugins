@@ -336,6 +336,8 @@ export class Workspace {
           item.dispatchStatus = { phase: view.phase,...(reason ? {reason} : {}),
             ...(view.automaticResume===false ? {automaticResume:false}:{}),
             ...(view.routingChanged===true?{routingChanged:true}:{}),
+            ...(principal==='operator' && ['ownership','prerequisite'].includes(view.holdCause) && /^[a-f0-9]{64}$/.test(view.decisionRef??'') && this.orders.answerDispatch ? {decisionRef:view.decisionRef}:{}),
+            ...(['pending','applied'].includes(view.decisionState)?{decisionState:view.decisionState}:{}),
             ...(Number.isSafeInteger(view.assessmentStepId)&&view.assessmentStepId>=0?{assessmentStepId:view.assessmentStepId}:{}),
             ...(Array.isArray(view.acceptedSteps)&&view.acceptedSteps.length<=20&&view.acceptedSteps.every(n=>Number.isSafeInteger(n)&&n>=0)?{acceptedSteps:[...view.acceptedSteps]}:{}),
             ...(Number.isSafeInteger(view.assessmentStep)&&view.assessmentStep>0 ? {assessmentStep:view.assessmentStep}:{}),
@@ -440,6 +442,12 @@ export class Workspace {
   }
   /** Start, stop or finish ONE order of this chat (`order-control-v1`): the same operator command the chat offers (`/orders start|stop <id>`),
    * delivered under the operator sender like /stop. Only an order the Core lists for THIS chat with that action applies; a peer never. */
+  async answerDispatch(principal,streamId,id,ref,text) {
+    const stream=this.#stream(this.store.read(),principal,streamId);
+    if(this.#stopping||principal!=='operator'||stream.legacy||stream.deleted||stream.archived||!this.orders?.answerDispatch||
+       typeof id!=='string'||!/^[a-f0-9-]{36}$/.test(id)||typeof ref!=='string'||!/^[a-f0-9]{64}$/.test(ref)||typeof text!=='string'||!text.trim()||Buffer.byteLength(text)>4000)throw Error('Decision unavailable');
+    return this.orders.answerDispatch('plugin:workspaces:'+streamId,id,ref,text.trim());
+  }
   async controlOrder(principal, streamId, orderId, action, { peer = false } = {}) {
     if (this.#stopping || !this.#deliver) throw Error('Workspace ingress is not running');
     if (peer) throw Error('Order control is operator-only');
