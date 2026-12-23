@@ -147,6 +147,10 @@ test('dispatcher runs carry what each sub-task does and the whole plan travels o
   }};
   const latest = workspace.work('operator', stream.id).records.find(run => run.dispatchId === dispatchId && run.dispatchPlan);
   assert.deepEqual(latest.dispatchStatus,{phase:'held',causeStep:1,reason:'order_unresolved'});
+  workspace.orders.dispatchViews=()=>({[dispatchId]:{phase:'blocked',automaticResume:false,assessmentStepId:1,assessmentStep:6,acceptedSteps:[0],routingChanged:true,holdCause:'ownership'}});
+  const paused=workspace.work('operator',stream.id).records.find(run=>run.dispatchPlan);
+  assert.deepEqual(paused.dispatchPlan.steps.map(s=>s.state),['done','gap','pending']);
+  assert.equal(paused.dispatchStatus.routingChanged,true);
   assert.throws(()=>workspace.work('other',stream.id));
   workspace.orders=undefined;
   const settled = latest.dispatchPlan;

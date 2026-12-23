@@ -80,6 +80,11 @@ function dispatchPlan(plan) {
 function settledPlan(plan, records) {
   const rank = { pending: 0, running: 1, done: 2, gap: 2 };
   return { ...plan, steps: plan.steps.map(step => {
+    const hold=records.find(r=>r.dispatchStatus?.automaticResume===false)?.dispatchStatus;
+    if(plan.mode==='sequential' && hold && Array.isArray(hold.acceptedSteps)){
+      if(hold.acceptedSteps.includes(step.id)) return {...step,state:'done'};
+      return {...step,state:step.id===hold.assessmentStepId?'gap':'pending'};
+    }
     const own = records.filter(record => record.step === step.id && (plan.mode === 'parallel') === (record.parallel === true));
     if (own.some(record => record.state === 'pending' && dispatchHeld(record.dispatchStatus))) return { ...step, state: 'pending' };
     if (own.some(record => ['active', 'queued', 'pending'].includes(record.state))) return step.state === 'pending' ? { ...step, state: 'running' } : step;
@@ -330,6 +335,9 @@ export class Workspace {
             'manual_stop','effects_unknown','dependency','backoff','capacity','expired','parent_active','question','unavailable','technical_blocker'].includes(view.reason) ? view.reason : undefined;
           item.dispatchStatus = { phase: view.phase,...(reason ? {reason} : {}),
             ...(view.automaticResume===false ? {automaticResume:false}:{}),
+            ...(view.routingChanged===true?{routingChanged:true}:{}),
+            ...(Number.isSafeInteger(view.assessmentStepId)&&view.assessmentStepId>=0?{assessmentStepId:view.assessmentStepId}:{}),
+            ...(Array.isArray(view.acceptedSteps)&&view.acceptedSteps.length<=20&&view.acceptedSteps.every(n=>Number.isSafeInteger(n)&&n>=0)?{acceptedSteps:[...view.acceptedSteps]}:{}),
             ...(Number.isSafeInteger(view.assessmentStep)&&view.assessmentStep>0 ? {assessmentStep:view.assessmentStep}:{}),
             ...(['ownership','prerequisite','cutoff','evidence'].includes(view.holdCause)?{holdCause:view.holdCause}:{}),
             ...(Number.isSafeInteger(view.lastWorkerReportAt) && view.lastWorkerReportAt > 0 && view.lastWorkerReportAt < 8640000000000000 ? {lastWorkerReportAt:view.lastWorkerReportAt} : {}),
