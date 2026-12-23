@@ -47,6 +47,20 @@ const settings = value => {
 };
 
 const MAX_RUNS = 8, MAX_RUN_CALLS = 30, MAX_STEP_TEXT = 1800, KEEP_STEP_TEXT_RUNS = 3;
+// Activity is a closed host signal. Never relay reasoning, token deltas or arbitrary labels.
+const modelPhases = new Map([
+  ['opening session','opening'],['selecting model','preparing'],['runtime active','preparing'],
+  ['waiting for local model capacity','queued'],['local model request admitted','preparing'],
+  ['awaiting model response','awaiting'],['model reasoning active','reasoning'],
+  ['generating response','generating'],['preparing tool arguments','arguments'],
+  ['tool running','tool'],['tool settled','preparing'],['compacting context','compacting'],
+  ['compaction completed','preparing'],['skill reference loaded','preparing'],['working memory recalled','preparing'],
+]);
+function observePhase(run,snapshot) {
+  const phase=modelPhases.get(snapshot.activity);
+  if (!run || !phase || phase===run.modelPhase) return;
+  run.modelPhase=phase; run.phaseSince=Date.now();
+}
 const terminal = phase => ['completed', 'failed', 'cancelled'].includes(phase);
 import { account } from './accounting.mjs';
 const selection = event => ({ model: typeof event?.model === 'string' ? event.model.slice(0, 120) : undefined, thinking: typeof event?.thinking === 'string' ? event.thinking.slice(0, 16) : undefined });
@@ -205,6 +219,11 @@ export class Workspace {
   }
   #noteWorker(streamId, event, input) {
     const snapshot = event?.snapshot;
+    if (snapshot?.role==='main' && input?.sessionKey===`plugin:workspaces:${streamId}`) {
+      const begun=this.#begun.get(streamId);
+      if (begun && !terminal(snapshot.phase)) {observePhase(begun,snapshot);this.#activityChanged();}
+      return;
+    }
     const source = snapshot?.role === 'worker' ? 'worker' : snapshot?.role === 'dispatcher-classifier' ? 'router' : undefined;
     if (!source || !/^turn-[a-f0-9]{12}$/.test(snapshot.id) || input?.sessionKey !== `plugin:workspaces:${streamId}`) return;
     let workers = this.#workers.get(streamId);
@@ -231,7 +250,7 @@ export class Workspace {
     }
     const plan = dispatchPlan(snapshot.dispatchPlan);
     if (plan && run.dispatchId) run.plan = plan;
-    if (!isTerminal) { run.at = Date.now(); run.phase = snapshot.phase === 'tool' ? 'running' : snapshot.phase; }
+    if (!isTerminal) { observePhase(run,snapshot); run.at = Date.now(); run.phase = snapshot.phase === 'tool' ? 'running' : snapshot.phase; }
     const tool = event.tool;
     if (tool && /^[a-f0-9]{12}$/.test(tool.callId) && /^[a-zA-Z][a-zA-Z0-9_.:-]{0,63}$/.test(tool.name)) {
       const call = run.calls.find(item => item.id === tool.callId);
@@ -301,6 +320,7 @@ export class Workspace {
     const record = (id, state, goal, at, calls, run) => {
       const shown = calls.slice(-30);
       return { id, source: ['worker', 'router'].includes(run.source) ? run.source : 'turn', state, goal: clip(goal, 300) || undefined, updatedAt: at, hiddenTasks: calls.length - shown.length,
+        ...(['active','pending'].includes(state) && run.modelPhase && [...modelPhases.values()].includes(run.modelPhase) ? {modelPhase:run.modelPhase,phaseSince:run.phaseSince}:{}),
         ...(typeof run.dispatchId === 'string' ? { dispatchId: run.dispatchId } : {}),
         ...(['simple', 'medium', 'high'].includes(run.role) ? { role: run.role } : {}), ...(Number.isSafeInteger(run.step) ? { step: run.step } : {}),
         ...(typeof run.stepTitle === 'string' && run.stepTitle ? { stepTitle: clip(run.stepTitle, 300) } : {}),
