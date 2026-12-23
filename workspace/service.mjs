@@ -323,6 +323,7 @@ export class Workspace {
     const allIds = [...new Set(records.map(run => run.dispatchId).filter(Boolean))];
     const ids = allIds.slice(0, 64);
     let dispatchPartial = allIds.length > ids.length;
+    const currentPlans = new Map();
     if (ids.length && typeof this.orders?.dispatchViews !== 'function') dispatchPartial = true;
     if (ids.length && typeof this.orders?.dispatchViews === 'function') {
       try {
@@ -333,6 +334,18 @@ export class Workspace {
           if (!view || !['executing','checking','held','waiting','retry','paused','blocked','cancelled','verified','expired','stopped','unresolved'].includes(view.phase)) { dispatchPartial = true; continue; }
           const reason=['order_unresolved','order_closed','order_missing','generation_mismatch','binding_uncertain','binding_revoked',
             'manual_stop','effects_unknown','dependency','backoff','capacity','expired','parent_active','question','unavailable','technical_blocker'].includes(view.reason) ? view.reason : undefined;
+          const currentPlan = dispatchPlan(view.currentPlan);
+          if (currentPlan?.mode === 'sequential') {
+            currentPlans.set(item.dispatchId, currentPlan);
+            // Older dashboards prefer run labels over plan titles. Update the
+            // projection only, not the historical run or its execution evidence.
+            const step = currentPlan.steps.find(s => s.id === item.step);
+            if (step && !item.parallel) {
+              item.stepTitle = step.title;
+              item.stepIndex = step.index;
+              item.stepOf = (currentPlan.completedEarlier ?? 0) + currentPlan.steps.length;
+            }
+          }
           item.dispatchStatus = { phase: view.phase,...(reason ? {reason} : {}),
             ...(view.automaticResume===false ? {automaticResume:false}:{}),
             ...(view.routingChanged===true?{routingChanged:true}:{}),
@@ -358,6 +371,14 @@ export class Workspace {
     const planned = new Set();
     for (const item of [...records].sort((a, b) => b.updatedAt - a.updatedAt)) {
       if (!item.dispatchId || planned.has(item.dispatchId)) continue;
+      // A settled worker turn is not proof of step acceptance. Prefer the
+      // host's current checkpoint even while a validator is the only activity.
+      const current = currentPlans.get(item.dispatchId);
+      if (current) {
+        item.dispatchPlan = current;
+        planned.add(item.dispatchId);
+        continue;
+      }
       const source = item.id.startsWith('run-') ? (this.#workers.get(streamId)?.get(item.id.slice(4)) ?? (Array.isArray(runs) ? runs.find(run => run && `run-${String(run.id).slice(0, 40)}` === item.id) : undefined)) : undefined;
       const plan = dispatchPlan(source?.plan);
       if (plan) { item.dispatchPlan = settledPlan(plan, records.filter(record => record.dispatchId === item.dispatchId && record.source === 'worker')); planned.add(item.dispatchId); }
