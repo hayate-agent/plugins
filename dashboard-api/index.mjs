@@ -726,6 +726,7 @@ export class WebUIChannel {
     const readModel = this.#readModel; this.#readModel = undefined; this.#workspace.readModel = undefined;
     await readModel?.stop().catch(error => console.error(`[read-model] close failed: ${error?.message ?? error}`));
     await this.#workspace.outbox.close();
+    await this.#workspace.drainDeliveries();
     await this.#workspace.ledger.close();
     await this.#refreshWork;
     await this.#serial;

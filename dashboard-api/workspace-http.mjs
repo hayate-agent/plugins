@@ -26,6 +26,8 @@ const AGENT_ID = /^[A-Za-z0-9_-]{1,128}$/;
 export class WorkspaceHTTP {
   #events = new Set();
   #outboxListeners = new Set();
+  #deliveries = new Set();
+  async drainDeliveries() { await Promise.allSettled([...this.#deliveries]); }
   constructor(services, { localAgent = true, ledgerFile, ledger = createCommandLedger({ file: ledgerFile }), cache = createStreamCache(), outboxFile, outbox, readModel } = {}) {
     this.services = services; this.localAgent = localAgent; this.ledger = ledger; this.cache = cache;
     // Persistent read model (stored projects/chats/messages); attached by the channel after storage opened.
@@ -137,7 +139,7 @@ export class WorkspaceHTTP {
     const receipt=await request('messages',operation==='steer'?{...target,action:'send',mode:'steer',text:message,id:globalThis.crypto.randomUUID()}:{...target,action:'stop'});
     return {scope:'turn',status:receipt?.accepted===true||receipt?.stopped===true?'accepted':'unknown'};
   }
-  command(principal, { opId, agentId, capability, input } = {}) {
+  command(principal, { opId, agentId, capability, input } = {}, onAdmission) {
     if (input?.action === 'runtime-versions') return Promise.resolve({ ok: false, status: 405, executed: false, error: 'Use the runtime version read route' });
     if (isHermesMcpOwnerRequest(input)) return Promise.resolve({ ok: false, status: 400, executed: false, error: 'Hermes MCP owner controls require a non-durable authenticated request' });
     if (isAccountSetup(capability, input)) return Promise.resolve({ ok: false, status: 400, executed: false, error: 'Account setup requires a non-durable authenticated request' });
@@ -148,11 +150,11 @@ export class WorkspaceHTTP {
         try{return await this.controlWork(principal,agentId,input);}catch{return {status:'unknown'};}
       });
     }
-    return this.ledger.run(principal, opId, { agentId, capability, input }, () => this.agentRequest(principal, agentId, capability, input));
+    return this.ledger.run(principal, opId, { agentId, capability, input }, () => this.agentRequest(principal, agentId, capability, input), onAdmission);
   }
   capabilities() {
     const live = this.services?.get('agent-link-relay')?.implementation?.subscribe ? 1 : null;
-    return { 'routing-settings-v1': this.services?.get('agent-hub')?.implementation?.routing ? 1 : null, 'runtime-version-history-v1': 1, 'workspace-store-v1': this.readModel ? 1 : null, ...(this.readModelError ? { 'workspace-store-error': this.readModelError } : {}), 'browser-live-v1': live, 'browser-stream-v1': live, 'browser-commands-v1': live && this.services?.get('agent-hub')?.version === 1 ? 1 : null, 'chat-outbox-v1': this.outbox.durable && this.outbox.state === 'ready' ? 1 : null, serverTime: Date.now(), ...Object.fromEntries(['workspaces', 'credentials', 'agent-hub', 'git-catalog', 'agent-link-relay', 'agent-link-outbound'].map(name => [name, this.services?.get(name)?.version ?? null])), 'local-agent': this.localAgent, 'local-agent-protocol-v1': this.localAgent ? 1 : null, 'project-creation': this.localAgent, 'local-work-v1': this.localAgent && typeof this.services?.get('workspaces')?.implementation?.work === 'function' ? 1 : null, 'local-work-step-v1': this.localAgent && typeof this.services?.get('workspaces')?.implementation?.step === 'function' ? 1 : null, ...this.#localControls() };
+    return { 'routing-settings-v1': this.services?.get('agent-hub')?.implementation?.routing ? 1 : null, 'runtime-version-history-v1': 1, 'workspace-store-v1': this.readModel ? 1 : null, ...(this.readModelError ? { 'workspace-store-error': this.readModelError } : {}), 'browser-live-v1': live, 'browser-stream-v1': live, 'chat-admission-v1': this.ledger.state === 'ready' ? 1 : null, 'browser-commands-v1': live && this.services?.get('agent-hub')?.version === 1 ? 1 : null, 'chat-outbox-v1': this.outbox.durable && this.outbox.state === 'ready' ? 1 : null, serverTime: Date.now(), ...Object.fromEntries(['workspaces', 'credentials', 'agent-hub', 'git-catalog', 'agent-link-relay', 'agent-link-outbound'].map(name => [name, this.services?.get(name)?.version ?? null])), 'local-agent': this.localAgent, 'local-agent-protocol-v1': this.localAgent ? 1 : null, 'project-creation': this.localAgent, 'local-work-v1': this.localAgent && typeof this.services?.get('workspaces')?.implementation?.work === 'function' ? 1 : null, 'local-work-step-v1': this.localAgent && typeof this.services?.get('workspaces')?.implementation?.step === 'function' ? 1 : null, ...this.#localControls() };
   }
   /** What this agent's OWN dashboard can control, announced like the neutral features a relayed agent announces: the client decides only by these. */
   #localControls() {
@@ -325,7 +327,17 @@ export class WorkspaceHTTP {
       // POST fallback of the WebSocket command channel: with an opId it shares
       // the same ledger. Requests without opId keep the previous behavior.
       if (input.opId !== undefined) {
-        const outcome = await this.command(principal, { opId: input.opId, agentId: agentRequest[1], capability: input.capability, input: input.input });
+        const asyncChat = input.admitChat === true && input.capability === 'messages' && input.input?.action === 'send';
+        let acknowledge;
+        const admission = asyncChat && new Promise(resolve => { acknowledge = () => resolve({ admitted: true }); });
+        const work = this.command(principal, { opId: input.opId, agentId: agentRequest[1], capability: input.capability, input: input.input }, acknowledge);
+        if (asyncChat) {
+          this.#deliveries.add(work);
+          const done = () => this.#deliveries.delete(work);
+          work.then(done, done);
+        }
+        const outcome = await (asyncChat ? Promise.race([admission, work]) : work);
+        if (outcome.admitted) { json(res, 202, { admitted: true, opId: input.opId }); return true; }
         if (outcome.ok) { res.setHeader('X-Hayate-Op-Duplicate', outcome.duplicate ? '1' : '0'); json(res, 200, outcome.result); }
         else json(res, outcome.status ?? 502, { error: outcome.error, ...(outcome.executed !== undefined ? { executed: outcome.executed } : {}) });
         return true;
