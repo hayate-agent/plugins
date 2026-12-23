@@ -136,6 +136,14 @@ test('dispatcher runs carry what each sub-task does and the whole plan travels o
   assert.equal(stalled.state, 'pending');
   assert.deepEqual(stalled.dispatchStatus, blocked);
   assert.equal(stalled.dispatchPlan.steps[1].state,'pending');
+  workspace.orders.dispatchViews = () => ({[dispatchId]:{phase:'checking',currentPlan:{...plan,steps:[
+    {...plan.steps[0],title:'Verify new evidence',state:'pending'}, {...plan.steps[1],title:'Updated assignment',state:'gap'}]}}});
+  const projection=workspace.work('operator',stream.id).records;
+  assert.equal(projection.find(r=>r.id==='run-turn-666666666666').stepTitle,'Updated assignment');
+  assert.equal(projection.find(r=>r.id==='run-turn-555555555555').stepTitle,'Verify new evidence');
+  const live=projection.filter(r=>r.dispatchPlan);
+  assert.equal(live.length,1);
+  assert.deepEqual(live[0].dispatchPlan.steps.map(s=>[s.title,s.state]),[['Verify new evidence','pending'],['Updated assignment','gap']]);
   workspace.orders=undefined;
   const records = workspace.work('operator', stream.id).records.filter(run => run.dispatchId === dispatchId);
   const running = records.find(run => run.id === 'run-turn-666666666666'), done = records.find(run => run.id === 'run-turn-555555555555');
