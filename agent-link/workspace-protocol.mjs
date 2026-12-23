@@ -315,6 +315,10 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
       if (!workspace.reactToMessage || typeof input.emoji !== 'string') throw deny();
       return workspace.reactToMessage(owner, input.streamId, { messageId: input.messageId, emoji: input.emoji, remove: input.remove === true }, { peer: inbound === true });
     }
+    if(input.action==='dispatch-answer') {
+      if(inbound||owner!=='operator'||(!operatorLocal&&!relay)||!workspace.answerDispatch)throw deny();
+      return workspace.answerDispatch(owner,input.streamId,input.dispatchId,input.ref,input.text);
+    }
     if (input.action === 'stop') return workspace.stopTurn(owner, input.streamId, { peer: inbound === true });
     // Order control (neutral feature `order-control-v1`): start or stop one order of this chat that the work list offers it for.
     if (input.action === 'order') {

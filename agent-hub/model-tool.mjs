@@ -31,6 +31,7 @@ export function hubModelTool(hub, principals) {
           return JSON.stringify(workOverview(await hub.request(owner,id,'messages',{action:'work',streamId:chats[0].id},signal)));
         }catch{return JSON.stringify({status:'unavailable'});}
       }
+      if (input.input?.action==='dispatch-answer') throw Error('Operator decision required');
       if (input.action !== 'request' || typeof input.agentId !== 'string' || !input.agentId ||
           typeof input.capability !== 'string' || !input.capability || !input.input ||
           typeof input.input !== 'object' || Array.isArray(input.input)) throw Error('Invalid participant request');
