@@ -20,8 +20,9 @@ async function fixture(t, options = {}, clientOptions = {}, shareMcp = false) {
   const tls = { key: await readFile(f.config.keyFile), cert: await readFile(f.config.certFile) };
   let relay = new AgentRelay({ home: f.centralHome, origin: f.origin, host: '127.0.0.1', port: f.config.port, tls, heartbeatMs: 100, ...options }); await relay.open();
   f.central.registerAdapter('hayate-wss', { pair: args => relay.adapter.pair(args), request: args => relay.adapter.request(args), revoke: args => relay.adapter.revoke(args) });
+  const { config: targetPolicy, ...clientOverrides } = clientOptions;
   const makeClient = () => new OutboundAgentLink({ home: f.targetHome, agent: 'Outbound target', workspace: f.workspace, credentials: f.targetVault,
-    config: { projects: { 'central-project': f.project.id }, capabilities: CAPABILITIES, relays: [{ origin: f.origin, caFile: f.config.certFile }], ...(shareMcp ? { shareStandalone: true, shareExternalMcpOrders: true } : {}) }, reconnectMinMs: 50, reconnectMaxMs: 100, ...clientOptions });
+    config: { projects: { 'central-project': f.project.id }, capabilities: CAPABILITIES, relays: [{ origin: f.origin, caFile: f.config.certFile }], ...(shareMcp ? { shareStandalone: true, shareExternalMcpOrders: true } : {}), ...targetPolicy }, reconnectMinMs: 50, reconnectMaxMs: 100, ...clientOverrides });
   let client = makeClient(); await client.open();
   t.after(async () => { await client.stop(); await relay.stop(); });
   return { ...f, tlsCert: tls.cert, get client() { return client; }, get relay() { return relay; }, async restartClient() { await client.stop(); client = makeClient(); await client.open(); }, async restartRelay() { await relay.stop(); relay = new AgentRelay({ home: f.centralHome, origin: f.origin, host: '127.0.0.1', port: f.config.port, tls, heartbeatMs: 100, ...options }); await relay.open(); return relay; } };
@@ -59,6 +60,37 @@ test('outbound WSS works with no target listener, requires manual approval and k
   assert.doesNotMatch(await readFile(path.join(f.centralHome, 'agent-link-relay/state.json'), 'utf8'), new RegExp(invite.code));
   assert.doesNotMatch(JSON.stringify(f.relay.list('operator')), /clientDigest|hubDigest|approvalDigest|token|credential/);
   assert.doesNotMatch(JSON.stringify(f.client.status()), /credential|token/);
+});
+
+test('a target-owned history-only connection exposes saved messages but no writes or tool access', async t => {
+  const f = await fixture(t, {}, { config: { historyOnly: true } }, true);
+  const stream = await f.workspace.createStream('operator', {projectId:f.project.id,title:'Stored before enrollment'});
+  const privateStream = await f.workspace.createStream('operator', {projectId:f.other.id,title:'Private'});
+  await f.workspace.submit('operator',stream.id,{id:randomUUID(),text:'Original saved request'});
+  const {agent} = await register(f);
+  const request = (capability,input) => f.central.request('operator',agent.id,capability,input);
+  assert.deepEqual(f.relay.rosterFeatures('operator',agent.endpoint),[]);
+  const catalog = await request('streams',{action:'list'});
+  assert.deepEqual(catalog.features,['history-only-v1','timeline-outline-v1']);
+  assert.deepEqual(catalog.streams.map(row=>[row.id,row.readOnly,row.unread]),[[stream.id,true,false]]);
+  const page = await request('messages',{action:'read',streamId:stream.id});
+  assert.equal(page.readOnly,true);
+  assert.equal(page.voiceAvailable,false);
+  assert.ok(page.messages.some(row=>row.text==='Original saved request'));
+  await assert.rejects(request('messages',{action:'read',streamId:privateStream.id}), /refused/);
+  for (const [capability,input] of [
+    ['projects',{action:'apply',project:{id:'central-project',title:'Override'}}],
+    ['streams',{action:'create',projectId:null,title:'Unexpected',idempotencyKey:randomUUID()}],
+    ['streams',{action:'rename',streamId:stream.id,title:'Unexpected'}],
+    ['messages',{action:'send',streamId:stream.id,id:randomUUID(),text:'Unexpected'}],
+    ['messages',{action:'mark-read',streamId:stream.id}],
+    ['messages',{action:'changes',streamId:stream.id,since:0}],
+    ['messages',{action:'dashboard-tools',op:'list'}],
+    ['messages',{action:'agent-settings',operation:'update',patch:{}}],
+    ['messages',{action:'work-items-central',operation:'connect'}],
+  ]) await assert.rejects(request(capability,input), /refused/);
+  assert.equal(f.received.length,1);
+  assert.equal(f.workspace.stream('operator',stream.id).title,'Stored before enrollment');
 });
 
 test('native enrollment uses the connected dashboard, keeps the token in the vault, and restores the provider after restart', async t => {

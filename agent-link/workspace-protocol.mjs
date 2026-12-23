@@ -33,6 +33,11 @@ export function teamsReviewVisible(stream, { owner, inbound = false, operatorLoc
 
 export async function workspaceRequest(workspace, config, owner, capability, input, { inbound = false, operatorLocal = false, workItemsConnect, relay } = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw deny();
+  const historyOnly = !inbound && !operatorLocal && config.historyOnly === true;
+  if (historyOnly && !(
+    (capability === 'projects' || capability === 'streams' || capability === 'activity') && input.action === 'list' ||
+    capability === 'messages' && ['read', 'outline', 'around', 'image-read'].includes(input.action)
+  )) throw deny();
   const versionsAllowed = owner === 'operator' && !inbound && (operatorLocal || config.shareStandalone === true) && typeof workspace.runtimeVersions === 'function';
   if (capability === 'messages' && input.action === 'routing-info') {
     if (inbound || !relay || owner !== 'operator' || !config.shareStandalone || !workspace.agentSettings?.routing) throw deny();
@@ -131,6 +136,7 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
   const assignments = !inbound && owner === 'operator' && (operatorLocal || !!relay) && workspace.orders?.assignmentVersion === 2;
   const voice = !inbound && owner === 'operator' && workspace.hostFinalReplyIdentity === true && typeof workspace.voiceStatus === 'function' && typeof workspace.voiceAvailable === 'function';
   const features = [...(!inbound && relay && config.shareStandalone && workspace.agentSettings?.routing ? ['routing-v1'] : []), ...(voice ? ['voice-turn-v1'] : []), ...(assignments ? ['assignment-state-v2'] : []), ...(versionsAllowed ? ['runtime-versions-v1'] : []), ...(relay && typeof workItemsConnect === 'function' && config.capabilities.includes('messages') ? ['work-items-central-v1'] : []), ...(agentOsTasks ? ['agentos-tasks-v1'] : []), ...(externalEnabled ? ['external-mcp-orders-v1'] : []), ...(externalTools ? ['external-mcp-tools-v1'] : []), 'read-markers', 'idempotent-stream-create', 'organize-streams', 'rename-streams', 'stream-lifecycle-v1', 'fork-streams', 'fork-from-message-v1', 'fork-at-message-v1', ...(workspace.rewindStream ? ['rewind-from-message-v1'] : []), ...(workspace.reactToMessage ? ['reactions-v1'] : []), 'timeline-outline-v1', 'turn-control-v1', 'work-list-v1', 'work-step-v1', 'order-control-v1', 'orders-list-v1', ...(!inbound && workspace.orders?.backgroundJobs === true ? ['background-jobs-v1'] : []), ...(workspace.cron ? ['cron-list-v1'] : []), ...(!inbound && workspace.mcpOAuth ? ['mcp-oauth-v1'] : []), ...(!inbound && workspace.agentSettings ? ['agent-settings-v1'] : []), ...(!inbound && workspace.workItemsDue ? ['work-items-due-v1'] : []), ...(workspace.hostModels ? ['session-model-v1'] : []), ...(allowed.size > 0 && typeof workspace.hostModels?.defaults === 'function' ? ['new-chat-model-v1'] : []), ...(config.shareStandalone === true ? ['standalone-chats', 'working-directory-v1', 'directory-create-v1', ...(typeof workspace.changeDirectory === 'function' && workspace.contexts?.change ? ['chat-directory-change-v1'] : []), ...(!inbound ? ['project-create-v1', 'project-manage-v1', 'stream-settings-v1', 'stream-convert-v1', 'workspace-settings-v1', ...(workspace.gitCatalog ? ['git-catalog-v1'] : []), ...(workspace.agentHub ? ['project-sync-v1'] : [])] : [])] : [])];
+  const historyView = value => ({ ...value, readOnly: true, unread: false, voiceAvailable: false });
   const visibleStream = value => allowed.has(value.projectId) &&
     (value.origin !== 'mcp' || (owner === 'operator' && !inbound && (operatorLocal || config.shareExternalMcpOrders === true))) &&
     (value.origin !== 'agentos' || (owner === 'operator' && !inbound && (operatorLocal || config.shareStandalone === true))) &&
@@ -185,7 +191,11 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
     }
   }
   if (capability === 'streams') {
-    if (input.action === 'list') return { features, ...(features.includes('routing-v1') && owner==='operator' ? {routing:workspace.agentSettings.routing()} : {}), ...(snapshot.lifecycle ? { lifecycle: snapshot.lifecycle } : {}), ...(!inbound && config.shareStandalone === true ? { settings: snapshot.settings } : {}), streams: snapshot.streams.filter(value => visibleStream(value) && (input.projectId === undefined || value.projectId === input.projectId)) };
+    if (input.action === 'list') {
+      const streams = snapshot.streams.filter(value => visibleStream(value) && (input.projectId === undefined || value.projectId === input.projectId));
+      if (historyOnly) return { features: ['history-only-v1', 'timeline-outline-v1'], streams: streams.map(historyView) };
+      return { features, ...(features.includes('routing-v1') && owner==='operator' ? {routing:workspace.agentSettings.routing()} : {}), ...(snapshot.lifecycle ? { lifecycle: snapshot.lifecycle } : {}), ...(!inbound && config.shareStandalone === true ? { settings: snapshot.settings } : {}), streams };
+    }
     // The open orders of all chats (neutral feature `orders-list-v1`), read-only, same owner scope as the stream list.
     if (input.action === 'orders') { if (!workspace.allOrders) throw deny(); const result = workspace.allOrders(owner); return { orders: result.orders.filter(item => snapshot.streams.some(value => value.id === item.streamId && visibleStream(value))), total: result.total }; }
     if (input.action === 'fork') {
@@ -268,7 +278,7 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
     // Same bounded page as the PI connector (newest first, `before` cursor).
     if (input.action === 'read') {
       const page = workspace.page ? workspace.page(owner, input.streamId, { before: typeof input.before === 'string' ? input.before : undefined }) : workspace.stream(owner, input.streamId);
-      return voice ? { ...page, voiceAvailable: workspace.voiceAvailable(owner, input.streamId) } : page;
+      return historyOnly ? historyView(page) : voice ? { ...page, voiceAvailable: workspace.voiceAvailable(owner, input.streamId) } : page;
     }
     // The whole chat's sent messages, and a window around one message (for the timeline rail): same owner scope as `read`.
     // What this agent is doing in the chat (neutral feature `work-list-v1`): the same record shape as the PI gateway.
@@ -351,6 +361,6 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
       }
     }
   }
-  if (capability === 'activity' && input.action === 'list') return { streams: snapshot.streams.filter(visibleStream).map(({ id, projectId, activity, unread }) => ({ id, projectId, activity, unread })) };
+  if (capability === 'activity' && input.action === 'list') return { streams: snapshot.streams.filter(visibleStream).map(({ id, projectId, activity, unread }) => ({ id, projectId, activity, unread: historyOnly ? false : unread })) };
   throw deny();
 }

@@ -1,5 +1,5 @@
 {
-  "contentDigest": "495e27a64a0fee75a3bcab05cc38db8deb00324d3a612c7f9f643c61c09029d6",
+  "contentDigest": "d8ad34f9cbe16363e19567e6908a478b02124494d37581ddf714aaeab01ed22c",
   "coreSHA": "c4741af60e65d3aec0f7fd1b301063cbe0a4cfc3",
   "files": [
     {
@@ -220,7 +220,7 @@
     {
       "mode": "100644",
       "path": "agent-link/test/websocket.test.mjs",
-      "sha256": "c6bbbc5ff590bceeeaf098a20964d2cb21bc26df27f2cd2c3afadb6f862853c6"
+      "sha256": "3df71deb4686cb86d4ec2a115d05fc5c71163a049587ae204d98af1f36a4da41"
     },
     {
       "mode": "100644",
@@ -235,7 +235,7 @@
     {
       "mode": "100644",
       "path": "agent-link/websocket-client.mjs",
-      "sha256": "2a0198d6e2eadc92b501d6a694dad1368fb4812a631405363100f39af1de124b"
+      "sha256": "37666b5d3f322252233fff671c9123c27c1df49e970b65d6e3cda9f9cdeef6bc"
     },
     {
       "mode": "100644",
@@ -245,7 +245,7 @@
     {
       "mode": "100644",
       "path": "agent-link/workspace-protocol.mjs",
-      "sha256": "b075a0cddf54896c60a6e713788b56eb05e69571d7c7fca9f994ae2a3adac20c"
+      "sha256": "4ca766ca68a55ca7efe697ae0ed9cd74f885f68093b4d8bf8153cec06993a6b5"
     },
     {
       "mode": "100644",
@@ -1135,7 +1135,7 @@
     {
       "mode": "100644",
       "path": "docs/agent-link-websocket.md",
-      "sha256": "3f1c300ac3d9322e1a3c38aacd65f5d973025054822644ae09100db7f6ed02df"
+      "sha256": "5d0f4e9d3719d715489b12e37137fe88435f0bd56e892fad4858ca1d81cb861b"
     },
     {
       "mode": "100644",
@@ -2805,5 +2805,5 @@
   ],
   "historyPolicy": "fresh snapshot; no private source ancestry or author metadata",
   "schema": 1,
-  "sourceSHA": "257de1adbd576069b6189245235819bad4d967f3"
+  "sourceSHA": "c26040194aae1659e978310dc2d5cc65647b0534"
 }

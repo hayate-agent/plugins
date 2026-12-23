@@ -95,6 +95,16 @@ on a relay entry. Certificate verification and hostname checks remain enabled.
 `allowOperatorRelays:true` optionally permits operator-entered trusted HTTPS
 origins without enumerating them; the default is the explicit relay allowlist.
 
+To share only persisted chat history, set `historyOnly: true` in the target's
+`agent-link-outbound.json`. This mode keeps the same project and standalone
+visibility rules (`shareExternalMcpOrders` remains a separate opt-in). The target
+allows only catalog lists and chat history, outline, around-message and image
+reads. Chat pages and stream rows are read-only; sending, marking read, stream
+changes, settings, tools, Work Items enrollment and live event subscriptions
+are not available. This is target-side enforcement, not an invitation label or
+a browser flag. Qualify the target overlay before granting any shared access:
+older releases do not enforce this setting.
+
 Startup changes use the agent's normal configuration owner and fresh update
 admission. Installing the overlay alone does not enable either side.
 
