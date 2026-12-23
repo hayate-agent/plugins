@@ -1,5 +1,5 @@
 {
-  "contentDigest": "d8ad34f9cbe16363e19567e6908a478b02124494d37581ddf714aaeab01ed22c",
+  "contentDigest": "65a10877c636736b3133a061dc88badef1f0bb0046732ade0f887737f9043645",
   "coreSHA": "290e2053344c55313d42e8f85be16bb0f4eeaa23",
   "files": [
     {
@@ -1970,7 +1970,7 @@
     {
       "mode": "100644",
       "path": "src/typesafe-question-banks.ts",
-      "sha256": "7b7b491caabc6982f6f423c7ea3046d9a6b015b0077f06cbc701150e7bc25f6e"
+      "sha256": "019f63ef5a13925133e10afc91368f8022bc2b727103e93dbdfc870820bec900"
     },
     {
       "mode": "100644",
@@ -2315,7 +2315,7 @@
     {
       "mode": "100644",
       "path": "test/typesafe-api-plugin.test.mjs",
-      "sha256": "0793cdbfaf628bf7555b9c7b2769ab362ec77986c704d604d1dea516825957f8"
+      "sha256": "2c50f5638ce121b9612d8be27e013f50f905006f2cd507d3cd10993efb8493ae"
     },
     {
       "mode": "100644",
@@ -2635,7 +2635,7 @@
     {
       "mode": "100644",
       "path": "workspace/service.mjs",
-      "sha256": "353201c336ebee3a900197c250021007912479c7285f294628fa4331bbf68b1e"
+      "sha256": "312186b3231c82c339c2fafcfacf47ebe5e870acd19a2902720561850d1a0ef3"
     },
     {
       "mode": "100644",
@@ -2795,7 +2795,7 @@
     {
       "mode": "100644",
       "path": "workspace/test/work-list.test.mjs",
-      "sha256": "2c2fa3e2a8bd378f5283a67df53124c284e67ca24dc7256ed2577c0d04e56298"
+      "sha256": "17f8f10fc2ed18318c16066519fa16370c2e8a987bd549255f8b67eec204464e"
     },
     {
       "mode": "100644",
@@ -2805,5 +2805,5 @@
   ],
   "historyPolicy": "fresh snapshot; no private source ancestry or author metadata",
   "schema": 1,
-  "sourceSHA": "c26040194aae1659e978310dc2d5cc65647b0534"
+  "sourceSHA": "fbf5d07114cad9065f04b2b86c65befcf48898ef"
 }

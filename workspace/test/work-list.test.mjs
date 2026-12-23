@@ -25,6 +25,18 @@ test('decision answers use the exact operator chat, never a peer or a read',asyn
  assert.deepEqual(await send({operatorLocal:true}),{state:'pending'});
  assert.deepEqual(calls,[[`plugin:workspaces:${stream.id}`,input.dispatchId,input.ref,'Kitsoft übernimmt.']]);
 });
+test('model phases are live and scoped before any tool, without raw deltas',async t=>{
+  const {workspace,stream,to}=await chat(t),input={sessionKey:'plugin:workspaces:'+stream.id};
+  await workspace.channel.typing(to,true);
+  const emit=(role,activity,phase='running')=>workspace.channel.taskActivity(to,{snapshot:{id:'turn-123456789012',role,activity,phase}},input);
+  emit('main','awaiting model response');emit('worker','model reasoning active');
+  const list=()=>workspace.work('operator',stream.id).records;
+  assert.equal(list().find(r=>r.source==='turn').modelPhase,'awaiting');
+  assert.equal(list().find(r=>r.source==='worker').modelPhase,'reasoning');
+  emit('worker','PRIVATE');assert.doesNotMatch(JSON.stringify(list()),/PRIVATE/);
+  emit('worker','turn settled','completed');await saved(workspace);
+  assert.equal(list().find(r=>r.source==='worker').modelPhase,undefined);
+});
 const tool = (phase, name, extra = {}) => ({ type: 'tool', phase, name, ...extra });
 // Queue behind the actual durable write, not a 40ms guess that fails on CI disks.
 const saved = workspace => workspace.store.change(() => {});
