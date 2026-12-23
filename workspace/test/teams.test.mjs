@@ -53,6 +53,16 @@ test('tool-free model sees literal untrusted text; only complete QUIET can suppr
   assert.equal(await needsTeamsReview(classify, input), true);
 });
 
+test('MCP context is a private idempotent notice, not another Teams delivery or approval',async t=>{
+  const {ws,delivered}=await open(t);
+  const {streamId}=await ws.receiveTeamsMessage(message());
+  const item={streamId,messageId:'teams:'+sha(original),key:sha('external'),text:'extra evidence'};
+  await ws.contributeTeamsContext(item);await ws.contributeTeamsContext(item);
+  await assert.rejects(ws.contributeTeamsContext({...item,messageId:'wrong'}));
+  const rows=ws.stream('operator',streamId).messages.filter(m=>m.notice);
+  assert.equal(rows.length,1);assert.match(rows[0].text,/untrusted/);assert.equal(delivered.length,1);
+});
+
 test('Teams ingress creates one private review chat and delivers once as untrusted literal input', async t => {
   const { ws, delivered } = await open(t);
   const sessionKey = ws.prepareTeamsThread(key);

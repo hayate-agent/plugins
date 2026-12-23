@@ -146,13 +146,14 @@ const CHAT_TOOLS = [
 
 export class McpGateway {
   #config; #store; #access; #identities = new Map(); #provider; #bundled; #server; #deliver; #control; #now; #closed; #pending = new Set(); #foregroundWork;
-  #workspace; #project; #projectionErrors = new Set(); #orderBackend; #staleQueuedMs; #sweepTimer; #sweeping;
+  #admission; #workspace; #project; #projectionErrors = new Set(); #orderBackend; #staleQueuedMs; #sweepTimer; #sweeping;
   #hermesTools = TOOLS.map(tool => ({ ...tool, name: tool.name.replace(/^hayate_/, 'hermes_'),
     description: tool.description.replaceAll('Hayate', 'Hermes').replaceAll('hayate_get', 'hermes_get') }));
   /** `workspace`: optional function returning the host's `workspaces` service (resolved lazily per call). */
-  constructor({ config, store, access, fetch: fetcher, now = Date.now, workspace, project, orderBackend, browserAccounts, machineGrant, staleQueuedMs = STALE_QUEUED_MS, foregroundWork = work => work() }) {
+  constructor({ config, store, access, admission, fetch: fetcher, now = Date.now, workspace, project, orderBackend, browserAccounts, machineGrant, staleQueuedMs = STALE_QUEUED_MS, foregroundWork = work => work() }) {
     this.#foregroundWork = foregroundWork;
     this.#orderBackend = orderBackend;
+    this.#admission = admission;
     this.#staleQueuedMs = Number.isFinite(staleQueuedMs) && staleQueuedMs > 0 ? staleQueuedMs : STALE_QUEUED_MS;
     this.#workspace = workspace;
     this.#project = project;
@@ -378,9 +379,20 @@ export class McpGateway {
     let workspace, related;
     if (conversationId !== undefined) {
       related = orders.filter(item => item.owner && item.owner === client.owner && conversation(item) === conversationId);
-      if (!related.length) throw fail(404, 'No such conversation');
+      if (!related.length || related.some(item=>item.admission)) throw fail(404, 'No such conversation');
       workspace = this.#workspace?.();
       if (typeof workspace?.admitMcpFollowUp !== 'function') throw fail(503, 'MCP conversation follow-up is unavailable');
+    }
+    // Only initial submissions can be coalesced. A receipt belongs to the
+    // submitting principal and never conveys the other chat's identity or reply.
+    let admission;
+    if (!conversationId && this.#admission) {
+      let outcome;
+      try { outcome=await this.#admission({client:client.id,text,key:createHash('sha256').update(JSON.stringify([client.owner,idempotencyKey??id,idemHash])).digest('hex')}); }
+      catch { throw fail(503,'Intake temporarily unavailable; retry with the same key'); }
+      if (outcome==='REVIEW') throw fail(409,'Human review required; no new order started');
+      if (!['NEW','DUPLICATE','ENRICH'].includes(outcome)) throw fail(503,'Intake unavailable');
+      if (outcome!=='NEW') admission=outcome;
     }
     // Never reopen the legacy per-principal model session, even for an old chat.
     const session = `${client.session}:chat-${conversationId ?? id}`;
@@ -391,6 +403,10 @@ export class McpGateway {
       const record = { id, client: client.id, owner: client.owner, session, ...(conversationId === undefined ? {} : { conversationId }),
         ...(active ? { steers: active.id } : {}), title: (title ?? text.split('\n')[0]).slice(0, 200), request: text, status: 'queued', createdAt: now, updatedAt: now,
         ...(this.#control.finalReplies === 1 ? { waitsForFinalReply: true } : {}), ...(idemHash ? { idemKey: idempotencyKey, idemHash } : {}) };
+      if (admission) {
+        this.#finish(record,'done');
+        Object.assign(record,{admission,projectionRejected:true,finalResult:'Intake: '+admission+'. No new execution started. This is not a completion report.'});
+      }
       data.orders.push(record);
       // Bounded history: drop the oldest finished orders of this authenticated principal.
       const finished = data.orders.filter(item => item.owner === client.owner && TERMINAL.has(item.status));
@@ -398,6 +414,7 @@ export class McpGateway {
       data.orders = data.orders.filter(item => !drop.has(item.id));
       return record;
     });
+    if (admission) return this.#clientView(await commit());
     let order;
     if (workspace) {
       try {
@@ -455,6 +472,7 @@ export class McpGateway {
       .sort((a, b) => b.createdAt - a.createdAt).slice(0, 100).map(order => this.#clientView(order));
   }
   #clientView(order) {
+    if (order.admission) return {...this.view(order),admission:order.admission};
     return { ...this.view(order), conversationId: conversation(order) };
   }
   async stop(client, id) {

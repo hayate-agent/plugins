@@ -43,6 +43,28 @@ const saved = workspace => workspace.store.change(() => {});
 
 const workerEvent = (id, phase, execution, tool) => ({ type: 'activity', kind: 'progress', snapshot: { id, role: 'worker', phase, execution }, tool });
 
+test('worker details are correlated within one chat, bounded and available after settlement',async t=>{
+  const {workspace,stream,to}=await chat(t), parent={sessionKey:'plugin:workspaces:'+stream.id};
+  const id='turn-abcdef123456',callId='a12345678901';
+  const activity=state=>workspace.channel.taskActivity(to,workerEvent(id,'tool',undefined,{name:'bash',callId,state}),parent);
+  const detail=(phase,props,key=parent.sessionKey)=>workspace.channel.workerToolDetail(to,id,tool(phase,'bash',{callId,...props}),key);
+  const get=()=>workspace.step('operator',stream.id,'run-'+id,callId);
+  activity('started');detail('start',{detail:'{"command":"wrong"}'},'plugin:workspaces:elsewhere');assert.equal(get().input,'');
+  detail('start',{detail:'{"command":"npm test"}'});assert.equal(get().input,'npm test');
+  activity('completed');detail('end',{evidence:'12 passed'+'.'.repeat(2200)});
+  assert.equal(get().truncated,true);assert.equal(get().output.length,1800);
+  assert.doesNotMatch(JSON.stringify(workspace.work('operator',stream.id)),/12 passed/);
+  workspace.channel.taskActivity(to,workerEvent(id,'completed'),parent);await saved(workspace);
+  assert.equal(get().input,'npm test');assert.match(get().output,/12 passed/);
+  assert.throws(()=>workspace.step('another',stream.id,'run-'+id,callId));
+});
+test('credentials are not kept in step hints or answers',async t=>{
+  const {workspace,stream,to}=await chat(t);await workspace.channel.typing(to,true);
+  workspace.channel.turnEvent(to,tool('start','bash',{callId:'private',detail:'{"command":"curl --token sensitive-example"}'}));
+  workspace.channel.turnEvent(to,tool('end','bash',{callId:'private',evidence:'sensitive-example'}));
+  const step=workspace.step('operator',stream.id,'turn','private');assert.equal(step.protected,true);
+  assert.doesNotMatch(JSON.stringify([step,workspace.work('operator',stream.id)]),/sensitive-example/);
+});
 test('dispatcher workers remain visible independently of main selection and lifetime without posting chat noise', async t => {
   const { workspace, stream, to } = await chat(t);
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });

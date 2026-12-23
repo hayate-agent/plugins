@@ -60,6 +60,11 @@ export default {
     }
     const browserAccounts = await loadBrowserAccounts(path.join(api.home, 'mcp-gateway/browser-account.json'), config);
     const gateway = new McpGateway({ config, store, access, browserAccounts, foregroundWork: api.foregroundWork,
+      ...(config.webuiAdmission === true && { admission: input => {
+        const service=api.services?.get('webui-admission');
+        if (service?.version!==1) throw Error('WebUI intake unavailable');
+        return service.implementation.check(input);
+      } }),
       workspace: () => { const service = api.services?.get('workspaces'); return service?.version === 1 ? service.implementation : undefined; },
       project: order => {
         const service = api.services?.get('workspaces');
