@@ -38,6 +38,19 @@ async function fixture(t, { clients, scopes, control, finalReplies, withWorkspac
   return { idp, store, config, gateway, channel, delivered, cancels, url, rpc, call, token };
 }
 
+test('WebUI intake receipts are private and cannot fork a follow-up session',async t=>{
+  let calls=0;
+  const f=await fixture(t,{withWorkspace:true,gatewayOptions:{admission:async()=>{calls++;return 'DUPLICATE';}}});
+  const client=await f.gateway.authenticate({headers:{authorization:'Bearer '+f.token({azp:'codex-cli'})}});
+  const request={text:'Check patch',idempotencyKey:'same'};
+  const result=await f.gateway.submit(client,request);
+  assert.equal(result.admission,'DUPLICATE');assert.equal(result.conversationId,undefined);
+  assert.deepEqual(await f.gateway.submit(client,request),result);assert.equal(calls,1);
+  assert.throws(()=>f.gateway.get({...client,owner:'other'},result.id));
+  await assert.rejects(f.gateway.submit(client,{text:'again',conversationId:result.id}));
+  assert.equal(f.delivered.length,0);
+});
+
 test('stop waits for in-flight admission before asking host cancellation, including operator stop', async t => {
   const f = await fixture(t);
   const client = await f.gateway.authenticate({ headers: { authorization: 'Bearer ' + f.token({ azp: 'codex-cli' }) } });

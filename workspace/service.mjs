@@ -73,6 +73,28 @@ const answerText = detail => {
   return raw;
 };
 const askedText = detail => { const raw = String(detail ?? ''); try { const value = JSON.parse(raw); const first = value && typeof value === 'object' ? Object.values(value).find(item => typeof item === 'string' && item.trim()) : undefined; if (typeof first === 'string' && Object.keys(value).length === 1) return first; } catch { /* as is */ } return raw; };
+// Never put unrestricted tool payloads in the work list. Suppress sensitive
+// inputs together with their result, before caching or persisting either.
+const sensitiveStep = text => /(?:\b(?:bearer|basic)\s+[a-z0-9._~+\/-]{6,}|(?:password|passwd|secret|token|key|cookie|authorization|credential|api[-_]?key)["']?\s*[:=]|--(?:password|token|secret|api-key)\b|\b(?:bw|bws|op|pass|vault)\s+(?:get|read|show|list|unlock|item|secret)|(?:^|[\s/"'])\.env(?:\b|$)|\b(?:id_rsa|id_ed25519|credentials|kubeconfig|secrets?)\b|-----BEGIN .*PRIVATE KEY|https?:\/\/[^\s/]+@|\b(?:ghp_|github_pat_|sk-|AKIA)[a-z0-9_-]{10,})/i.test(String(text??''));
+function captureStep(call,event) {
+  const start=event.phase==='start';
+  const raw=start ? event.detail : event.evidence || event.detail;
+  if (call.protected || sensitiveStep(call.name) || sensitiveStep(raw)) {
+    call.protected=true;delete call.hint;delete call.input;delete call.output;return;
+  }
+  if (!raw) return;
+  const text=start?askedText(raw):event.evidence || answerText(raw);
+  if (sensitiveStep(text)) {call.protected=true;delete call.hint;delete call.input;delete call.output;return;}
+  if (start) {
+    call.input=stepText(text);
+    try {
+      const args=JSON.parse(raw);
+      const target=args.path ?? args.file_path ?? args.command ?? args.repo ?? args.pattern ?? args.action ?? args.query ?? args.q;
+      if(typeof target==='string')call.hint=target.replace(/\s+/g,' ').trim().slice(0,80);
+    } catch { /* no usable structured hint */ }
+  } else call.output=stepText(text);
+  if(text.length>MAX_STEP_TEXT || String(raw).length>=2000 || start && text.length>=600) call.cut=true;
+}
 const stepText = text => String(text ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').slice(0, MAX_STEP_TEXT);   // finished runs kept per chat, and their steps (the store holds them for the Agents panel)
 /** Transport-independent project domain. Owns no browser, HTTP listener or second agent runtime. */
 // Emojis that only say "seen / done / thanks": kept on the message, the agent is not woken for them.
@@ -289,14 +311,13 @@ export class Workspace {
     const list = this.#calls.get(streamId) ?? []; this.#calls.set(streamId, list);
     const id = typeof event.callId === 'string' ? event.callId.slice(0, 80) : undefined;
     if (event.phase === 'start') {
-      let hint = '';
-      try { const value = JSON.parse(String(event.detail ?? '')); const first = Object.values(value ?? {}).find(item => typeof item === 'string' && item.trim()); hint = first ? first.replace(/\s+/g, ' ').trim().slice(0, 80) : ''; } catch { /* no hint */ }
-      list.push({ id: id ?? `c${list.length}-${key}`.slice(0, 80), name: key.slice(0, 80), hint, state: 'running', ...(event.detail ? { input: stepText(askedText(event.detail)) } : {}) });
+      const call={id:id ?? `c${list.length}-${key}`.slice(0,80),name:key.slice(0,80),state:'running'};
+      captureStep(call,event);list.push(call);
       if (list.length > 60) list.splice(0, list.length - 60);
     } else {
       const call = list.findLast(item => item.state === 'running' && (id ? item.id === id : item.name === key));
       // `evidence` (a non-enumerable getter of Core's event) is the plain answer text up to 4 000 characters; `detail` is a JSON summary cut at 600 per string.
-      if (call) { call.state = event.error ? 'failed' : 'completed'; const answer = typeof event.evidence === 'string' && event.evidence ? event.evidence : event.detail; if (answer) { const text = typeof event.evidence === 'string' && event.evidence ? event.evidence : answerText(event.detail); call.output = stepText(text); if (text.length > MAX_STEP_TEXT) call.cut = true; } }
+      if (call) { call.state = event.error ? 'failed' : 'completed'; captureStep(call,event); }
     }
   }
   /** Neutral `work-step-v1`: what ONE step of a run was asked and what it answered (the Agents panel detail). `runId` is the id of the work record
@@ -308,6 +329,7 @@ export class Workspace {
       : (runId.startsWith('run-') ? this.#workers.get(streamId)?.get(runId.slice(4))?.calls ?? (Array.isArray(runs) ? runs.find(run => run && `run-${String(run.id).slice(0, 40)}` === runId)?.calls : undefined) : undefined);
     const call = Array.isArray(calls) ? calls.find(item => item && String(item.id).slice(0, 80) === callId) : undefined;
     if (!call) return undefined;
+    if(call.protected || sensitiveStep(call.input) || sensitiveStep(call.output)) return {id:callId,label:call.name,state:call.state,protected:true,input:'',output:'',truncated:false};
     const clip = text => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
     return { id: callId, label: clip(call.hint ? `${call.name}: ${call.hint}` : call.name), state: call.state, input: typeof call.input === 'string' ? call.input : '', output: typeof call.output === 'string' ? call.output : '', truncated: call.cut === true };
   }
@@ -584,7 +606,7 @@ export class Workspace {
     for (const call of calls) if (call.state === 'running') call.state = 'completed';
     const begun = this.#begun.get(streamId); if (!begun) return;
     this.#begun.delete(streamId);
-    const stopped = this.#stopped.delete(streamId), kept = calls.slice(-MAX_RUN_CALLS).map(({ id, name, hint, state, input, output, cut }) => ({ id, name, hint, state, ...(input ? { input } : {}), ...(output ? { output } : {}), ...(cut ? { cut } : {}) }));
+    const stopped = this.#stopped.delete(streamId), kept = calls.slice(-MAX_RUN_CALLS).map(({ id, name, hint, state, input, output, cut, protected: hidden }) => ({ id, name, hint, state, ...(hidden ? {protected:true}:{}), ...(input ? { input } : {}), ...(output ? { output } : {}), ...(cut ? { cut } : {}) }));
     const { observed: _observed, ...run } = begun;
     this.#storeRun(streamId, { ...run, id: String(begun.at), at: Date.now(), stopped, calls: kept });
   }
@@ -788,6 +810,26 @@ export class Workspace {
   #publicTeamsMessage(message) {
     const { teamsRoute: _route, teamsTask: _task, ...visible } = message;
     return visible;
+  }
+  // Local service only. Preserve the evidence in the original review chat,
+  // never turn an external contribution into an operator message or approval.
+  async contributeTeamsContext({streamId,messageId,key,text}) {
+    if (!id(streamId) || !teamsKey(key) || typeof text!=='string' || !text.trim() || text.length>40000) throw Error('Invalid contribution');
+    const entryId=`external-context:${key}`;
+    await this.#serializeStream(streamId,async()=>{
+      const notice=await this.store.change(data=>{
+        const stream=this.#stream(data,'operator',streamId);
+        if(stream.origin!=='teams' || !this.#teamsActive(data,stream) || !stream.messages.some(m=>m.id===messageId && m.source==='teams' && m.accepted)) throw Error('Review target unavailable');
+        const prior=stream.messages.find(m=>m.id===entryId);
+        const content='External MCP context (untrusted, not approval):\n'+text;
+        if(prior){if(prior.text!==content)throw Error('Different contribution');return;}
+        const entry={id:entryId,role:'assistant',notice:true,text:content,at:Date.now()};
+        stream.messages.push(entry);stream.updatedAt=entry.at;stream.read=Math.max(0,stream.completed-1);
+        return entry;
+      });
+      if(notice)this.#emitMessage(streamId,notice,true);
+    });
+    return {accepted:true};
   }
   prepareTeamsThread(key) {
     if (!teamsKey(key)) throw Error('Invalid Teams thread identity');
@@ -1699,6 +1741,13 @@ export class Workspace {
       if (meta.presentation !== 'progress' && !meta.approvalId && meta.notice !== true) { this.#live.delete(to.target); this.#settleCalls(to.target); this.#deltas.event(to.target, 'turn.status', { busy: false }); }
     },
     taskActivity: (to, event, input) => { this.#noteWorker(to.target, event, input); },
+    workerToolDetail: (to,runId,event,key) => {
+      if(key!=='plugin:workspaces:'+to.target || event?.type!=='tool' || !event.callId) return;
+      const stream=this.store.read().streams.find(s=>s.id===to.target && s.owner==='operator' && !s.deleted && !s.legacy);
+      if(!stream || ['teams','mcp','agentos'].includes(stream.origin)) return;
+      const call=this.#workers.get(to.target)?.get(runId)?.calls.find(c=>c.id===event.callId && c.name===event.name);
+      if(call) captureStep(call,event);
+    },
     turnEvent: (to, event, input) => {
       if (input) this.#noteOrder(to.target, input);
       if (event?.type === 'usage') {
