@@ -282,7 +282,7 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
     }
     // The whole chat's sent messages, and a window around one message (for the timeline rail): same owner scope as `read`.
     // What this agent is doing in the chat (neutral feature `work-list-v1`): the same record shape as the PI gateway.
-    if (input.action === 'work') return workspace.work ? workspace.work(owner, input.streamId) : { records: [], total: 0 };
+    if (input.action === 'work') return workspace.work ? workspace.work(owner, input.streamId,{operatorQuestions:!inbound && !historyOnly && owner==='operator' && !!(operatorLocal||relay)}) : { records: [], total: 0 };
     // What ONE step asked and answered (`work-step-v1`): read-only, same owner scope; a step that is gone is a refusal with a fixed reason.
     if (input.action === 'work-step') { const step = typeof input.runId === 'string' && input.runId.length <= 60 && typeof input.callId === 'string' && input.callId.length <= 80 && workspace.step ? workspace.step(owner, input.streamId, input.runId, input.callId) : undefined; if (!step) throw deny(); return step; }
     if (input.action === 'outline') return workspace.outline ? workspace.outline(owner, input.streamId) : { marks: [], total: 0, truncated: false };

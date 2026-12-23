@@ -336,8 +336,11 @@ export class Workspace {
   /** Neutral `work-list-v1`: what this agent is doing in the chat. The running turn is one `active` record; the last MAX_RUNS finished turns
    * of the chat (kept in the store, so they survive a restart and an idle chat still shows them) follow, newest first, each with ITS task,
    * model and reasoning and its tool calls as steps. `interrupted` = the operator stopped that run. Then the operator's orders with their todos. */
-  work(principal, streamId) {
-    const { messages = [], usage, runs = [] } = this.#stream(this.store.read(), principal, streamId);
+  work(principal, streamId, {operatorQuestions=false}={}) {
+    const stream=this.#stream(this.store.read(), principal, streamId);
+    const { messages = [], usage, runs = [] } = stream;
+    const questions = operatorQuestions && principal==='operator' && !stream.legacy && !stream.deleted && !stream.archived && this.orders?.answerDispatch
+      ? this.orders.pendingDispatchQuestions?.('plugin:workspaces:'+streamId) ?? [] : [];
     const live = this.#live.has(streamId), clip = (text, n) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
     const record = (id, state, goal, at, calls, run) => {
       const shown = calls.slice(-30);
@@ -437,7 +440,10 @@ export class Workspace {
       : { ...order, kind: 'order' });
     const jobs = new Set(orders.filter(item => item.kind === 'job').map(item => item.jobId));
     for (const run of records) if (jobs.has(run.order)) run.source = 'job-run';
-    return { records: [...records, ...orders], total: records.length + orders.length, ...(orderInfo.partial || dispatchPartial ? { partial: true } : {}) };
+    return { records: [...records, ...orders], total: records.length + orders.length,
+      ...(questions.length ? {dispatchQuestions:questions.slice(0,32).filter(q=>/^[a-f0-9-]{36}$/.test(q.id) && /^[a-f0-9]{64}$/.test(q.ref) && typeof q.text==='string' && q.text.trim()).map(q=>({
+        dispatchId:q.id,ref:q.ref,title:planText(q.title,160),text:q.text.slice(0,8000),...(q.revision && {revision:planText(q.revision,40)})
+      }))}:{}), ...(orderInfo.partial || dispatchPartial ? { partial: true } : {}) };
   }
   /** `orders` is the Core's read-only view (api.orders). Open orders remain visible even without a plan or runtime carrier.
    * Closed history is bounded separately so it cannot hide open work. `runtime`/`actions` = what the agent does

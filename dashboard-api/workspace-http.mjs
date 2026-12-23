@@ -406,13 +406,20 @@ export class WorkspaceHTTP {
     }
     // This agent's OWN dashboard: what the agent does in a chat (neutral `work-list-v1`) and what one step asked and answered
     // (`work-step-v1`) - the same records a relayed agent answers over the link. Read-only, same owner scope as the chat.
+    const dispatchAnswer = /^\/streams\/([^/]+)\/dispatch-answer$/.exec(route);
+    if(req.method==='POST' && dispatchAnswer){
+      if(!this.localAgent || principal!=='operator')throw Object.assign(Error('Operator required'),{status:403});
+      const service=this.service('workspaces'),value=await body(req);
+      if(typeof service.answerDispatch!=='function')throw Object.assign(Error('Questions unavailable'),{status:409});
+      json(res,200,await service.answerDispatch(principal,dispatchAnswer[1],value.dispatchId,value.ref,value.text));return true;
+    }
     const localWork = /^\/streams\/([^/]+)\/(work|work-step)$/.exec(route);
     if (req.method === 'GET' && localWork) {
       if (!this.localAgent) throw Object.assign(Error('No local execution host; use a registered agent'), { status: 409 });
       const service = this.service('workspaces');
       if (localWork[2] === 'work') {
         if (typeof service.work !== 'function') throw Object.assign(Error('Work list not available'), { status: 409 });
-        json(res, 200, service.work(principal, localWork[1])); return true;
+        json(res, 200, service.work(principal, localWork[1],{operatorQuestions:principal==='operator'})); return true;
       }
       const run = url.searchParams.get('run') ?? '', call = url.searchParams.get('call') ?? '';
       const step = run.length <= 60 && call.length <= 80 && typeof service.step === 'function' ? service.step(principal, localWork[1], run, call) : undefined;

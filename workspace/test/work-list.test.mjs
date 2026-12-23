@@ -16,6 +16,15 @@ async function chat(t) {
   const stream = await workspace.createStream('operator', { title: 'Work' });
   return { workspace, stream, to: { target: stream.id } };
 }
+test('pending dispatcher questions survive absent worker rows and are private to the operator',async t=>{
+ const {workspace,stream}=await chat(t);const id='22222222-1111-4444-8888-222222222222',ref='a'.repeat(64);
+ workspace.orders={list:()=>[],answerDispatch:async()=>{},pendingDispatchQuestions:key=>{
+   assert.equal(key,'plugin:workspaces:'+stream.id);return [{id,ref,title:'Test',text:'Question?',private:'no'}];}};
+ const ask=options=>workspaceRequest(workspace,{shareStandalone:true,projects:{}},'operator','messages',{action:'work',streamId:stream.id},options);
+ assert.equal((await ask({inbound:true})).dispatchQuestions,undefined);
+ const work=await ask({relay:{}});assert.deepEqual(work.dispatchQuestions,[{dispatchId:id,ref,title:'Test',text:'Question?'}]);
+ assert.equal(work.records.length,0);
+});
 test('decision answers use the exact operator chat, never a peer or a read',async t=>{
  const {workspace,stream}=await chat(t);const calls=[];
  workspace.orders={answerDispatch:async(...args)=>{calls.push(args);return {state:'pending'}}};
