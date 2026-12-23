@@ -30,6 +30,8 @@ function diagnostic(row: { status: string; recoveryReason?: string; diagnosticCo
     if (reason === "Matching strategy no longer supports reconciliation; automatic work held.") return `Recovery held: matching strategy no longer supports reconciliation. ${inspect}`;
     return `Recovery held: an unclassified recovery reason is stored but not exposed here. No specific host policy or user prohibition is established by this diagnostic. ${inspect}`;
   }
+  if (row.diagnosticCode === "assessment-stalled")
+    return "Independent assessment stalled. Check dispatchStatus.reason: retained_assessment means the same parent may submit fresh evidence with decide on this execution. Otherwise inspect the retained evidence and respect the reported hold. Never replay effects.";
   const codes: Record<string, string> = {
     "deadline-expired": "deadline-expired: Saved task deadline elapsed; unchanged execution cannot resume.",
     "runtime-failure": "Strategy execution failed; specific cause is not stored.",

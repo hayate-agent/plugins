@@ -21,6 +21,7 @@ test('both status surfaces use bounded fixed diagnostics, including old host rec
     { status: 'paused', diagnosticCode: 'runtime-failure', recoveryReason: 'Classifier HTTP outcome unknown; retained receipt forbids automatic replay.' },
     { status: 'paused', diagnosticCode: 'deadline-expired', recoveryReason: 'Execution mandate deadline expired; no automatic work is authorized.' },
     { status: 'blocked', recoveryReason: 'Matching strategy no longer supports reconciliation; automatic work held.' },
+    { status: 'blocked', diagnosticCode: 'assessment-stalled', intent: {} },
   ].map((row, i) => ({ id: String(i), requestId: String(i), restarts: 0, ...row }));
   let tool, command;
   dispatcherPlugin(() => ({ store: { list: () => rows } })).activate({ registerTool: t => tool = t, registerCommand: c => command = c });
@@ -49,6 +50,8 @@ test('both status surfaces use bounded fixed diagnostics, including old host rec
   assert.match(tasks[14].diagnostic, /Automatic replay is disabled by the runtime/);
   assert.match(tasks[15].diagnostic, /mandate deadline expired/);
   assert.match(tasks[16].diagnostic, /no longer supports reconciliation/);
+  assert.match(tasks[17].diagnostic, /retained_assessment.*decide/);
+  assert.doesNotMatch(tasks[17].diagnostic, /effects are uncertain|No stored diagnostic/);
   // Field reads must not hide lifecycle evidence behind an empty result.
   const field = JSON.parse(await tool.execute({ action: 'status', id: '14', field: 'result' }, context));
   assert.equal(field.diagnostic, tasks[14].diagnostic);

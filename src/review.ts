@@ -159,6 +159,27 @@ export class ReviewService {
       return state;
     }
   }
+  /** Only accepted remote history can be excluded from a subsequent review. */
+  private async acceptedHead(state: ReviewState, explicitReview = false): Promise<{ head?: string; ref: string }> {
+    const root = state.root;
+    let ref = this.config.baseRef ?? "@{upstream}";
+    try {
+      const head = (await git(root, ["rev-parse", "--verify", "HEAD^{commit}"])).trim();
+      if (head === state.base) return { ref };
+      // A new worktree branch often has no upstream until its first push.
+      // Only an explicit review can use the remote's default branch then.
+      if (explicitReview && !this.config.baseRef) {
+        const branch = (await git(root, ["symbolic-ref", "HEAD"])).trim();
+        if (!(await git(root, ["for-each-ref", "--format=%(upstream)", branch])).trim())
+          ref = (await git(root, ["symbolic-ref", "refs/remotes/origin/HEAD"])).trim();
+      }
+      const resolved = (await git(root, ["rev-parse", "--symbolic-full-name", ref])).trim();
+      if (resolved.startsWith("refs/remotes/") &&
+          head === (await git(root, ["rev-parse", "--verify", `${resolved}^{commit}`])).trim() &&
+          state.base === (await git(root, ["merge-base", state.base, head])).trim()) return { head, ref };
+    } catch { /* Missing/unusable target: keep the original base. */ }
+    return { ref };
+  }
   async prepare(cwd: string, origin?: Address, sessionKey?: string): Promise<void> {
     if (!this.config.enabled) return;
     let root: string;
@@ -171,15 +192,7 @@ export class ReviewService {
       // HEAD must be accepted by the configured target/upstream, not local-only work.
       if (state.status === "passed" && state.approvedFingerprint &&
           !(await git(root, ["status", "--porcelain=v1", "--untracked-files=all"])).trim()) {
-        const ref = this.config.baseRef ?? "@{upstream}";
-        let head: string | undefined;
-        try {
-          const current = (await git(root, ["rev-parse", "--verify", "HEAD^{commit}"])).trim();
-          const resolvedRef = (await git(root, ["rev-parse", "--symbolic-full-name", ref])).trim();
-          const target = (await git(root, ["rev-parse", "--verify", `${ref}^{commit}`])).trim();
-          const ancestor = (await git(root, ["merge-base", state.base, current])).trim();
-          if (resolvedRef.startsWith("refs/remotes/") && current === target && ancestor === state.base && current !== state.base) head = current;
-        } catch { /* Missing/unusable target is not permission to reset review. */ }
+        const { head, ref } = await this.acceptedHead(state);
         if (head) {
           state.history = [...(state.history ?? []), {
             base: state.base, approvedFingerprint: state.approvedFingerprint,
@@ -268,7 +281,11 @@ export class ReviewService {
     return this.serialize(root, async () => {
       const state = await this.load(root);
       if (!this.config.enabled) return state;
-      const change = await captureChangeset(root, state.base);
+      // Unlike prepare(), run() reviews every pending edit against the new
+      // base immediately. Never carry an old approval across that boundary.
+      const boundary = state.status === "passed" && state.approvedFingerprint
+        ? await this.acceptedHead(state, true) : undefined;
+      const change = await captureChangeset(root, boundary?.head ?? state.base);
       if (state.status === "passed" && state.approvedFingerprint === change.fingerprint) return state;
       // Recover a closed result before considering budget or another inference.
       const retained = state.rounds.at(-1);
@@ -285,7 +302,10 @@ export class ReviewService {
       }
       // A passed task may begin a new task, but unresolved tasks cannot reset their budget by editing.
       if (state.status === "passed") {
-        state.history = [...(state.history ?? []), { base: state.base, approvedFingerprint: state.approvedFingerprint, rounds: structuredClone(state.rounds), budgetGrants: state.budgetGrants }];
+        state.history = [...(state.history ?? []), { base: state.base, approvedFingerprint: state.approvedFingerprint,
+          rounds: structuredClone(state.rounds), budgetGrants: state.budgetGrants,
+          ...(boundary?.head && { boundary: { head: boundary.head, ref: boundary.ref } }) }];
+        state.base = change.base;
         state.budgetGrants = undefined;
         state.rounds = [];
         state.status = "pending";

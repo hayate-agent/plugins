@@ -121,7 +121,7 @@ test('dispatcher runs carry what each sub-task does and the whole plan travels o
   const held=workspace.work('operator',stream.id).records.find(run=>run.id==='run-turn-666666666666');
   assert.equal(held.state,'pending');
   assert.equal(held.dispatchPlan.steps[1].state,'pending');
-  const blocked = {phase:'blocked', stalledTool:'plugin_dispatch_plan_history', lastWorkerReportAt:59, lastMilestoneAt:42, previousReportHistorical:true};
+  const blocked = {phase:'blocked', automaticResume:false,assessmentStep:2,holdCause:'ownership', stalledTool:'plugin_dispatch_plan_history', lastWorkerReportAt:59, lastMilestoneAt:42, previousReportHistorical:true};
   workspace.orders.dispatchViews = () => ({[dispatchId]:{...blocked, error:'private'}});
   const stalled = workspace.work('operator',stream.id).records.find(run=>run.id==='run-turn-666666666666');
   assert.equal(stalled.state, 'pending');
@@ -346,6 +346,39 @@ test('without the Core\'s orders view, or when it fails, the list is just the tu
   workspace.orders = { list: () => Array.from({ length: 20 }, (_, i) => ({ id: 'n' + i, status: 'open', original: 'o', at: i, steps: Array.from({ length: 50 }, (_, j) => ({ id: 's' + j, title: 't', status: 'open' })) })) };
   const records = workspace.work('operator', stream.id).records;
   assert.equal(records.length, 1 + 6, 'at most six orders'); assert.equal(records[1].tasks.length, 30); assert.equal(records[1].hiddenTasks, 20);
+});
+
+test('work marks unavailable or omitted dispatch evidence as partial', async t => {
+  const { workspace, stream } = await chat(t);
+  const ids = Array.from({ length: 65 }, (_, i) => `dispatch-${i}`);
+  const setRuns = async count => workspace.store.change(data => {
+    data.streams.find(item => item.id === stream.id).runs = ids.slice(0, count).map((dispatchId, i) => ({ id: `r${i}`, dispatchId, calls: [] }));
+  });
+  const views = (_key, requested) => Object.fromEntries(requested.map(id => [id, { phase: 'executing' }]));
+  workspace.orders = { list: () => [{ id: 'one', status: 'open', steps: [], actions: ['start'] }], dispatchViews: views };
+  await setRuns(1);
+  assert.equal(workspace.work('operator', stream.id).partial, undefined);
+  workspace.orders.dispatchViews = () => { throw Error('unavailable'); };
+  assert.equal(workspace.work('operator', stream.id).partial, true);
+  delete workspace.orders.dispatchViews;
+  assert.equal(workspace.work('operator', stream.id).partial, true);
+  workspace.orders.dispatchViews = () => ({});
+  assert.equal(workspace.work('operator', stream.id).partial, true);
+  workspace.orders.dispatchViews = () => ({ [ids[0]]: { phase: 'unknown' } });
+  assert.equal(workspace.work('operator', stream.id).partial, true);
+  workspace.orders.dispatchViews = views;
+  await setRuns(65);
+  assert.equal(workspace.work('operator', stream.id).partial, true);
+});
+
+test('work marks omitted open orders as partial', async t => {
+  const { workspace, stream } = await chat(t);
+  workspace.orders = { list: () => Array.from({ length: 7 }, (_, i) => ({ id: `o${i}`, status: 'open', steps: [], actions: ['start'] })) };
+  const work = workspace.work('operator', stream.id);
+  assert.equal(work.records.length, 6);
+  assert.equal(work.partial, true);
+  workspace.orders.list = () => [{ id: 'one', status: 'open', steps: [], actions: ['start'] }];
+  assert.equal(workspace.work('operator', stream.id).partial, undefined);
 });
 
 test('malformed data from the orders view is skipped, never thrown on', async t => {
