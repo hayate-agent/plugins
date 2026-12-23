@@ -49,6 +49,45 @@ test('real formal review uses two independent Git changesets while the startup c
   for (const root of roots) { const state = await service.status(root); assert.equal(state.root, root); assert.equal(state.status, 'passed'); await service.assertAllowed(root, 'publish'); }
 });
 
+test('explicit review after updating an unpushed branch excludes only accepted default-branch history', { skip: !process.env.HARNESS_CORE_ROOT }, async t => {
+  const load = file => import(pathToFileURL(path.resolve(process.env.HARNESS_CORE_ROOT, file)).href);
+  const { git } = await load('src/changeset.ts');
+  const { ReviewService } = await load('src/builtin-plugins/review.js');
+  const { reviewConfig } = await load('src/review-config.ts');
+  const { testReviewExecution } = await load('test/review-test-executor.ts');
+  const home = await mkdtemp(path.join(os.tmpdir(), 'dirty-boundary-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const root = path.join(home, 'work');
+  await mkdir(root);
+  const run = (...args) => git(root, args);
+  await run('init', '-b', 'topic');
+  await run('config', 'user.name', 'Fixture');
+  await run('config', 'user.email', 'fixture@example.invalid');
+  const commit = async () => { await run('add', '.'); await run('commit', '-m', 'fixture'); };
+  const write = (file, value) => writeFile(path.join(root, file), value);
+  await write('a.ts', 'base'); await commit();
+  const backend = { async review() { return '{"findings":[]}'; } };
+  const service = new ReviewService(home, reviewConfig({ enabled: true, mandatory: { publish: true } }), backend, async () => {}, testReviewExecution(backend));
+  await service.prepare(root);
+  await write('a.ts', 'approved');
+  const first = await service.run(root, 'first');
+  await write('history.ts', 'historical line\\n'.repeat(40000)); await commit();
+  const head = (await run('rev-parse', 'HEAD')).trim();
+  await write('a.ts', 'staged'); await run('add', '.');
+  await write('b.ts', 'new');
+  await assert.rejects(service.run(root, 'local'), /maxBuffer|size limit/);
+  await run('update-ref', 'refs/remotes/origin/main', head);
+  await run('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+  const next = await service.run(root, 'second');
+  assert.equal(next.base, head);
+  assert.equal(next.history.at(-1).approvedFingerprint, first.approvedFingerprint);
+  assert.notEqual(next.approvedFingerprint, first.approvedFingerprint);
+  assert.deepEqual((await service.changes(root)).files, ['a.ts', 'b.ts']);
+  await service.assertAllowed(root, 'publish');
+  await write('a.ts', 'not approved');
+  await assert.rejects(service.assertAllowed(root, 'publish'), /gate blocks/);
+});
+
 test('review tool and command can target a worktree inside the session workspace, never outside', async t => {
   const home = await mkdtemp(path.join(os.tmpdir(), 'review-target-'));
   t.after(() => rm(home, { recursive: true, force: true }));

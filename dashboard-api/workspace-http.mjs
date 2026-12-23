@@ -1,3 +1,4 @@
+import { workOverview } from '../agent-hub/work.mjs';
 import { describeAgentFailure, describeAgentReadFailure } from './relay-errors.mjs';
 import { dashboardToolsRequest, workspaceRequest } from '../agent-link/workspace-protocol.mjs';
 import { AGENT_TYPES } from '../agent-link/enroll-prompt.mjs';
@@ -7,7 +8,7 @@ const isHermesMcpOwnerRequest = input => input?.action === 'hermes-mcp-server';
 /** HTTP projection only. Projects, files, secrets and agent registration belong
  * to independently installed backend plugins, never to the WebUI data store. */
 export function validateAgentRead(capability, input) {
-  const allowed = { projects: ['list', 'resolve'], streams: ['list', 'fork-eligibility', 'directories', 'orders', 'new-chat-models', 'slash-commands', 'external-mcp-orders', 'external-mcp-tools'], messages: ['read', 'submission-status', 'changes', 'image-read', 'outline', 'around', 'work', 'work-step', 'models', 'schedule', 'runtime-versions'], activity: ['list'] };
+  const allowed = { projects: ['list', 'resolve'], streams: ['list', 'fork-eligibility', 'directories', 'orders', 'new-chat-models', 'slash-commands', 'external-mcp-orders', 'external-mcp-tools'], messages: ['read', 'submission-status', 'changes', 'image-read', 'outline', 'around', 'work', 'work-status', 'work-step', 'models', 'schedule', 'runtime-versions'], activity: ['list'] };
   if (!input || typeof input !== 'object' || Array.isArray(input) || !allowed[capability]?.includes(input.action)) {
     // Dashboard polling: listing tools, or a call the browser declares read-only (the agent enforces that claim).
     const dashboardRead = capability === 'messages' && input?.action === 'dashboard-tools' && (input.op === 'list' || input.op === 'call' && input.readOnly === true);
@@ -92,17 +93,61 @@ export class WorkspaceHTTP {
   /** Agent command with idempotent opId. Same ledger for the browser WebSocket
    * and the POST fallback: an operation executes at most once per principal. */
   agentRequest(principal, agentId, capability, input) {
+    if(capability==='messages' && input?.action==='work-status') {
+      if(typeof input.streamId!=='string'||!input.streamId||input.streamId.length>128)throw Object.assign(Error('Chat required'),{status:400});
+      return Promise.resolve(this.agentRequest(principal,agentId,'messages',{action:'work',streamId:input.streamId})).then(workOverview);
+    }
     if (agentId !== 'local') return this.service('agent-hub').request(principal, agentId, capability, input);
     if (!this.localAgent) throw Object.assign(Error('No local execution host'), { status: 409 });
     // Same contract and owner checks as AgentLink, but no peer sharing policy: this is
     // the authenticated operator on their own agent. This flag is never accepted from input.
     return workspaceRequest(this.service('workspaces'), { shareStandalone: true }, principal, capability, input, { operatorLocal: true });
   }
+  async controlWork(principal, agentId, input) {
+    const {streamId,operation,message}=input;
+    if(typeof streamId!=='string'||!streamId||streamId.length>128||!['continue','pause','steer','cancel'].includes(operation)||
+       Object.keys(input).some(k=>!['action','operation','streamId','message'].includes(k))||
+       (operation==='steer' ? typeof message!=='string'||!message.trim()||message.length>4000||/^\s*\//.test(message):message!==undefined))
+      return {status:'invalid'};
+    const request=(cap,args)=>this.agentRequest(principal,agentId,cap,args);
+    const roster=await request('streams',{action:'list'});
+    const chat=roster?.streams?.find(s=>s.id===streamId);
+    if(!chat||chat.archived||chat.deleted||chat.readOnly)return {status:'unavailable'};
+    const features=new Set(roster.features??[]);
+    const page=await request('messages',{action:'read',streamId});
+    if(page?.id!==streamId||page.stale||page.busyUnknown||page.readOnly)return {status:'unknown'};
+    if(operation==='continue'||operation==='pause') {
+      if(!features.has('work-list-v1'))return {status:'unsupported'};
+      const work=await request('messages',{action:'work',streamId});
+      const overview=workOverview(work);
+      if(!Array.isArray(work?.records)||work.partial||work.truncated||work.more||work.nextOffset!=null||!Number.isSafeInteger(work.total)||work.total!==work.records.length||work.records.some(r=>!r||typeof r!=='object'))return {status:'unknown'};
+      if(work.records.some(r=>r.questions?.length||r.dispatchStatus?.holdCause==='ownership'||r.dispatchStatus?.automaticResume===false))return {status:'needs_decision',tasks:overview.tasks};
+      const orders=work.records?.filter(r=>r.kind==='order'&&r.state==='open')??[];
+      const op=operation==='continue'?'start':'stop';
+      if(orders.length>1)return {status:'choose',tasks:overview.tasks};
+      if(!features.has('order-control-v1')||!orders[0]?.actions?.includes(op)||!orders[0].orderId)return {status:'unsupported',tasks:overview.tasks};
+      const receipt=await request('messages',{action:'order',streamId,orderId:orders[0].orderId,op});
+      return {status:receipt?.accepted===true?'accepted':receipt?.refused?'refused':'unknown'};
+    }
+    if(page.busy!==true)return {status:'not_running'};
+    if(!features.has('turn-control-v1')&&!features.has('run-control-v1'))return {status:'unsupported'};
+    const scoped=features.has('generation-control-v1')||features.has('run-control-v1');
+    if(scoped&&page.controlRef==null)return {status:'unknown'};
+    const target={streamId,...(scoped&&{controlRef:page.controlRef})};
+    const receipt=await request('messages',operation==='steer'?{...target,action:'send',mode:'steer',text:message,id:globalThis.crypto.randomUUID()}:{...target,action:'stop'});
+    return {scope:'turn',status:receipt?.accepted===true||receipt?.stopped===true?'accepted':'unknown'};
+  }
   command(principal, { opId, agentId, capability, input } = {}) {
     if (input?.action === 'runtime-versions') return Promise.resolve({ ok: false, status: 405, executed: false, error: 'Use the runtime version read route' });
     if (isHermesMcpOwnerRequest(input)) return Promise.resolve({ ok: false, status: 400, executed: false, error: 'Hermes MCP owner controls require a non-durable authenticated request' });
     if (isAccountSetup(capability, input)) return Promise.resolve({ ok: false, status: 400, executed: false, error: 'Account setup requires a non-durable authenticated request' });
     if (!OP_ID.test(opId ?? '') || !AGENT_ID.test(agentId ?? '') || typeof capability !== 'string' || capability.length > 64 || !input || typeof input !== 'object' || Array.isArray(input)) return Promise.resolve({ ok: false, status: 400, executed: false, error: 'Invalid agent command; nothing was executed' });
+    if(capability==='messages' && input.action==='work-control') {
+      if(principal!=='operator')return Promise.resolve({ok:false,status:403,executed:false,error:'Operator required'});
+      return this.ledger.run(principal,opId,{agentId,capability,input},async()=>{
+        try{return await this.controlWork(principal,agentId,input);}catch{return {status:'unknown'};}
+      });
+    }
     return this.ledger.run(principal, opId, { agentId, capability, input }, () => this.agentRequest(principal, agentId, capability, input));
   }
   capabilities() {
@@ -285,6 +330,7 @@ export class WorkspaceHTTP {
         else json(res, outcome.status ?? 502, { error: outcome.error, ...(outcome.executed !== undefined ? { executed: outcome.executed } : {}) });
         return true;
       }
+      if(input.input?.action==='work-control')throw Object.assign(Error('Use the command channel with a stable opId'),{status:400});
       if (isHermesMcpOwnerRequest(input.input) && !operatorAuthenticated()) {
         throw Object.assign(Error('Authenticated operator session required for Hermes MCP owner controls'), { status: 401 });
       }

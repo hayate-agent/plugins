@@ -315,16 +315,23 @@ export class Workspace {
     }
     // The stream owner was checked above. Ask only for dispatches already visible
     // in this chat; never expose another session's ledger or attach this to storage.
-    const ids = [...new Set(records.map(run => run.dispatchId).filter(Boolean))].slice(0, 64);
-    if (ids.length && this.orders?.dispatchViews) {
+    const allIds = [...new Set(records.map(run => run.dispatchId).filter(Boolean))];
+    const ids = allIds.slice(0, 64);
+    let dispatchPartial = allIds.length > ids.length;
+    if (ids.length && typeof this.orders?.dispatchViews !== 'function') dispatchPartial = true;
+    if (ids.length && typeof this.orders?.dispatchViews === 'function') {
       try {
         const views = this.orders.dispatchViews('plugin:workspaces:' + streamId, ids);
         for (const item of records) {
           const view = item.dispatchId && views[item.dispatchId];
-          if (!view || !['executing','checking','held','waiting','retry','paused','blocked','cancelled','verified','expired','stopped','unresolved'].includes(view.phase)) continue;
+          if (!item.dispatchId) continue;
+          if (!view || !['executing','checking','held','waiting','retry','paused','blocked','cancelled','verified','expired','stopped','unresolved'].includes(view.phase)) { dispatchPartial = true; continue; }
           const reason=['order_unresolved','order_closed','order_missing','generation_mismatch','binding_uncertain','binding_revoked',
             'manual_stop','effects_unknown','dependency','backoff','capacity','expired','parent_active','question','unavailable','technical_blocker'].includes(view.reason) ? view.reason : undefined;
           item.dispatchStatus = { phase: view.phase,...(reason ? {reason} : {}),
+            ...(view.automaticResume===false ? {automaticResume:false}:{}),
+            ...(Number.isSafeInteger(view.assessmentStep)&&view.assessmentStep>0 ? {assessmentStep:view.assessmentStep}:{}),
+            ...(['ownership','prerequisite','cutoff','evidence'].includes(view.holdCause)?{holdCause:view.holdCause}:{}),
             ...(Number.isSafeInteger(view.lastWorkerReportAt) && view.lastWorkerReportAt > 0 && view.lastWorkerReportAt < 8640000000000000 ? {lastWorkerReportAt:view.lastWorkerReportAt} : {}),
             ...(Number.isSafeInteger(view.lastMilestoneAt) && view.lastMilestoneAt > 0 && view.lastMilestoneAt < 8640000000000000 ? {lastMilestoneAt:view.lastMilestoneAt} : {}),
             ...(view.previousReportHistorical === true ? {previousReportHistorical:true} : {}),
@@ -334,7 +341,7 @@ export class Workspace {
             ...(view.hostRead === true ? {hostRead:true} : {}) };
           if (dispatchHeld(item.dispatchStatus) && ['queued','active'].includes(item.state)) item.state='pending';
         }
-      } catch { /* Optional display capability, older hosts still work. */ }
+      } catch { dispatchPartial = true; }
     }
     // The Dispatcher's whole plan (every sub-task with its role and what it does, also those not started yet) travels once per
     // dispatch, on its newest record. Display only; the Core derives it from its own checkpoint, never from worker text.
@@ -351,24 +358,27 @@ export class Workspace {
     // the operator's request with its plan. A run names the order it worked on by ID (`order`, from the Core's task reference of the turn),
     // never by matching texts - two orders with the same text, or a run that continued an older order, stay apart and correct.
     for (const run of records) run.kind = 'run';
-    const orders = this.#orderRecords(streamId).map(order => order.backgroundJob
+    const orderInfo = {};
+    const orders = this.#orderRecords(streamId, orderInfo).map(order => order.backgroundJob
       ? { ...order, kind: 'job', source: 'job', jobId: order.orderId }
       : { ...order, kind: 'order' });
     const jobs = new Set(orders.filter(item => item.kind === 'job').map(item => item.jobId));
     for (const run of records) if (jobs.has(run.order)) run.source = 'job-run';
-    return { records: [...records, ...orders], total: records.length + orders.length };
+    return { records: [...records, ...orders], total: records.length + orders.length, ...(orderInfo.partial || dispatchPartial ? { partial: true } : {}) };
   }
   /** `orders` is the Core's read-only view (api.orders). Open orders remain visible even without a plan or runtime carrier.
    * Closed history is bounded separately so it cannot hide open work. `runtime`/`actions` = what the agent does
    * with it now and which operator command applies (`order-control-v1`). */
-  #orderRecords(streamId) {
-    let views; try { views = this.orders?.list(`plugin:workspaces:${streamId}`) ?? []; } catch { return []; }
-    if (!Array.isArray(views)) return [];
+  #orderRecords(streamId, info = {}) {
+    if (!this.orders) return []; // No order provider installed; no order actions offered.
+    let views; try { views = this.orders?.list(`plugin:workspaces:${streamId}`); } catch { info.partial = true; return []; }
+    if (!Array.isArray(views)) { info.partial = true; return []; }
     const state = { open: 'open', running: 'running', waiting: 'pending', done: 'completed', omitted: 'completed' };
     const text = (value, n) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
     // Malformed entries (not an object, no steps, a non-object step) are skipped, never thrown on: the list is display only.
     const eligible = views.filter(order => order && typeof order === 'object' && Array.isArray(order.steps)).map(order => ({ ...order, steps: order.steps.filter(step => step && typeof step === 'object') }));
     const open = eligible.filter(order => order.status === 'open');
+    if (open.length > 6 || eligible.length !== views.length) info.partial = true;
     const history = eligible.filter(order => order.status !== 'open' && (order.backgroundJob === true || order.steps.length || Array.isArray(order.unresolvedActions) && order.unresolvedActions.length));
     const selected = open.slice(-6);
     const remaining = 6 - selected.length;
