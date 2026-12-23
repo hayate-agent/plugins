@@ -1,5 +1,5 @@
 import test from 'node:test';
-import { CORRECTION_BANK, PLANNING_BANK, PROGRESS_BANKS } from '../src/typesafe-question-banks.ts';
+import { INTERACTION_BANK, CORRECTION_BANK, PLANNING_BANK, PROGRESS_BANKS } from '../src/typesafe-question-banks.ts';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, rm, chmod, symlink } from 'node:fs/promises';
 import os from 'node:os';
@@ -35,7 +35,7 @@ test('progress questions share a single request; reject incomplete responses', a
   assert.equal(await env.api.progress('worker evidence',signal),undefined);
 });
 
-for (const bank of [COMPLETION_BANK, DISPATCH_BANK, READY_BANK, PLANNING_BANK, CORRECTION_BANK, ...PROGRESS_BANKS]) {
+for (const bank of [COMPLETION_BANK, DISPATCH_BANK, READY_BANK, PLANNING_BANK, CORRECTION_BANK, INTERACTION_BANK, ...PROGRESS_BANKS]) {
   for (const [name, invalid] of [
     ['unknown bank ID', { ...bank, id: 'foreign_application_v1' }],
     ['unknown bank version', { ...bank, id: bank.id.replace(/_v1$/, '_v999') }],

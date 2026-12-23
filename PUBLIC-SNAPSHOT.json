@@ -1,5 +1,5 @@
 {
-  "contentDigest": "5a46ecd0761fcc83f1ed6ad3d1decc8cb9a486936bebc9d90793bfc67da33612",
+  "contentDigest": "a9d4eab2a8a537fda3dfd5dbe8b1618c1d732f9b35c971fa2ea7d294515619fb",
   "coreSHA": "f11a7eb9e8f669b53fcbe94ccceb8fc605b1fc59",
   "files": [
     {
@@ -245,7 +245,7 @@
     {
       "mode": "100644",
       "path": "agent-link/workspace-protocol.mjs",
-      "sha256": "c682da82b9ce4a696e5406cfaf34590d64ab641eee5e4187bf198ffd148a1d9d"
+      "sha256": "473258f7f5d490f665a046efe6a02ae6da507f0ac4f6384852abd82817bbed0c"
     },
     {
       "mode": "100644",
@@ -1065,7 +1065,7 @@
     {
       "mode": "100644",
       "path": "dashboard-api/workspace-http.mjs",
-      "sha256": "a4786326ccd5cb06d7f6c210d243936fa5934dd2088c61f601265710e405b917"
+      "sha256": "e00b45b8823c350ffd0a43daadaae0fe194bf95a51608910e8d75e558177d7d1"
     },
     {
       "mode": "100644",
@@ -1970,7 +1970,7 @@
     {
       "mode": "100644",
       "path": "src/typesafe-question-banks.ts",
-      "sha256": "019f63ef5a13925133e10afc91368f8022bc2b727103e93dbdfc870820bec900"
+      "sha256": "95af3f3d3856f405115765dcde5aec577915a05c4082a669ab87af59d84aea58"
     },
     {
       "mode": "100644",
@@ -2315,7 +2315,7 @@
     {
       "mode": "100644",
       "path": "test/typesafe-api-plugin.test.mjs",
-      "sha256": "2c50f5638ce121b9612d8be27e013f50f905006f2cd507d3cd10993efb8493ae"
+      "sha256": "449b4e054018827b0341f9a12c41a4d533ec6b5587feb8769cd017a16767c27e"
     },
     {
       "mode": "100644",
@@ -2635,7 +2635,7 @@
     {
       "mode": "100644",
       "path": "workspace/service.mjs",
-      "sha256": "67deff2b68e90bf05e7ed052c3b3ca67b77690d210a1bd3340f36441a4eea5cd"
+      "sha256": "da4320bae4188472de6392e6ef66bae6d54d2be8a7e28bc3a372a87b69e92bd3"
     },
     {
       "mode": "100644",
@@ -2795,7 +2795,7 @@
     {
       "mode": "100644",
       "path": "workspace/test/work-list.test.mjs",
-      "sha256": "296233854963b4cfdb8a3887e4e95490320c2d982655a7ed3eefcf20eecc3613"
+      "sha256": "b378452a63c64081742abab4b1af3a7ebb220f450bd6cbdd78b6e5ea04b5a29d"
     },
     {
       "mode": "100644",
@@ -2805,5 +2805,5 @@
   ],
   "historyPolicy": "fresh snapshot; no private source ancestry or author metadata",
   "schema": 1,
-  "sourceSHA": "ac538c7b7d4b86a81d9e76411dad0d2415aab48e"
+  "sourceSHA": "7a370b4c095ec04bea89ac75faa56b1eb521dfbe"
 }
