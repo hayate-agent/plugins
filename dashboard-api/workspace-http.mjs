@@ -411,7 +411,7 @@ export class WorkspaceHTTP {
       if(!this.localAgent || principal!=='operator')throw Object.assign(Error('Operator required'),{status:403});
       const service=this.service('workspaces'),value=await body(req);
       if(typeof service.answerDispatch!=='function')throw Object.assign(Error('Questions unavailable'),{status:409});
-      json(res,200,await service.answerDispatch(principal,dispatchAnswer[1],value.dispatchId,value.ref,value.text));return true;
+      json(res,200,await service.answerDispatch(principal,dispatchAnswer[1],value.dispatchId,value.ref,value.text,value.interaction));return true;
     }
     const localWork = /^\/streams\/([^/]+)\/(work|work-step)$/.exec(route);
     if (req.method === 'GET' && localWork) {

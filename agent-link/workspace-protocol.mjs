@@ -327,7 +327,7 @@ export async function workspaceRequest(workspace, config, owner, capability, inp
     }
     if(input.action==='dispatch-answer') {
       if(inbound||owner!=='operator'||(!operatorLocal&&!relay)||!workspace.answerDispatch)throw deny();
-      return workspace.answerDispatch(owner,input.streamId,input.dispatchId,input.ref,input.text);
+      return workspace.answerDispatch(owner,input.streamId,input.dispatchId,input.ref,input.text,input.interaction);
     }
     if (input.action === 'stop') return workspace.stopTurn(owner, input.streamId, { peer: inbound === true });
     // Order control (neutral feature `order-control-v1`): start or stop one order of this chat that the work list offers it for.

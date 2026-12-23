@@ -25,6 +25,51 @@ test('pending dispatcher questions survive absent worker rows and are private to
  const work=await ask({relay:{}});assert.deepEqual(work.dispatchQuestions,[{dispatchId:id,ref,title:'Test',text:'Question?'}]);
  assert.equal(work.records.length,0);
 });
+test('bound discussion persists multiple turns, retries once, and only the decision settles',async t=>{
+ const {workspace,stream,to}=await chat(t),sent=[],answers=[];
+ await workspace.channel.start(async input=>sent.push(input));
+ const q={id:'12345678-1111-2222-3333-444444444444',ref:'a'.repeat(64),title:'Git access',text:'Which source?'};
+ workspace.orders={pendingDispatchQuestions:()=>[q],dispatchInteraction:async(_key,_id,_ref,text,mode)=>({title:q.title,question:q.text,kind:'clarification',instructions:'private host context',discuss:mode!=='answer'||text.includes('?')}),
+ answerDispatch:async(...args)=>{answers.push(args);return {state:'pending'}}};
+ const send=(text,mode,messageId)=>workspace.answerDispatch('operator',stream.id,q.id,q.ref,text,{mode,messageId});
+ const first='11111111-2222-4444-8888-111111111111';
+ for(let n=0;n<2;n++)assert.equal((await send('Why?','answer',first)).state,'discussion');
+ assert.equal(sent.length,1);assert.equal(sent[0].dispatchDialog.id,q.id);assert.equal(sent[0].deliveryMode,'idle');
+ await workspace.channel.send(to,'Because it is private.');
+ const second={id:'11111111-2222-4444-8888-222222222222',text:'> Which source?\n\nWhat about the connector?'};
+ await workspace.submit('operator',stream.id,second);await workspace.submit('operator',stream.id,second);
+ assert.equal(sent.length,2);assert.equal(answers.length,0);
+ const final='11111111-2222-4444-8888-333333333333';
+ for(let n=0;n<2;n++)assert.equal((await send('Use our repo','answer',final)).state,'pending');
+ assert.equal(answers.length,1);assert.equal(answers[0][1],q.id);
+ const history=workspace.page('operator',stream.id).messages;assert.equal(history.length,4);
+ assert.match(history[0].text,/Why/);assert.match(history[2].text,/connector/);assert.match(history[3].text,/Use our repo/);
+ assert.doesNotMatch(JSON.stringify(history),/private host context/);
+ await assert.rejects(send('different','ask',first),/conflict/);
+});
+test('worker answers still bind with dispatcher dialogue enabled',async t=>{
+ const {workspace,stream,to}=await chat(t),sent=[];
+ await workspace.channel.start(async input=>sent.push(input));
+ const jobId='11111111-1111-4111-8111-111111111111',questionId='22222222-2222-4222-8222-222222222222';
+ const q={id:'12345678-1111-2222-3333-444444444444',ref:'a'.repeat(64),title:'Dispatch',text:'Other question?'};
+ workspace.orders={pendingDispatchQuestions:()=>[q],workerQuestions:()=>[{jobId,questionId}],dispatchInteraction:async()=>{throw Error('wrong route')},answerDispatch:async()=>{throw Error('wrong route')}};
+ await workspace.channel.send(to,'Which CI run?',{jobQuestion:{jobId,questionId},deliveryId:'dispatch-event:'+jobId});
+ await workspace.submit('operator',stream.id,{id:'33333333-3333-4333-8333-333333333333',text:'> Which CI run?\n\nUse the latest run'});
+ assert.equal(sent.length,1);assert.equal(sent[0].text,`/jobs answer ${jobId} ${questionId} Use the latest run`);
+ q.text='Which CI run?';
+ assert.throws(()=>workspace.submit('operator',stream.id,{id:'44444444-4444-4444-8444-444444444444',text:'> Which CI run?\n\nUse the latest run'}),/Ambiguous/);
+ assert.equal(sent.length,1);
+});
+test('an uncertain reply requires explicit confirmation bound to the exact prior message',async t=>{
+ const {workspace,stream}=await chat(t);let applied=0;
+ workspace.orders={dispatchInteraction:async(_key,_id,_ref,_text,mode)=>({title:'Scope',question:'Which source?',kind:'uncertain',discuss:mode!=='confirm',instructions:'private'}),
+ answerDispatch:async()=>{applied++;return {state:'applied'}}};
+ const send=(mode,messageId,previous,text='internal')=>workspace.answerDispatch('operator',stream.id,'12345678-1111-2222-3333-444444444444','f'.repeat(64),text,{mode,messageId,previous});
+ const a='11111111-2222-4444-8888-111111111111',b='11111111-2222-4444-8888-222222222222';
+ await assert.rejects(send('confirm',b,a));assert.equal((await send('answer',a)).state,'discussion');
+ await assert.rejects(send('confirm',b,a,'other'));assert.equal(applied,0);
+ await send('confirm',b,a);await send('confirm',b,a);assert.equal(applied,1);
+});
 test('decision answers use the exact operator chat, never a peer or a read',async t=>{
  const {workspace,stream}=await chat(t);const calls=[];
  workspace.orders={answerDispatch:async(...args)=>{calls.push(args);return {state:'pending'}}};
@@ -43,6 +88,14 @@ test('model phases are live and scoped before any tool, without raw deltas',asyn
   assert.equal(list().find(r=>r.source==='turn').modelPhase,'awaiting');
   assert.equal(list().find(r=>r.source==='worker').modelPhase,'reasoning');
   emit('worker','PRIVATE');assert.doesNotMatch(JSON.stringify(list()),/PRIVATE/);
+  // Repeated reads (including a browser reload) observe only the current closed status,
+  // never a fabricated or borrowed thinking summary from another worker or step.
+  assert.equal(list().find(r=>r.source==='worker').modelPhase,'reasoning');
+  emit('worker','tool running','tool');
+  assert.equal(list().find(r=>r.source==='worker').modelPhase,'tool');
+  emit('worker','model reasoning active');
+  assert.equal(list().find(r=>r.source==='worker').modelPhase,'reasoning');
+  assert.doesNotMatch(JSON.stringify(list()), /PRIVATE|thinkingSummary|reasoningSummary/);
   emit('worker','turn settled','completed');await saved(workspace);
   assert.equal(list().find(r=>r.source==='worker').modelPhase,undefined);
 });
