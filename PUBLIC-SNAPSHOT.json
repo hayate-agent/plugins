@@ -1,5 +1,5 @@
 {
-  "contentDigest": "5c22dff62ed72f6914d26f518edb3815260ff9e1ef496ed8c245c720e75a0122",
+  "contentDigest": "286dba4536f47d35b1b9124b6f7bb927df6ee08e9e05c1ac9430b0dd802bad37",
   "coreSHA": "c4741af60e65d3aec0f7fd1b301063cbe0a4cfc3",
   "files": [
     {
@@ -765,12 +765,12 @@
     {
       "mode": "100644",
       "path": "dashboard-api/command-ledger.mjs",
-      "sha256": "9d02ab0ab5080b066977d1f3e067b2a156417c220afc0647aa5f39420c1838dc"
+      "sha256": "da12b1331b4060ab354476c456c924dedf6bf968952b85cb3703c19bd2d52e14"
     },
     {
       "mode": "100644",
       "path": "dashboard-api/index.mjs",
-      "sha256": "d04e93567d179850c1f7b29ae388019762a3a32a81be78c83fe678ad69122ab7"
+      "sha256": "e4a38f4fc538c93a1df4a98477f5627a331a3753d239c2275d16ceb0984148fc"
     },
     {
       "mode": "100644",
@@ -865,7 +865,7 @@
     {
       "mode": "100644",
       "path": "dashboard-api/test/commands.test.mjs",
-      "sha256": "68498d08e0a216c645a8f4f584ab8b4ec10b4c124764b9cd2c447ecbf71d2210"
+      "sha256": "8caa06a89b0edc20238782ff0a6a523330571d5ed25885557dd01d7fe14e38d9"
     },
     {
       "mode": "100644",
@@ -1065,7 +1065,7 @@
     {
       "mode": "100644",
       "path": "dashboard-api/workspace-http.mjs",
-      "sha256": "491770fcbca04e7f677075e82bcee8f39ac46dbfcb6470a454a16d0a7363d01f"
+      "sha256": "dbeb77d3b6d28f8f9fa8d921ba898cfb9a336fffca7c7386a6e3dff4c3c0077f"
     },
     {
       "mode": "100644",
@@ -2805,5 +2805,5 @@
   ],
   "historyPolicy": "fresh snapshot; no private source ancestry or author metadata",
   "schema": 1,
-  "sourceSHA": "0d573850343ad6cb5b67346b16ca5f1c35f97910"
+  "sourceSHA": "30f93b353afd138cff3f98a0293f2beb651f9209"
 }

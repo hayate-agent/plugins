@@ -51,6 +51,34 @@ test('ledger keeps every outcome for its TTL and refuses new operations at capac
  assert.ok(ledger.size <= 2);
 });
 
+test('chat admission returns after journaling, not agent completion, and survives lost ACK', async () => {
+ const home = await mkdtemp(path.join(os.tmpdir(), 'chat-admission-'));
+ const gate = Promise.withResolvers(); let calls = 0;
+ const hub = { async request() { calls++; await gate.promise; return { accepted: true }; } };
+ const services = { get: name => name === 'agent-hub' ? { version: 1, implementation: hub } : undefined };
+ const channel = new WebUIChannel({ home, port: 0, services });
+ await channel.start(async () => {});
+ try {
+  const id = opId('admit');
+  const post = text => fetch(channel.url + '/api/workspace/agents/agent/request', {
+   method: 'POST', signal: AbortSignal.timeout(3000), headers: { origin: channel.url, 'content-type': 'application/json', 'x-hayate-webui': '1' },
+   body: JSON.stringify({ opId: id, admitChat: true, capability: 'messages', input: { action: 'send', streamId: 's', id: 'm', text, mode: 'steer' } })
+  });
+  const status = async () => (await fetch(channel.url + '/api/workspace/operations/' + id)).json();
+  for (const response of await Promise.all([post('one'), post('one')])) {
+   assert.equal(response.status, 202);
+   assert.deepEqual(await response.json(), { admitted: true, opId: id });
+  }
+  assert.equal((await status()).state, 'running');
+  assert.equal((await post('other')).status, 409);
+  assert.equal(calls, 1);
+  gate.resolve();
+  assert.deepEqual(await (await post('one')).json(), { accepted: true });
+  assert.equal((await status()).state, 'completed');
+  assert.equal(calls, 1);
+ } finally { gate.resolve(); await channel.stop(); await rm(home, { recursive: true, force: true }); }
+});
+
 test('browser WebSocket commands are acknowledged and share the dedup ledger with the POST fallback', async () => {
  const home = await mkdtemp(path.join(os.tmpdir(), 'browser-commands-')); const calls = [];
  const relay = { subscribe() { return () => {}; }, revision: () => 'one' };

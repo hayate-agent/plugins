@@ -110,7 +110,7 @@ export function createCommandLedger({ file, skewMs = 60_000, maxEntries = 4096, 
   async close() { await loaded; await writes; },
   /** Runs `execute` once per (principal, opId). Resolves to the outcome
    * `{ ok, result?, status?, error?, executed? }`; never rejects. */
-  async run(principal, opId, payload, execute) {
+  async run(principal, opId, payload, execute, onAdmission) {
    if (typeof principal !== 'string' || !OP_ID.test(opId ?? '')) return { ok: false, status: 400, executed: false, error: 'Valid opId required' };
    await loaded;
    if (state !== 'ready') return { ok: false, status: 503, executed: false, error: 'Operation ledger unavailable; nothing was executed' };
@@ -124,18 +124,23 @@ export function createCommandLedger({ file, skewMs = 60_000, maxEntries = 4096, 
    if (!known && (issued > now() + skewMs || issued <= now() - (ttlMs - skewMs))) return { ok: false, status: 409, executed: false, error: 'Operation identifier expired or clock skewed; nothing was executed. Reconcile, then issue a new opId' };
    if (known) {
     if (known.fingerprint !== fingerprint) return { ok: false, status: 409, executed: false, error: 'Operation identity conflict: opId reused for different content' };
+    if (known.running && onAdmission && await known.begun) onAdmission();
     return { ...await known.outcome, duplicate: true };
    }
    // Reserve the worst-case outcome size up front: completions never exceed maxBytes.
    const reserve = 256 + maxResultBytes + 512;
    if (entries.size >= maxEntries || bytes + reserve > maxBytes) return { ok: false, status: 503, executed: false, error: 'Too many recent operations; nothing was executed, retry later' };
-   let settle; const entry = { fingerprint, running: true, size: reserve, finishedAt: Infinity, outcome: new Promise(resolve => { settle = resolve; }) };
+   let admit;
+   const begun = new Promise(resolve => { admit = resolve; });
+   let settle; const entry = { begun, fingerprint, running: true, size: reserve, finishedAt: Infinity, outcome: new Promise(resolve => { settle = resolve; }) };
    entries.set(key, entry); bytes += entry.size;
    // Durable begin record before any side effect; re-checked after the write.
    try { await persist(); if (state !== 'ready') throw Error('Operation ledger unavailable'); } catch {
     remove(key); const refused = { ok: false, status: 503, executed: false, error: 'Operation ledger unavailable; nothing was executed' };
-    settle(refused); return refused;
+    admit(false); settle(refused); return refused;
    }
+   admit(true);
+   onAdmission?.();
    let outcome;
    try {
     const result = await execute();
@@ -161,6 +166,7 @@ export function createCommandLedger({ file, skewMs = 60_000, maxEntries = 4096, 
    await loaded;
    const entry = entries.get(JSON.stringify([principal, opId]));
    if (!entry) return { state: state === 'ready' ? 'unknown' : 'unavailable' };
+   if (entry.running && !await entry.begun) return { state: 'unavailable' };
    if (entry.running) return { state: 'running' };
    const outcome = await entry.outcome;
    return { state: outcome.ok ? 'completed' : outcome.executed === 'unknown' ? 'unknown-outcome' : 'failed', ...outcome };
