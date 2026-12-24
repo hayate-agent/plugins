@@ -1,5 +1,5 @@
 {
-  "contentDigest": "a9d4eab2a8a537fda3dfd5dbe8b1618c1d732f9b35c971fa2ea7d294515619fb",
+  "contentDigest": "a4970389df7727569877b85a553dfc0e2deb76d3792e51cfff45db96a5683b76",
   "coreSHA": "48f816b6c8faa4c289030d2d480fa91a7be1a954",
   "files": [
     {
@@ -1195,7 +1195,7 @@
     {
       "mode": "100644",
       "path": "docs/session-query-integration.md",
-      "sha256": "5a6965038ba7197e74ec6f808ad5280e03dd90546c6fab3010479d7529d982dc"
+      "sha256": "1f6638c7de7c71fd905dfaf872968e20da9774651d62a541da734c6ef4e2b6a3"
     },
     {
       "mode": "100644",
@@ -2805,5 +2805,5 @@
   ],
   "historyPolicy": "fresh snapshot; no private source ancestry or author metadata",
   "schema": 1,
-  "sourceSHA": "7a370b4c095ec04bea89ac75faa56b1eb521dfbe"
+  "sourceSHA": "09aeea38cb75dd2e7dbc35598cabc082e5cd3d76"
 }

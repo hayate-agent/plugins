@@ -31,3 +31,31 @@ fetchable immutable plugin revision/hashes. No fabricated upstream pin is used.
 Until that coordinated publication, this is a tested local candidate, not an
 activated fleet capability. See companion Core docs/session-query.md for actual
 limits, access semantics and deliberately incomplete historical coverage.
+
+## Find short bursts of tool errors
+
+For incident triage, pass this SQL to `plugin_session_query` with `op: "sql"`
+and two ordered UTC hour boundaries in `params`, for example
+`["2026-01-01T00:00:00", "2026-01-02T00:00:00"]` (end exclusive).
+Use a short range and check `coverage.complete` and `truncated` before comparing.
+
+```sql
+WITH failures AS (
+  SELECT substr(timestamp,1,13) AS hour,
+         strftime('%M',timestamp)*60000 + round(strftime('%f',timestamp)*1000) AS ms
+  FROM events JOIN tool_results USING(session_id,event_id)
+  WHERE timestamp >= ? AND timestamp < ? AND is_error = 1
+), bursts AS (
+  SELECT hour, count(*) OVER (
+    PARTITION BY hour ORDER BY ms RANGE BETWEEN CURRENT ROW AND 299999 FOLLOWING
+  ) AS n FROM failures WHERE ms IS NOT NULL
+)
+SELECT hour, count(*) AS errors, max(n) AS peak_5m
+FROM bursts GROUP BY hour HAVING count(*) >= 5 ORDER BY hour
+```
+
+Each error starts a window lasting up to five minutes, clipped at the UTC
+hour boundary. Errors at 12:04 and 12:06 count together; errors exactly five
+minutes apart do not. This avoids splitting bursts at fixed five-minute marks.
+The query assumes UTC ISO timestamps, skips unparseable times and omits hours
+with fewer than five error receipts. It counts receipts, not distinct incidents.
