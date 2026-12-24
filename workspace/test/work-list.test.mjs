@@ -47,6 +47,20 @@ test('bound discussion persists multiple turns, retries once, and only the decis
  assert.doesNotMatch(JSON.stringify(history),/private host context/);
  await assert.rejects(send('different','ask',first),/conflict/);
 });
+test('quoted confirmation uses the original user assent once, never the assistant paraphrase',async t=>{
+ const {workspace,stream,to}=await chat(t),answers=[];
+ await workspace.channel.start(async()=>{});
+ const q={id:'12345678-1111-2222-3333-444444444444',ref:'a'.repeat(64),title:'Defaults',text:'Darf ich testen, oder soll ich mich auf bestehende Agenten beschränken, ohne deren Defaults zu ändern?'};
+ workspace.orders={pendingDispatchQuestions:()=>[q],dispatchInteraction:async(_key,_id,_ref,text,mode)=>({title:q.title,question:q.text,kind:'clarification',proposal:'Darf ich testen?',instructions:'private',discuss:mode==='answer'}),answerDispatch:async(...args)=>{answers.push(args);return {state:'applied'}}};
+ const first='11111111-2222-4444-8888-111111111111';
+ await workspace.answerDispatch('operator',stream.id,q.id,q.ref,'Ja, machen.',{mode:'answer',messageId:first});
+ const text='Darf ich testen?';
+ await workspace.channel.send(to,text,{finalReply:true,finalReplyInputId:'plugin:workspaces:'+stream.id+':'+first});
+ const next={id:'11111111-2222-4444-8888-222222222222',text:'> '+text+'\n\nJA, MEINE ICH!'};
+ for(let n=0;n<2;n++)await workspace.submit('operator',stream.id,next);
+ assert.equal(answers.length,1);assert.deepEqual(answers[0].slice(1),[q.id,q.ref,'Ja, bitte: testen']);
+ assert.doesNotMatch(JSON.stringify(workspace.page('operator',stream.id).messages),/dialogReply/);
+});
 test('worker answers still bind with dispatcher dialogue enabled',async t=>{
  const {workspace,stream,to}=await chat(t),sent=[];
  await workspace.channel.start(async input=>sent.push(input));
