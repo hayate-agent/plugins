@@ -1,5 +1,5 @@
 {
-  "contentDigest": "959786f755b29b03e831b5328281060b3c5e90f9d74782e613bea19dfa0186c3",
+  "contentDigest": "438faab7c4fac1d8ea3231d0471119590ea6f85a98a3fa66d7377b8ac7fc118b",
   "coreSHA": "c98880ac5a5e9f429a62b349d4d8c656842ec2d3",
   "files": [
     {
@@ -2635,7 +2635,7 @@
     {
       "mode": "100644",
       "path": "workspace/service.mjs",
-      "sha256": "55ec72c6f8be50a07879d4e4afddefd8657420cc00a4f44d8ec781e905ad3fde"
+      "sha256": "ca66b3d57df2eb62e3045e0b3f60e53d679ed287c9790ddf099d006b2f2c3821"
     },
     {
       "mode": "100644",
@@ -2795,7 +2795,7 @@
     {
       "mode": "100644",
       "path": "workspace/test/work-list.test.mjs",
-      "sha256": "b378452a63c64081742abab4b1af3a7ebb220f450bd6cbdd78b6e5ea04b5a29d"
+      "sha256": "2ffc4162d3ca3574edba92f8093c933b119045bf8e52e64c026c98e41a10dd4b"
     },
     {
       "mode": "100644",
@@ -2805,5 +2805,5 @@
   ],
   "historyPolicy": "fresh snapshot; no private source ancestry or author metadata",
   "schema": 1,
-  "sourceSHA": "bee5e23e5955b50f59e482c6c27829b007d2fde3"
+  "sourceSHA": "095fd85bddd67dc590e876017d5fac68e08cc3e8"
 }

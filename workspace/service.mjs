@@ -1171,6 +1171,7 @@ export class Workspace {
       if(message.dialogId){delete message.turn;delete message.dialogId;delete message.dialogRef;delete message.dialogMode;delete message.dialogBody;delete message.dialogOriginal;delete message.dialogPlan;delete message.dialogReceipt;}
       delete message.voiceSubmission;
       delete message.voiceReply;
+      delete message.dialogReply;
       return message?.attachments?.length ? { ...message, images: message.attachments.map(item => ({ mimeType: attachmentType(item.name), bytes: item.size })) } : message;
     });
     return { ...stream, ...(this.#commands.has(streamId) ? { commands:this.#commands.get(streamId) } : {}), ...(this.lifecycle ? { lifecycle: this.lifecycle() } : {}), ...this.#external(stream), unread: stream.completed > (stream.read ?? 0), activity: stream.legacy ? this.#external(stream).activity ?? null : this.#live.get(streamId) ?? this.#mcpActivity(stream) };
@@ -1596,6 +1597,25 @@ export class Workspace {
           const prefix=[quote,q.id+': ',q.id.slice(0,8)+': '].find(p=>text.startsWith(p));
           return prefix?[{q,body:text.slice(prefix.length).trim()}]:[];
         });
+        // A quoted final reply can refer back to the operator's own earlier
+        // assent. Never submit assistant prose or infer authority from a quote.
+        const replies=stream.messages.filter(m=>m.role==='assistant' && m.dialogReply &&
+          (m===stream.messages.at(-1) || text.startsWith(m.text.split('\n').map(l=>l?'> '+l:'>').join('\n')+'\n\n')));
+        if(!candidates.length && replies.length===1){
+          const reply=replies[0],source=stream.messages.find(m=>m.id===reply.dialogReply);
+          const quote=reply.text.split('\n').map(l=>l?'> '+l:'>').join('\n')+'\n\n';
+          const follow=text.startsWith(quote)?text.slice(quote.length).trim():text;
+          const q=questions.find(q=>q.id===source?.dialogId && q.ref===source.dialogRef);
+          const proposal=source?.dialogPlan?.proposal;
+          if(q && typeof proposal==='string' && reply.text.trim()===proposal && source.dialogPlan.question===q.text &&
+             source.accepted && source.dialogReceipt?.state==='discussion' && source.dialogMode!=='ask' &&
+             /^(?:ja,?\s+(?:bitte\s+)?(?:machen|mach das|mach es)|yes,?\s+(?:do it|go ahead))[.!]*$/i.test(source.dialogBody) &&
+             /^(?:ja(?:,? (?:meine ich|genau|so machen|machen))?|yes(?:,? exactly)?)[.!]*$/i.test(follow) &&
+             stream.messages.at(-1)===reply && !stream.messages.some(m=>m.role==='assistant' && m!==reply && m.text===reply.text)){
+            return this.answerDispatch(principal,streamId,q.id,q.ref,'Ja, bitte: '+proposal.slice(0,-1).replace(/^Darf ich /i,''),{mode:'auto',messageId:message.id,original:text})
+              .then(r=>({accepted:true,id:message.id,deliveryStatus:'accepted',...r}));
+          }
+        }
         if(candidates.length===1 && candidates[0].body){
           // An identical quoted worker question is not a unique dispatcher binding.
           if(stream.messages.some(m=>m.role==='assistant' && m.jobQuestion && text.startsWith(m.text.split('\n').map(l=>l?'> '+l:'>').join('\n')+'\n\n')))
@@ -1826,9 +1846,13 @@ export class Workspace {
         const submission = typeof meta.finalReplyInputId === 'string' && meta.finalReplyInputId.startsWith(prefix) ? meta.finalReplyInputId.slice(prefix.length) : undefined;
         if (id(submission) && meta.finalReply === true && replacesPreview && !meta.outcome && !meta.statusKey &&
             stream.messages.some(row => row.id === submission && row.role === 'user' && row.voiceSubmission)) entry.voiceReply = submission;
+        if (id(submission) && meta.finalReply === true && replacesPreview && !meta.outcome && !meta.statusKey) {
+          const source=stream.messages.find(row=>row.id===submission && row.role==='user' && row.dialogId);
+          if(source?.dialogPlan?.proposal && text.trim()===source.dialogPlan.proposal)entry.dialogReply=submission;
+        }
         stream.messages.push(entry);
         stream.updatedAt = Date.now();
-        const { voiceReply, ...publicEntry } = entry;
+        const { voiceReply, dialogReply, ...publicEntry } = entry;
         appended = publicEntry;
       });
       if (appended) this.#emitMessage(to.target, appended, meta.presentation === 'progress' || !!meta.approvalId || meta.notice === true);
