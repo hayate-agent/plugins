@@ -24,7 +24,7 @@ test('defaults keep the existing look: green theme, system mode, empty titles, n
 test('a change is stored on the server, survives a restart and is the same for every client', async t => {
   const { home, channel } = await start(t);
   const saved = await (await post(channel, { theme: 'blue', mode: 'dark', pageTitle: 'Work', headerTitle: 'karsten', hide: ['akira', 'chat:akira:7'] })).json();
-  assert.deepEqual({ ...saved, revision: undefined }, { theme: 'blue', mode: 'dark', pageTitle: 'Work', headerTitle: 'karsten', hidden: ['akira', 'chat:akira:7'], pinned: [], sort: {}, order: {}, dormant: { hours: 24, agents: {} }, revision: undefined });
+  assert.deepEqual({ ...saved, revision: undefined }, { theme: 'blue', mode: 'dark', pageTitle: 'Work', headerTitle: 'karsten', hidden: ['akira', 'chat:akira:7'], pinned: [], sort: {}, order: {}, dormant: { hours: 24, agents: {} }, sessionDefaults: { model: null, thinking: null, agents: {} }, revision: undefined });
   assert.equal(saved.revision, 1);
   const second = await (await fetch(channel.url + '/api/preferences')).json(); assert.deepEqual(second, saved);
   await channel.stop();
@@ -186,4 +186,39 @@ test('chat order survives a restart; a damaged entry in the file costs only itse
   const value = await (await fetch(again.url + '/api/preferences')).json();
   assert.equal(value.theme, 'blue');
   assert.deepEqual(value.sort, { akira: 'newest' }); assert.deepEqual(value.order, { akira: ['chat:akira:1'] }); assert.deepEqual(value.dormant, { hours: 24, agents: { akira: 6 } });
+});
+
+test('new-chat defaults: central and per agent, each field on its own, null resets, stored across a restart', async t => {
+  const { home, channel } = await start(t);
+  assert.deepEqual(defaults.sessionDefaults, { model: null, thinking: null, agents: {} });
+  let value = await (await post(channel, { sessionDefaults: { agent: null, model: 'anthropic/claude-opus', thinking: 'high' } })).json();
+  assert.deepEqual(value.sessionDefaults, { model: 'anthropic/claude-opus', thinking: 'high', agents: {} });
+  value = await (await post(channel, { sessionDefaults: { agent: 'akira', thinking: 'low' } })).json();
+  assert.deepEqual(value.sessionDefaults.agents, { akira: { thinking: 'low' } }, 'only the given field is overridden; the model is inherited');
+  value = await (await post(channel, { sessionDefaults: { agent: 'akira', model: 'homelab/muse' } })).json();
+  assert.deepEqual(value.sessionDefaults.agents, { akira: { thinking: 'low', model: 'homelab/muse' } });
+  value = await (await post(channel, { sessionDefaults: { agent: 'akira', thinking: null } })).json();
+  assert.deepEqual(value.sessionDefaults.agents, { akira: { model: 'homelab/muse' } }, 'null = inherit the central value again');
+  value = await (await post(channel, { sessionDefaults: { agent: null, thinking: null } })).json();
+  assert.deepEqual(value.sessionDefaults, { model: 'anthropic/claude-opus', thinking: null, agents: { akira: { model: 'homelab/muse' } } });
+  await channel.stop();
+  const file = path.join(home, 'webui', 'preferences.json'), stored = JSON.parse(await readFile(file, 'utf8'));
+  stored.sessionDefaults.agents.bad = { thinking: 'ultra', model: 'has space' }; stored.sessionDefaults.agents.__proto__ = { model: 'x/y' };
+  await writeFile(file, JSON.stringify(stored));
+  const again = new WebUIChannel({ home, port: 0 }); await again.start(async () => {}); t.after(() => again.stop());
+  assert.deepEqual((await (await fetch(again.url + '/api/preferences')).json()).sessionDefaults, { model: 'anthropic/claude-opus', thinking: null, agents: { akira: { model: 'homelab/muse' } } });
+  value = await (await post(again, { sessionDefaults: { agent: 'akira', model: null } })).json();
+  assert.deepEqual(value.sessionDefaults.agents, {}, 'an agent without own values is forgotten');
+});
+
+test('new-chat defaults: refused shapes change nothing', async t => {
+  const { channel } = await start(t);
+  for (const body of [{ sessionDefaults: {} }, { sessionDefaults: { agent: null } }, { sessionDefaults: { agent: null, thinking: 'ultra' } }, { sessionDefaults: { agent: null, model: 'a b' } },
+    { sessionDefaults: { agent: null, model: 5 } }, { sessionDefaults: { agent: '__proto__', model: 'x/y' } }, { sessionDefaults: { agent: 'a:b', model: 'x/y' } },
+    { sessionDefaults: { agent: null, model: 'x/y', extra: 1 } }, { sessionDefaults: { agent: null, model: 'x'.repeat(301) } }, { sessionDefaults: 'x' }]) {
+    assert.equal((await post(channel, body)).status, 400, JSON.stringify(body));
+  }
+  assert.deepEqual((await (await fetch(channel.url + '/api/preferences')).json()).sessionDefaults, defaults.sessionDefaults);
+  assert.equal(applyPatch(defaults, { sessionDefaults: { agent: 'akira', model: 'x/y' } }).sessionDefaults.agents.akira.model, 'x/y');
+  assert.deepEqual(defaults.sessionDefaults.agents, {}, 'applyPatch never mutates its input');
 });

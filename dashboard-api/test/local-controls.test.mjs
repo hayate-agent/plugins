@@ -63,7 +63,14 @@ test('own dashboard: models of a chat and the choice for this chat only from the
   const f = await fixture(t);
   const listed = await (await f.get(`/streams/${f.stream.id}/models`)).json();
   assert.deepEqual(listed.models.map(m => m.ref), ['p/fast', 'p/slow']); assert.deepEqual(listed.models[0].reasoning, ['low', 'high']);
-  const chosen = await f.post(`/streams/${f.stream.id}/model`, { model: 'p/fast', thinking: 'high' });
+  // An unused chat keeps the choice as its OWN settings: no operator command, so other chats keep the agent-wide selection.
+  const fresh = await f.post(`/streams/${f.stream.id}/model`, { model: 'p/fast', thinking: 'high' });
+  assert.equal(fresh.status, 200); assert.deepEqual((await fresh.json()).current, { model: 'p/fast', thinking: 'high' });
+  assert.equal(f.delivered.length, 0, 'a new chat needs no operator command');
+  // A chat in use is switched with the same operator command as typed in the chat.
+  const used = await f.workspace.createStream('operator', { title: 'Used' });
+  await f.workspace.store.change(data => { data.streams.find(item => item.id === used.id).messages.push({ id: 'earlier', role: 'user', text: 'earlier', at: Date.now() }); });
+  const chosen = await f.post(`/streams/${used.id}/model`, { model: 'p/fast', thinking: 'high' });
   assert.equal(chosen.status, 200);
   assert.ok(f.delivered.some(m => /^\/model/.test(m.text)), 'delivered as the operator command');
   const before = f.delivered.length;

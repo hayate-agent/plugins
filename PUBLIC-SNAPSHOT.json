@@ -1,5 +1,5 @@
 {
-  "contentDigest": "d890dd09b66b4882359b9370b0ea1719223ea30cfff8c36e507ae46c99d0a9b8",
+  "contentDigest": "959786f755b29b03e831b5328281060b3c5e90f9d74782e613bea19dfa0186c3",
   "coreSHA": "c04d534df3a3124b6747dbe56c27d1b7d8fbc1c5",
   "files": [
     {
@@ -785,7 +785,7 @@
     {
       "mode": "100644",
       "path": "dashboard-api/preferences.mjs",
-      "sha256": "bfee189ddd39c468f16f4deedcdaee475257ef3a9915778b74fba3ad1fdedb71"
+      "sha256": "5f09de98923ef5df3c650c31928449c60d70d13caf468f3f3f3fa651cc14be09"
     },
     {
       "mode": "100644",
@@ -905,7 +905,7 @@
     {
       "mode": "100644",
       "path": "dashboard-api/test/local-controls.test.mjs",
-      "sha256": "a849793e5bc1ce11ba10d40f4715825d4e4b1fb8818d7451da889fd7c0349010"
+      "sha256": "e802d6e034ff9e898f38de1ea10c77d1c3e2449c22ff1ee4275d508045bd2317"
     },
     {
       "mode": "100644",
@@ -940,7 +940,7 @@
     {
       "mode": "100644",
       "path": "dashboard-api/test/preferences.test.mjs",
-      "sha256": "3b8fa9bf3aa85473294d68fbeb58c47bd224ea567d6fa310bb51b36b91dc5c2e"
+      "sha256": "a1aa6d2775bf90aaf098f44fa4b8a54a490f124d7e704137fd6f1650edccbd3b"
     },
     {
       "mode": "100644",
@@ -2635,7 +2635,7 @@
     {
       "mode": "100644",
       "path": "workspace/service.mjs",
-      "sha256": "6f7acde2053c012d13c6bf05c19144e4526835429b2ca934ae91c7d460e159ab"
+      "sha256": "55ec72c6f8be50a07879d4e4afddefd8657420cc00a4f44d8ec781e905ad3fde"
     },
     {
       "mode": "100644",
@@ -2780,7 +2780,7 @@
     {
       "mode": "100644",
       "path": "workspace/test/session-model.test.mjs",
-      "sha256": "325e4f293753b1752f761cf566db34e461ecaeb8b7221c0c6487204b71d635ae"
+      "sha256": "326b852513b5e00b846385169cc503115cde4f6035e3dd3f419a66bd30f94746"
     },
     {
       "mode": "100644",
@@ -2805,5 +2805,5 @@
   ],
   "historyPolicy": "fresh snapshot; no private source ancestry or author metadata",
   "schema": 1,
-  "sourceSHA": "af18a8395391696c1ad00819dd8c2de9413b98bc"
+  "sourceSHA": "bee5e23e5955b50f59e482c6c27829b007d2fde3"
 }
