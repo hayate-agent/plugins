@@ -527,7 +527,7 @@ export class Workspace {
       const key='plugin:workspaces:'+streamId;
       const messages=this.#stream(this.store.read(),principal,streamId).messages;
       const prior=messages.find(m=>m.id===messageId);
-      if(mode==='confirm' && !messages.some(m=>m.id===interaction?.previous && m.dialogRef===ref && m.dialogId===id && m.dialogBody===text.trim() && m.dialogMode==='answer' && m.dialogReceipt?.state==='discussion' && m.dialogReceipt.kind==='uncertain'))throw Error('Missing matching unresolved reply');
+      if(mode==='confirm' && !messages.some(m=>m.id===interaction?.previous && m.dialogRef===ref && m.dialogId===id && m.dialogBody===text.trim() && ['answer','auto'].includes(m.dialogMode) && m.dialogReceipt?.state==='discussion' && m.dialogReceipt.kind==='uncertain'))throw Error('Missing matching unresolved reply');
       if(prior && (prior.dialogRef!==ref||prior.dialogMode!==mode||prior.dialogId!==id||prior.dialogBody!==text.trim()))throw Error('Interaction identity conflict');
       if(prior?.dialogReceipt)return prior.dialogReceipt;
       // A prior explicit answer may already be committed in Core after a lost
@@ -535,7 +535,8 @@ export class Workspace {
       const plan=prior?.dialogPlan ?? await this.orders.dispatchInteraction(key,id,ref,text.trim(),mode);
       const latest=this.#stream(this.store.read(),principal,streamId);
       if(latest.archived||latest.deleted||this.#stopping)throw Error('Conversation closed');
-      const display='↳ '+id.slice(0,8)+' · '+plan.title+'\n> '+plan.question.replaceAll('\n','\n> ')+'\n\n'+text.trim();
+      const confirmation=mode==='confirm' && typeof interaction?.confirmation==='string' && /^(?:ja,? genau|genau so|ja,? so machen|yes,? exactly|yes,? do that)[.!]?$/i.test(interaction.confirmation)?interaction.confirmation:'';
+      const display='↳ '+id.slice(0,8)+' · '+plan.title+'\n> '+plan.question.replaceAll('\n','\n> ')+'\n\n'+(confirmation||text.trim());
       if(plan.discuss){
         if(prior && !prior.accepted)await this.orders.dispatchInteraction(key,id,ref,text.trim(),'ask');
         await this.#submit(principal,streamId,{id:messageId,text:display,mode:'idle'}, {dialog:{id,ref,mode,body:text.trim(),plan,original}});
