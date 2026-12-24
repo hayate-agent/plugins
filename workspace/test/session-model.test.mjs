@@ -31,6 +31,8 @@ async function chat(t, hostModels = { list: async () => MODELS }) {
   return { workspace, stream, delivered };
 }
 const ask = (workspace, streamId, input) => workspaceRequest(workspace, { shareStandalone: true }, 'operator', 'messages', { streamId, ...input });
+// A chat that already ran a turn (the established `/model` + `/reasoning` path applies to it).
+const used = (workspace, streamId) => workspace.store.change(data => { data.streams.find(item => item.id === streamId).messages.push({ id: 'earlier', role: 'user', text: 'earlier', at: Date.now() }); });
 
 test('slash catalog is read-only, scoped, and excluded for literal peer chats', async t => {
   const { workspace, stream, delivered } = await chat(t);
@@ -75,6 +77,11 @@ test('new chat model defaults are live, bounded, and do not require a stream', a
   assert.ok(projectFeatures.includes('new-chat-model-v1'));
   assert.deepEqual((await workspaceRequest(workspace, projectConfig, 'operator', 'streams', { action: 'new-chat-models', projectId: project.id })).current, { model: null, thinking: null });
   await assert.rejects(() => workspaceRequest(workspace, projectConfig, 'operator', 'streams', { action: 'new-chat-models', projectId: 'unshared' }));
+  assert.equal((await workspaceRequest(workspace, projectConfig, 'operator', 'streams', { action: 'new-chat-models', projectId: project.id })).project, undefined, 'a project without own model settings reports none');
+  // A project's own model settings run with every turn of its chats: reported so the dashboard explains which default they override.
+  const pinned = await workspace.createProject('operator', { title: 'Pinned', cwd: workspace.cwd, settings: { model: 'local/qwen', thinking: 'medium', color: '#123456' } });
+  const pinnedConfig = { projects: { shared: pinned.id }, shareStandalone: false };
+  assert.deepEqual((await workspaceRequest(workspace, pinnedConfig, 'operator', 'streams', { action: 'new-chat-models', projectId: pinned.id })).project, { model: 'local/qwen', thinking: 'medium' });
 });
 
 test('new chat defaults use only the authorized effective creation directory', async t => {
@@ -101,14 +108,14 @@ test('the agent lists its models with the reasoning levels of each, and what the
 });
 
 test('choosing sends the same operator commands as the chat, validates against the list, and is remembered per chat', async t => {
-  const { workspace, stream, delivered } = await chat(t);
+  const { workspace, stream, delivered } = await chat(t); await used(workspace, stream.id);
   assert.deepEqual(await ask(workspace, stream.id, { action: 'model', model: 'anthropic/claude-sonnet', thinking: 'high' }), { accepted: true });
   assert.deepEqual(delivered.map(item => [item.text, item.sender, item.target]), [['/model anthropic/claude-sonnet', 'operator', stream.id], ['/reasoning high', 'operator', stream.id]]);
   assert.deepEqual((await ask(workspace, stream.id, { action: 'models' })).current, { model: 'anthropic/claude-sonnet', thinking: 'high' });
   delivered.length = 0;
   assert.deepEqual(await ask(workspace, stream.id, { action: 'model', thinking: 'low' }), { accepted: true }, 'reasoning alone is checked against the chosen model');
   assert.deepEqual(delivered.map(item => item.text), ['/reasoning low']);
-  const other = await workspace.createStream('operator', { title: 'Other' });
+  const other = await workspace.createStream('operator', { title: 'Other' }); await used(workspace, other.id);
   assert.deepEqual((await ask(workspace, other.id, { action: 'models' })).current, { model: null, thinking: null }, 'another chat keeps its own');
 });
 
@@ -150,7 +157,7 @@ test('the feature is announced only with a Core view, models is a read and model
 
 test('a choice the host reports as the operator selection is confirmed in the answer; otherwise it stays accepted-only', async t => {
   let selection = {};
-  const { workspace, stream } = await chat(t, { list: async () => MODELS, selection: () => selection });
+  const { workspace, stream } = await chat(t, { list: async () => MODELS, selection: () => selection }); await used(workspace, stream.id);
   const choice = { action: 'model', model: 'anthropic/claude-sonnet', thinking: 'high' };
   assert.deepEqual(await ask(workspace, stream.id, choice), { accepted: true }, 'nothing applied by the host: nothing is claimed');
   selection = { model: 'anthropic/claude-sonnet', thinking: 'low' };
@@ -158,4 +165,23 @@ test('a choice the host reports as the operator selection is confirmed in the an
   selection = { model: 'anthropic/claude-sonnet', thinking: 'high' };
   assert.deepEqual(await ask(workspace, stream.id, choice), { accepted: true, current: { model: 'anthropic/claude-sonnet', thinking: 'high' } });
   assert.deepEqual(await ask(workspace, stream.id, { action: 'model', thinking: 'high' }), { accepted: true, current: { model: 'anthropic/claude-sonnet', thinking: 'high' } });
+});
+
+test('a new chat keeps its first choice as its OWN settings: per turn, no operator command, the agent-wide selection untouched', async t => {
+  const selection = { model: 'local/qwen', thinking: 'max' };
+  const { workspace, stream, delivered } = await chat(t, { list: async () => MODELS, selection: () => selection });
+  const other = await workspace.createStream('operator', { title: 'Other' });
+  assert.deepEqual(await ask(workspace, stream.id, { action: 'model', model: 'anthropic/claude-sonnet', thinking: 'high' }),
+    { accepted: true, current: { model: 'anthropic/claude-sonnet', thinking: 'high' } });
+  assert.equal(delivered.length, 0, 'no /model or /reasoning: those change the agent-wide selection');
+  assert.deepEqual(selection, { model: 'local/qwen', thinking: 'max' });
+  assert.deepEqual((await ask(workspace, stream.id, { action: 'models' })).current, { model: 'anthropic/claude-sonnet', thinking: 'high' }, 'read back from the chat');
+  assert.deepEqual((await ask(workspace, other.id, { action: 'models' })).current, { model: 'local/qwen', thinking: 'max' }, 'another chat is unchanged');
+  assert.deepEqual(await ask(workspace, stream.id, { action: 'model', thinking: 'max' }), { refused: 'unsupported-reasoning' }, 'checked against the chat model');
+  assert.deepEqual(await ask(workspace, stream.id, { action: 'model', thinking: 'low' }), { accepted: true, current: { model: 'anthropic/claude-sonnet', thinking: 'low' } });
+  await workspaceRequest(workspace, { shareStandalone: true }, 'operator', 'messages', { action: 'send', streamId: stream.id, id: crypto.randomUUID(), text: 'hello' }).catch(() => {});
+  const turn = delivered.find(item => item.text === 'hello');
+  assert.ok(turn, 'the turn was delivered'); assert.deepEqual([turn.turn.model, turn.turn.thinking], ['anthropic/claude-sonnet', 'low'], 'the turn runs the chat settings');
+  assert.deepEqual(await ask(workspace, stream.id, { action: 'model', model: 'openai/gpt-x', thinking: 'off' }), { accepted: true, current: { model: 'openai/gpt-x', thinking: 'off' } }, 'a chat with own settings keeps using them');
+  assert.equal(delivered.filter(item => item.text.startsWith('/')).length, 0);
 });

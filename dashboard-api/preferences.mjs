@@ -14,7 +14,11 @@ const PIN = /^chat:[^\s:]{1,200}:\S{1,200}$/;
 // activity a chat rests in the "dormant" area (a central default plus an override per agent; 0 = never).
 export const SORTS = Object.freeze(['activity', 'activity-oldest', 'newest', 'oldest', 'custom']);
 const MAX_AGENTS = 200, MAX_ORDER = 2000, MAX_DORMANT_HOURS = 24 * 365, AGENT = /^[^\s:]{1,200}$/;
-export const defaults = Object.freeze({ theme: 'green', mode: 'system', pageTitle: '', headerTitle: '', hidden: [], pinned: [], sort: {}, order: {}, dormant: { hours: 24, agents: {} }, revision: 0 });
+// Defaults for NEW chats: a model reference and a reasoning level, centrally and per agent (each field on its own; absent = inherit).
+// The agent applies them through its own model choice; existing chats never change. The level names are the neutral ones.
+export const LEVELS = Object.freeze(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+const MODEL = /^[^\s\u0000-\u001f\u007f]{1,300}$/;
+export const defaults = Object.freeze({ theme: 'green', mode: 'system', pageTitle: '', headerTitle: '', hidden: [], pinned: [], sort: {}, order: {}, dormant: { hours: 24, agents: {} }, sessionDefaults: { model: null, thinking: null, agents: {} }, revision: 0 });
 const bad = message => Object.assign(new Error(message), { status: 400 });
 
 function text(value, name) {
@@ -40,6 +44,14 @@ function hours(value, name) {
   if (!Number.isSafeInteger(value) || value < 0 || value > MAX_DORMANT_HOURS) throw bad(`${name} must be a whole number of hours between 0 and ${MAX_DORMANT_HOURS}`);
   return value;
 }
+function model(value, name) {
+  if (value !== null && (typeof value !== 'string' || !MODEL.test(value))) throw bad(`${name} must be a model reference or null`);
+  return value;
+}
+function level(value, name) {
+  if (value !== null && !LEVELS.includes(value)) throw bad(`${name} must be one of ${LEVELS.join(', ')} or null`);
+  return value;
+}
 function plain(value, name, allowed) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !allowed.includes(key))) throw bad(`${name} must be {${allowed.join(', ')}}`);
   return value;
@@ -49,9 +61,10 @@ function plain(value, name, allowed) {
  *  browsers hiding different things never overwrite each other. */
 export function applyPatch(current, patch) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw bad('Preferences patch must be an object');
-  const allowed = new Set(['theme', 'mode', 'pageTitle', 'headerTitle', 'hide', 'show', 'pin', 'unpin', 'move', 'sort', 'order', 'dormant']);
+  const allowed = new Set(['theme', 'mode', 'pageTitle', 'headerTitle', 'hide', 'show', 'pin', 'unpin', 'move', 'sort', 'order', 'dormant', 'sessionDefaults']);
   for (const key of Object.keys(patch)) if (!allowed.has(key)) throw bad(`Unknown preference: ${key}`);
-  const next = { ...current, hidden: [...current.hidden], pinned: [...(current.pinned ?? [])], sort: { ...(current.sort ?? {}) }, order: { ...(current.order ?? {}) }, dormant: { hours: current.dormant?.hours ?? defaults.dormant.hours, agents: { ...(current.dormant?.agents ?? {}) } } };
+  const next = { ...current, hidden: [...current.hidden], pinned: [...(current.pinned ?? [])], sort: { ...(current.sort ?? {}) }, order: { ...(current.order ?? {}) }, dormant: { hours: current.dormant?.hours ?? defaults.dormant.hours, agents: { ...(current.dormant?.agents ?? {}) } },
+    sessionDefaults: { model: current.sessionDefaults?.model ?? null, thinking: current.sessionDefaults?.thinking ?? null, agents: Object.fromEntries(Object.entries(current.sessionDefaults?.agents ?? {}).map(([id, value]) => [id, { ...value }])) } };
   if (patch.theme !== undefined) { if (!THEMES.includes(patch.theme)) throw bad('Unknown theme'); next.theme = patch.theme; }
   if (patch.mode !== undefined) { if (!MODES.includes(patch.mode)) throw bad('Unknown mode'); next.mode = patch.mode; }
   if (patch.pageTitle !== undefined) next.pageTitle = text(patch.pageTitle, 'pageTitle');
@@ -101,6 +114,20 @@ export function applyPatch(current, patch) {
       if (Object.keys(next.dormant.agents).length > MAX_AGENTS) throw bad(`At most ${MAX_AGENTS} agents`);
     }
   }
+  // New-chat defaults: `agent: null` changes the central default, an agent id that agent's own default. Only the given fields change;
+  // `null` resets a field (central: no default, the agent's own; per agent: inherit the central default).
+  if (patch.sessionDefaults !== undefined) {
+    const change = plain(patch.sessionDefaults, 'sessionDefaults', ['agent', 'model', 'thinking']);
+    if (change.model === undefined && change.thinking === undefined) throw bad('sessionDefaults needs model or thinking');
+    const wanted = { ...(change.model !== undefined ? { model: model(change.model, 'sessionDefaults.model') } : {}), ...(change.thinking !== undefined ? { thinking: level(change.thinking, 'sessionDefaults.thinking') } : {}) };
+    if (change.agent === null) Object.assign(next.sessionDefaults, wanted);
+    else {
+      const id = agent(change.agent, 'sessionDefaults.agent'), own = { ...(next.sessionDefaults.agents[id] ?? {}) };
+      for (const [key, value] of Object.entries(wanted)) { if (value === null) delete own[key]; else own[key] = value; }
+      if (Object.keys(own).length) next.sessionDefaults.agents[id] = own; else delete next.sessionDefaults.agents[id];
+      if (Object.keys(next.sessionDefaults.agents).length > MAX_AGENTS) throw bad(`At most ${MAX_AGENTS} agents`);
+    }
+  }
   return next;
 }
 
@@ -119,6 +146,8 @@ export class Preferences {
       for (const [id, keys] of own(stored.order)) take({ order: { agent: id, keys } });
       take({ dormant: { agent: null, hours: stored.dormant?.hours } });
       for (const [id, value] of own(stored.dormant?.agents)) take({ dormant: { agent: id, hours: value } });
+      for (const key of ['model', 'thinking']) if (stored.sessionDefaults?.[key] != null) take({ sessionDefaults: { agent: null, [key]: stored.sessionDefaults[key] } });
+      for (const [id, value] of own(stored.sessionDefaults?.agents)) for (const key of ['model', 'thinking']) if (value?.[key] != null) take({ sessionDefaults: { agent: id, [key]: value[key] } });
       this.#data = { ...data, revision: Number.isSafeInteger(stored.revision) && stored.revision >= 0 ? stored.revision : 0 };
     } catch { /* Missing, damaged or hostile file: start from the defaults; the next change rewrites it. */ }
     return this.value;

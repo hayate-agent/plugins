@@ -573,8 +573,9 @@ export class Workspace {
     const stream = this.#stream(this.store.read(), principal, streamId);
     if (stream.legacy) throw Error('Model choice is not available for this conversation');
     const list = await this.#modelList();
-    const usage = stream.usage ?? {}, choice = stream.choice ?? {}, preferred = this.hostModels?.selection?.() ?? {};
-    return { models: list, current: { model: preferred.model ?? choice.model ?? usage.model ?? null, thinking: preferred.thinking ?? choice.thinking ?? usage.thinkingLevel ?? null } };
+    const usage = stream.usage ?? {}, choice = stream.choice ?? {}, preferred = this.hostModels?.selection?.() ?? {}, own = stream.settings ?? {};
+    // A chat's own settings run with every turn of it (see submit), so they are what it uses, before any agent-wide selection.
+    return { models: list, current: { model: own.model ?? preferred.model ?? choice.model ?? usage.model ?? null, thinking: own.thinking ?? preferred.thinking ?? choice.thinking ?? usage.thinkingLevel ?? null } };
   }
   /** Read live defaults for a new standalone chat without creating a stream. */
   async slashCommands(principal, { projectId = null, streamId } = {}, { peer = false } = {}) {
@@ -594,10 +595,14 @@ export class Workspace {
     const cwd = wanted ? await this.files.resolve(wanted) : await realpath(this.cwd);
     const models = await this.#modelList();
     const defaults = await this.hostModels.defaults(cwd);
+    // The destination project's own model settings run with every turn of its chats (see submit): reported so the dashboard
+    // can say which operator default they override instead of claiming one that will not run.
+    const own = project?.settings ?? {};
+    const projectSettings = Object.fromEntries(['model', 'thinking'].filter(key => typeof own[key] === 'string').map(key => [key, own[key]]));
     return { models, current: {
       model: typeof defaults?.model === 'string' && MODEL_REF.test(defaults.model) ? defaults.model : null,
       thinking: LEVELS.includes(defaults?.thinking) ? defaults.thinking : null,
-    } };
+    }, ...(Object.keys(projectSettings).length ? { project: projectSettings } : {}) };
   }
   async #modelList() {
     let list; try { list = await this.hostModels?.list() ?? []; } catch { list = []; }
@@ -613,10 +618,24 @@ export class Workspace {
     if (stream.legacy || stream.deleted || stream.archived) throw Error('Model choice is not available for this conversation');
     if (model === undefined && thinking === undefined) return { refused: 'nothing-chosen' };
     const list = await this.#modelList();
-    const ref = model ?? stream.choice?.model ?? stream.usage?.model;
+    const ref = model ?? stream.settings?.model ?? stream.choice?.model ?? stream.usage?.model;
     const entry = typeof ref === 'string' ? list.find(item => item.ref === ref) : undefined;
     if (model !== undefined && !entry) return { refused: 'unknown-model' };
     if (thinking !== undefined && (!LEVELS.includes(thinking) || entry && !entry.reasoning.includes(thinking))) return { refused: 'unsupported-reasoning' };
+    // A chat that has not run a turn yet (the new-chat choice, e.g. the operator's session defaults), or one that already carries its
+    // own model settings, keeps the choice as ITS settings: they apply per turn and restore afterwards, so the agent-wide selection and
+    // every other chat stay as they are. Other chats keep the established operator commands below.
+    if (!stream.messages.length || stream.settings?.model !== undefined || stream.settings?.thinking !== undefined) {
+      let own;
+      await this.store.change(data => {
+        const item = this.#stream(data, principal, streamId);
+        own = settings({ ...item.settings, ...(model !== undefined ? { model } : {}), ...(thinking !== undefined ? { thinking } : {}) });
+        item.settings = own; item.updatedAt = Date.now();
+      });
+      this.#activityChanged();
+      const preferred = this.hostModels?.selection?.() ?? {};
+      return { accepted: true, current: { model: own.model ?? preferred.model ?? null, thinking: own.thinking ?? preferred.thinking ?? null } };
+    }
     const send = text => this.#deliver({ session: streamId, target: streamId, sender: principal, id: `${streamId}:model:${randomUUID()}`, text });
     if (model !== undefined) await send(`/model ${model}`);
     if (thinking !== undefined) await send(`/reasoning ${thinking}`);
