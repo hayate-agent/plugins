@@ -61,6 +61,20 @@ test('quoted confirmation uses the original user assent once, never the assistan
  assert.equal(answers.length,1);assert.deepEqual(answers[0].slice(1),[q.id,q.ref,'Ja, bitte: testen']);
  assert.doesNotMatch(JSON.stringify(workspace.page('operator',stream.id).messages),/dialogReply/);
 });
+test('reconcile only the last accepted operator objection for the current reference once',async t=>{
+ const {workspace,stream,to}=await chat(t),sent=[];
+ const q={id:'12345678-1111-2222-3333-444444444444',ref:'a'.repeat(64),text:'Extra heading?'};
+ const body='I did not ask for this!';
+ workspace.orders={pendingDispatchQuestions:()=>[q],dispatchInteraction:async()=>({title:'Scope',question:q.text,discuss:true,kind:'clarification',instructions:'private'}),
+  answerDispatch:async(...args)=>{sent.push(args);return {state:'applied'}}};
+ const send=async(text,id)=>{await workspace.answerDispatch('operator',stream.id,q.id,q.ref,text,{mode:'auto',messageId:id});await workspace.channel.send(to,'Noted')};
+ await send(body,'11111111-2222-4444-8888-111111111111');
+ const run=()=>workspace.reconcileScopeObjections(text=>text===body);
+ q.ref='b'.repeat(64);await run();assert.equal(sent.length,0);
+ q.ref='a'.repeat(64);await send('Why?','11111111-2222-4444-8888-222222222222');await run();assert.equal(sent.length,0);
+ await send(body,'11111111-2222-4444-8888-333333333333');await run();await run();
+ assert.deepEqual(sent,[['plugin:workspaces:'+stream.id,q.id,q.ref,body]]);
+});
 test('worker answers still bind with dispatcher dialogue enabled',async t=>{
  const {workspace,stream,to}=await chat(t),sent=[];
  await workspace.channel.start(async input=>sent.push(input));

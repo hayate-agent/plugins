@@ -512,6 +512,37 @@ export class Workspace {
   }
   /** Start, stop or finish ONE order of this chat (`order-control-v1`): the same operator command the chat offers (`/orders start|stop <id>`),
    * delivered under the operator sender like /stop. Only an order the Core lists for THIS chat with that action applies; a peer never. */
+  // Core src/cli.ts (harness/core e6b06ad8) calls this service method with
+  // its predicate AFTER dispatcher recovery. Activation in workspace/index.mjs
+  // is too early: the pendingQuestions projection is then deliberately empty.
+  // Startup migration for already authenticated, question-bound objections.
+  // No assistant interpretation or pending steering text becomes an answer.
+  async reconcileScopeObjections(accept) {
+    if(!this.orders?.pendingDispatchQuestions || !this.orders.answerDispatch)return;
+    for(const stream of this.store.read().streams){
+      if(this.#stopping)return;
+      if(stream.owner!=='operator'||stream.legacy||stream.origin||stream.archived||stream.deleted||
+         !stream.messages.some(m=>m.dialogReceipt?.state==='discussion'))continue;
+      const streamId=stream.id,key='plugin:workspaces:'+streamId;
+      await this.#serializeStream(streamId,async()=>{
+        const data=this.store.read(),s=this.#stream(data,'operator',streamId);
+        const project=data.projects?.find(p=>p.id===s.projectId);
+        if(this.#stopping||s.legacy||s.origin||s.archived||s.deleted||project?.archived||project?.deleted||this.#live.has(streamId))return;
+        for(const q of this.orders.pendingDispatchQuestions(key)){
+          const m=s.messages.findLast(row=>row.dialogId===q.id && row.dialogRef===q.ref);
+          if(!m || m.role!=='user'||m.accepted!==true||m.dialogMode!=='auto'||m.dialogReceipt?.state!=='discussion'||
+             m.dialogPlan?.question!==q.text||typeof m.dialogBody!=='string'||!accept(m.dialogBody,key,q.id))continue;
+          const receipt=await this.orders.answerDispatch(key,q.id,q.ref,m.dialogBody);
+          if(receipt?.state!=='applied')continue;
+          await this.store.change(d=>{
+            const row=this.#stream(d,'operator',streamId).messages.find(x=>x.id===m.id);
+            if(row?.dialogId===q.id && row.dialogRef===q.ref && row.dialogBody===m.dialogBody)row.dialogReceipt=receipt;
+          });
+          this.#emitMessageStatus(streamId,{messageId:m.id,status:'accepted'});
+        }
+      });
+    }
+  }
   async answerDispatch(principal,streamId,id,ref,text,interaction) {
     const stream=this.#stream(this.store.read(),principal,streamId);
     if(this.#stopping||principal!=='operator'||stream.legacy||stream.deleted||stream.archived||!this.orders?.answerDispatch||
