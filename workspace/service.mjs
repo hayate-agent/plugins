@@ -276,16 +276,16 @@ export class Workspace {
     const tool = event.tool;
     if (tool && /^[a-f0-9]{12}$/.test(tool.callId) && /^[a-zA-Z][a-zA-Z0-9_.:-]{0,63}$/.test(tool.name)) {
       const call = run.calls.find(item => item.id === tool.callId);
-      if (call) call.state = tool.state === 'started' ? 'running' : tool.state;
+      if (call) { call.state = tool.state === 'started' ? 'running' : tool.state; if (tool.state !== 'started' && !call.endedAt) call.endedAt = Date.now(); }
       else {
-        run.calls.push({ id: tool.callId, name: tool.name, state: tool.state === 'started' ? 'running' : tool.state });
+        run.calls.push({ id: tool.callId, name: tool.name, state: tool.state === 'started' ? 'running' : tool.state, ...(tool.state === 'started' ? { startedAt: Date.now() } : {}) });
         if (run.calls.length > MAX_RUN_CALLS) run.calls.shift();
       }
     }
     if (isTerminal) {
       workers.delete(run.id);
       if (!workers.size) this.#workers.delete(streamId);
-      for (const call of run.calls) if (call.state === 'running') call.state = 'interrupted';
+      for (const call of run.calls) if (call.state === 'running') { call.state = 'interrupted'; call.endedAt = Date.now(); }
       this.#storeRun(streamId, { ...run, at: Date.now(), stopped: snapshot.phase === 'cancelled', failed: snapshot.phase === 'failed' });
     }
     this.#activityChanged();
@@ -311,13 +311,13 @@ export class Workspace {
     const list = this.#calls.get(streamId) ?? []; this.#calls.set(streamId, list);
     const id = typeof event.callId === 'string' ? event.callId.slice(0, 80) : undefined;
     if (event.phase === 'start') {
-      const call={id:id ?? `c${list.length}-${key}`.slice(0,80),name:key.slice(0,80),state:'running'};
+      const call={id:id ?? `c${list.length}-${key}`.slice(0,80),name:key.slice(0,80),state:'running',startedAt:Date.now()};
       captureStep(call,event);list.push(call);
       if (list.length > 60) list.splice(0, list.length - 60);
     } else {
       const call = list.findLast(item => item.state === 'running' && (id ? item.id === id : item.name === key));
       // `evidence` (a non-enumerable getter of Core's event) is the plain answer text up to 4 000 characters; `detail` is a JSON summary cut at 600 per string.
-      if (call) { call.state = event.error ? 'failed' : 'completed'; captureStep(call,event); }
+      if (call) { call.state = event.error ? 'failed' : 'completed'; call.endedAt = Date.now(); captureStep(call,event); }
     }
   }
   /** Neutral `work-step-v1`: what ONE step of a run was asked and what it answered (the Agents panel detail). `runId` is the id of the work record
@@ -352,7 +352,7 @@ export class Workspace {
         ...(Number.isSafeInteger(run.stepIndex) ? { stepIndex: run.stepIndex } : {}), ...(Number.isSafeInteger(run.stepOf) ? { stepOf: run.stepOf } : {}),
         ...(run.parallel === true ? { parallel: true } : {}),
         ...(typeof run.model === 'string' && run.model ? { model: run.model.slice(0, 80) } : {}), ...(typeof run.thinking === 'string' && run.thinking ? { reasoning: run.thinking.slice(0, 16) } : {}),
-        tasks: shown.map(call => ({ id: String(call.id).slice(0, 80), label: clip(call.hint ? `${call.name}: ${call.hint}` : call.name, 300), state: call.state })) };
+        tasks: shown.map(call => ({ id: String(call.id).slice(0, 80), label: clip(call.hint ? `${call.name}: ${call.hint}` : call.name, 300), state: call.state, ...(Number.isFinite(call.startedAt) ? { startedAt: call.startedAt } : {}), ...(Number.isFinite(call.endedAt) ? { endedAt: call.endedAt } : {}) })) };
     };
     const records = [];
     if (live) { const begun = this.#begun.get(streamId), item = record('turn', 'active', begun?.goal, Date.now(), this.#calls.get(streamId) ?? [], begun ?? {}); if (begun?.orderId) item.order = begun.orderId; records.push(item); }
@@ -531,7 +531,26 @@ export class Workspace {
         for(const q of this.orders.pendingDispatchQuestions(key)){
           const m=s.messages.findLast(row=>row.dialogId===q.id && row.dialogRef===q.ref);
           if(!m || m.role!=='user'||m.accepted!==true||m.dialogMode!=='auto'||m.dialogReceipt?.state!=='discussion'||
-             m.dialogPlan?.question!==q.text||typeof m.dialogBody!=='string'||!accept(m.dialogBody,key,q.id))continue;
+             m.dialogPlan?.question!==q.text||typeof m.dialogBody!=='string')continue;
+          if(!accept(m.dialogBody,key,q.id)){
+            // Never replay stale chat text or convert ambiguous assent to approval.
+            const later=s.messages.slice(s.messages.indexOf(m)+1).filter(row=>row.role==='user');
+            // A subsequent counterquestion quoting the exact final reply may
+            // reopen review, never authorize an action. Reject changed instructions.
+            const response=s.messages[s.messages.indexOf(m)+1];
+            if(later.length){
+              if(later.length!==1 || response?.role!=='assistant' || !response.text || !later[0].accepted || later[0].dialogId)continue;
+              const prefix=response.text.split('\n').map(l=>l?'> '+l:'>').join('\n')+'\n\n';
+              const follow=later[0].text.slice(prefix.length).trim();
+              if(!later[0].text.startsWith(prefix) || !/^[\p{L} ]{2,65}\?+!+$/u.test(follow) || /\b(?:stop\w*|halt|abbrechen|nein|no|nicht|never|cancel|pause|wait|warte\w*)\b/i.test(follow))continue;
+            }
+            if(await this.orders.reviewDispatchDiscussion?.(key,q.id,q.ref,m.dialogBody)){
+              await this.store.change(d=>{const row=this.#stream(d,'operator',streamId).messages.find(x=>x.id===m.id);
+                if(row?.dialogRef===q.ref && row.dialogId===q.id)row.dialogReceipt={state:'pending',kind:'review'};});
+              this.#emitMessageStatus(streamId,{messageId:m.id,status:'accepted'});
+            }
+            continue;
+          }
           const receipt=await this.orders.answerDispatch(key,q.id,q.ref,m.dialogBody);
           if(receipt?.state!=='applied')continue;
           await this.store.change(d=>{
@@ -560,10 +579,25 @@ export class Workspace {
       const prior=messages.find(m=>m.id===messageId);
       if(mode==='confirm' && !messages.some(m=>m.id===interaction?.previous && m.dialogRef===ref && m.dialogId===id && m.dialogBody===text.trim() && ['answer','auto'].includes(m.dialogMode) && m.dialogReceipt?.state==='discussion' && m.dialogReceipt.kind==='uncertain'))throw Error('Missing matching unresolved reply');
       if(prior && (prior.dialogRef!==ref||prior.dialogMode!==mode||prior.dialogId!==id||prior.dialogBody!==text.trim()))throw Error('Interaction identity conflict');
-      if(prior?.dialogReceipt)return prior.dialogReceipt;
+      const review=async()=>{
+        if(mode!=='auto'||!this.orders.reviewDispatchDiscussion)return;
+        if(!await this.orders.reviewDispatchDiscussion(key,id,ref,text.trim()))return;
+        const receipt={state:'pending',kind:'review'};
+        await this.store.change(data=>{const row=this.#stream(data,principal,streamId).messages.find(m=>m.id===messageId);
+          if(row?.dialogId===id && row.dialogRef===ref)row.dialogReceipt=receipt;});
+        return receipt;
+      };
+      if(prior?.dialogReceipt){
+        if(prior.accepted && prior.dialogReceipt.state==='discussion' && messages.findLast(m=>m.role==='user')===prior)
+          return await review() ?? prior.dialogReceipt;
+        return prior.dialogReceipt;
+      }
       // A prior explicit answer may already be committed in Core after a lost
       // acknowledgement. Retry its exact reference, never classify it again.
-      const plan=prior?.dialogPlan ?? await this.orders.dispatchInteraction(key,id,ref,text.trim(),mode);
+      const history=messages.filter(m=>m.role==='user' && m.accepted===true && m.dialogId===id && m.dialogReceipt &&
+        typeof m.dialogPlan?.question==='string' && typeof m.dialogBody==='string' && m.id!==messageId)
+        .slice(-4).map(m=>({question:m.dialogPlan.question,reply:m.dialogBody,state:m.dialogReceipt.state}));
+      const plan=prior?.dialogPlan ?? await this.orders.dispatchInteraction(key,id,ref,text.trim(),mode,history);
       const latest=this.#stream(this.store.read(),principal,streamId);
       if(latest.archived||latest.deleted||this.#stopping)throw Error('Conversation closed');
       const confirmation=mode==='confirm' && typeof interaction?.confirmation==='string' && /^(?:ja,? genau|genau so|ja,? so machen|yes,? exactly|yes,? do that)[.!]?$/i.test(interaction.confirmation)?interaction.confirmation:'';
@@ -571,7 +605,7 @@ export class Workspace {
       if(plan.discuss){
         if(prior && !prior.accepted)await this.orders.dispatchInteraction(key,id,ref,text.trim(),'ask');
         await this.#submit(principal,streamId,{id:messageId,text:display,mode:'idle'}, {dialog:{id,ref,mode,body:text.trim(),plan,original}});
-        return {state:'discussion',kind:plan.kind};
+        return await review() ?? {state:'discussion',kind:plan.kind};
       }
       if(!prior){
         const entry={id:messageId,role:'user',text:display,at:Date.now(),accepted:false};
@@ -697,10 +731,10 @@ export class Workspace {
    * Called once per turn (the answer and "typing off" both end it); a second call finds no begun run and does nothing. */
   #settleCalls(streamId) {
     const calls = this.#calls.get(streamId) ?? [];
-    for (const call of calls) if (call.state === 'running') call.state = 'completed';
+    for (const call of calls) if (call.state === 'running') { call.state = 'completed'; call.endedAt = Date.now(); }
     const begun = this.#begun.get(streamId); if (!begun) return;
     this.#begun.delete(streamId);
-    const stopped = this.#stopped.delete(streamId), kept = calls.slice(-MAX_RUN_CALLS).map(({ id, name, hint, state, input, output, cut, protected: hidden }) => ({ id, name, hint, state, ...(hidden ? {protected:true}:{}), ...(input ? { input } : {}), ...(output ? { output } : {}), ...(cut ? { cut } : {}) }));
+    const stopped = this.#stopped.delete(streamId), kept = calls.slice(-MAX_RUN_CALLS).map(({ id, name, hint, state, startedAt, endedAt, input, output, cut, protected: hidden }) => ({ id, name, hint, state, startedAt, endedAt, ...(hidden ? {protected:true}:{}), ...(input ? { input } : {}), ...(output ? { output } : {}), ...(cut ? { cut } : {}) }));
     const { observed: _observed, ...run } = begun;
     this.#storeRun(streamId, { ...run, id: String(begun.at), at: Date.now(), stopped, calls: kept });
   }
@@ -709,7 +743,7 @@ export class Workspace {
       const stream = data.streams.find(item => item.id === streamId); if (!stream) return;
       stream.runs = [run, ...(Array.isArray(stream.runs) ? stream.runs.filter(item => item?.id !== run.id) : [])].slice(0, MAX_RUNS)
         // Only the newest runs keep what each step was asked and answered (the store stays small); older ones keep the list of steps.
-        .map((run, index) => index < KEEP_STEP_TEXT_RUNS ? run : { ...run, calls: Array.isArray(run.calls) ? run.calls.map(({ id, name, hint, state }) => ({ id, name, hint, state })) : [] });
+        .map((run, index) => index < KEEP_STEP_TEXT_RUNS ? run : { ...run, calls: Array.isArray(run.calls) ? run.calls.map(({ id, name, hint, state, startedAt, endedAt }) => ({ id, name, hint, state, startedAt, endedAt })) : [] });
     }).catch(() => { /* display only */ });
   }
   #activityChanged() {

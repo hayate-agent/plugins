@@ -75,6 +75,26 @@ test('reconcile only the last accepted operator objection for the current refere
  await send(body,'11111111-2222-4444-8888-333333333333');await run();await run();
  assert.deepEqual(sent,[['plugin:workspaces:'+stream.id,q.id,q.ref,body]]);
 });
+test('only same-assignment accepted operator turns enter context; startup may review but not approve a discussion',async t=>{
+ const {workspace,stream,to}=await chat(t);let history,reviewed=0;
+ const q={id:'12345678-1111-2222-3333-444444444444',ref:'a'.repeat(64),text:'Scope?'};
+ workspace.orders={pendingDispatchQuestions:()=>[q],dispatchInteraction:async(_k,_id,_ref,_body,_mode,h)=>{history=h;return {title:'Scope',question:q.text,discuss:true,kind:'clarification',instructions:'private'}},answerDispatch:async()=>assert.fail('never approve')};
+ for(const [i,id] of ['87654321-1111-2222-3333-444444444444',q.id,q.id].entries()){
+  await workspace.answerDispatch('operator',stream.id,id,q.ref,'reply'+i,{mode:'auto',messageId:'11111111-2222-4444-8888-11111111111'+i});await workspace.channel.send(to,'assistant prose');
+ }
+ assert.deepEqual(history,[{question:q.text,reply:'reply1',state:'discussion'}]);
+ workspace.orders.reviewDispatchDiscussion=async(key,id,ref,body)=>{reviewed++;assert.equal(body,'reply2');return true};
+ await workspace.reconcileScopeObjections(()=>false);assert.equal(reviewed,1);
+});
+test('an accepted discussion retries review without redelivery or answering for the user',async t=>{
+ const {workspace,stream}=await chat(t);let deliveries=0,reviews=0;
+ await workspace.channel.start(async()=>{deliveries++});
+ workspace.orders={dispatchInteraction:async()=>({title:'Scope',question:'Where?',discuss:true,kind:'clarification',instructions:'private'}),
+  answerDispatch:async()=>assert.fail('never approve'),reviewDispatchDiscussion:async()=>{if(++reviews===1)throw Error('offline');return true}};
+ const send=()=>workspace.answerDispatch('operator',stream.id,'12345678-1111-2222-3333-444444444444','a'.repeat(64),'Ja, machen!',{mode:'auto',messageId:'11111111-2222-4444-8888-222222222222'});
+ await assert.rejects(send(),/offline/);assert.equal((await send()).state,'pending');assert.equal((await send()).kind,'review');
+ assert.equal(deliveries,1);assert.equal(reviews,2);
+});
 test('worker answers still bind with dispatcher dialogue enabled',async t=>{
  const {workspace,stream,to}=await chat(t),sent=[];
  await workspace.channel.start(async input=>sent.push(input));
@@ -139,13 +159,21 @@ test('worker details are correlated within one chat, bounded and available after
   const activity=state=>workspace.channel.taskActivity(to,workerEvent(id,'tool',undefined,{name:'bash',callId,state}),parent);
   const detail=(phase,props,key=parent.sessionKey)=>workspace.channel.workerToolDetail(to,id,tool(phase,'bash',{callId,...props}),key);
   const get=()=>workspace.step('operator',stream.id,'run-'+id,callId);
-  activity('started');detail('start',{detail:'{"command":"wrong"}'},'plugin:workspaces:elsewhere');assert.equal(get().input,'');
+  activity('started');
+  const started = workspace.work('operator',stream.id).records.find(record => record.id === 'run-'+id).tasks[0];
+  assert.ok(started.startedAt > 0); assert.equal(started.endedAt, undefined);
+  detail('start',{detail:'{"command":"wrong"}'},'plugin:workspaces:elsewhere');assert.equal(get().input,'');
   detail('start',{detail:'{"command":"npm test"}'});assert.equal(get().input,'npm test');
   activity('completed');detail('end',{evidence:'12 passed'+'.'.repeat(2200)});
+  const finished = workspace.work('operator',stream.id).records.find(record => record.id === 'run-'+id).tasks[0];
+  assert.equal(finished.startedAt, started.startedAt); assert.ok(finished.endedAt >= finished.startedAt);
+  const relayed = await workspaceRequest(workspace,{shareStandalone:true,projects:{}},'operator','messages',{action:'work',streamId:stream.id},{relay:{}});
+  assert.deepEqual(relayed.records.find(record => record.id === 'run-'+id).tasks[0], finished);
   assert.equal(get().truncated,true);assert.equal(get().output.length,1800);
   assert.doesNotMatch(JSON.stringify(workspace.work('operator',stream.id)),/12 passed/);
   workspace.channel.taskActivity(to,workerEvent(id,'completed'),parent);await saved(workspace);
   assert.equal(get().input,'npm test');assert.match(get().output,/12 passed/);
+  assert.deepEqual(workspace.work('operator',stream.id).records.find(record => record.id === 'run-'+id).tasks[0], finished);
   assert.throws(()=>workspace.step('another',stream.id,'run-'+id,callId));
 });
 test('credentials are not kept in step hints or answers',async t=>{
@@ -557,6 +585,7 @@ test('the last run survives a restart: a fresh Workspace on the same store still
   const [record] = second.work('operator', stream.id).records;
   assert.equal(record.state, 'returned'); assert.equal(record.goal, 'Build it'); assert.equal(record.model, 'gpt-6.1-sol'); assert.equal(record.reasoning, 'high');
   assert.deepEqual(record.tasks.map(task => [task.label, task.state]), [['bash: make', 'completed']], 'the tool calls of the last run are still there after the restart');
+  assert.ok(record.tasks[0].startedAt > 0); assert.ok(record.tasks[0].endedAt >= record.tasks[0].startedAt);
 });
 
 test('the finished runs of a chat are listed newest first, each with ITS task, steps and model; only the newest eight are kept', async t => {
