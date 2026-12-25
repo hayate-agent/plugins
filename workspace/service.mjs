@@ -339,8 +339,29 @@ export class Workspace {
   work(principal, streamId, {operatorQuestions=false}={}) {
     const stream=this.#stream(this.store.read(), principal, streamId);
     const { messages = [], usage, runs = [] } = stream;
-    const questions = operatorQuestions && principal==='operator' && !stream.legacy && !stream.deleted && !stream.archived && this.orders?.answerDispatch
+    const canReadDecisions = operatorQuestions && principal==='operator' && !stream.legacy && !stream.deleted && !stream.archived;
+    const questions = canReadDecisions && this.orders?.answerDispatch
       ? this.orders.pendingDispatchQuestions?.('plugin:workspaces:'+streamId) ?? [] : [];
+    // Project the exact accepted operator turn from its owner, not a quoted
+    // lookalike or classifier output. Do not copy private plans or instructions.
+    const dispatchReplies = [];
+    if (canReadDecisions) {
+      const seen = new Set();
+      const since = Date.now() - 7 * 86400000;
+      for (let i=messages.length-1;i>=0 && dispatchReplies.length<8;i--) {
+        const m=messages[i], state=m?.dialogReceipt?.state;
+        if (m?.role!=='user' || m.accepted!==true || !['discussion','pending','applied'].includes(state) ||
+            !/^[a-f0-9-]{36}$/.test(m.dialogId ?? '') || !/^[a-f0-9]{64}$/.test(m.dialogRef ?? '') ||
+            !/^[a-f0-9-]{36}$/.test(m.id ?? '') || !Number.isSafeInteger(m.at) || m.at<since ||
+            typeof m.dialogPlan?.question!=='string' || !m.dialogPlan.question.trim() || typeof m.dialogBody!=='string' || !m.dialogBody.trim()) continue;
+        const key=m.dialogId+':'+m.dialogRef;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        dispatchReplies.push({dispatchId:m.dialogId,ref:m.dialogRef,messageId:m.id,at:m.at,state,
+          question:m.dialogPlan.question.slice(0,8000),text:m.dialogBody.slice(0,4000),
+          ...(state==='discussion' && m.dialogReceipt.kind==='uncertain' && ['answer','auto'].includes(m.dialogMode) && {canConfirm:true})});
+      }
+    }
     const live = this.#live.has(streamId), clip = (text, n) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
     const record = (id, state, goal, at, calls, run) => {
       const shown = calls.slice(-30);
@@ -441,7 +462,8 @@ export class Workspace {
     const jobs = new Set(orders.filter(item => item.kind === 'job').map(item => item.jobId));
     for (const run of records) if (jobs.has(run.order)) run.source = 'job-run';
     return { records: [...records, ...orders], total: records.length + orders.length,
-      ...(operatorQuestions && this.orders?.dispatchInteraction ? {dispatchDialog:true}:{}),
+      ...(canReadDecisions && this.orders?.dispatchInteraction ? {dispatchDialog:true}:{}),
+      ...(dispatchReplies.length ? {dispatchReplies}:{}),
       ...(questions.length ? {dispatchQuestions:questions.slice(0,32).filter(q=>/^[a-f0-9-]{36}$/.test(q.id) && /^[a-f0-9]{64}$/.test(q.ref) && typeof q.text==='string' && q.text.trim()).map(q=>({
         dispatchId:q.id,ref:q.ref,title:planText(q.title,160),text:q.text.slice(0,8000),...(q.revision && {revision:planText(q.revision,40)})
       }))}:{}), ...(orderInfo.partial || dispatchPartial ? { partial: true } : {}) };

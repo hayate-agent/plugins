@@ -45,6 +45,11 @@ test('bound discussion persists multiple turns, retries once, and only the decis
  const history=workspace.page('operator',stream.id).messages;assert.equal(history.length,4);
  assert.match(history[0].text,/Why/);assert.match(history[2].text,/connector/);assert.match(history[3].text,/Use our repo/);
  assert.doesNotMatch(JSON.stringify(history),/private host context/);
+ const work=options=>workspaceRequest(workspace,{shareStandalone:true,projects:{}},'operator','messages',{action:'work',streamId:stream.id},options);
+ assert.deepEqual((await work({relay:{}})).dispatchReplies,[{dispatchId:q.id,ref:q.ref,messageId:final,at:history[3].at,state:'pending',question:q.text,text:'Use our repo'}]);
+ assert.equal((await work({inbound:true})).dispatchReplies,undefined);
+ workspace.orders.pendingDispatchQuestions=()=>[];
+ assert.equal((await work({relay:{}})).dispatchReplies[0].messageId,final,'the receipt remains once the open question disappears');
  await assert.rejects(send('different','ask',first),/conflict/);
 });
 test('quoted confirmation uses the original user assent once, never the assistant paraphrase',async t=>{
@@ -115,8 +120,11 @@ test('an uncertain reply requires explicit confirmation bound to the exact prior
  const send=(mode,messageId,previous,text='internal')=>workspace.answerDispatch('operator',stream.id,'12345678-1111-2222-3333-444444444444','f'.repeat(64),text,{mode,messageId,previous});
  const a='11111111-2222-4444-8888-111111111111',b='11111111-2222-4444-8888-222222222222';
  await assert.rejects(send('confirm',b,a));assert.equal((await send('answer',a)).state,'discussion');
+ const replies=()=>workspace.work('operator',stream.id,{operatorQuestions:true}).dispatchReplies;
+ assert.deepEqual(replies().map(r=>[r.messageId,r.state,r.text,r.canConfirm]),[[a,'discussion','internal',true]]);
  await assert.rejects(send('confirm',b,a,'other'));assert.equal(applied,0);
  await send('confirm',b,a);await send('confirm',b,a);assert.equal(applied,1);
+ assert.deepEqual(replies().map(r=>[r.messageId,r.state,r.text,r.canConfirm]),[[b,'applied','internal',undefined]]);
 });
 test('decision answers use the exact operator chat, never a peer or a read',async t=>{
  const {workspace,stream}=await chat(t);const calls=[];
